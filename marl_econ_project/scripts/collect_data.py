@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""
+Data Collection Script - Export full simulation state to CSV.
+
+Outputs:
+  - tenant_history.csv: Full tenant matrix at every timestep
+  - market_history.csv: Per-landlord metrics (price, occupancy, revenue) per timestep
+
+Usage:
+    python scripts/collect_data.py [--output-dir OUTPUT_DIR] [--steps STEPS]
+"""
+
+import argparse
+import csv
+import sys
+from pathlib import Path
+from typing import List
+
+import numpy as np
+
+# Add project root to path for imports
+project_root = Path(__file__).parent.parent
+sys.path.insert(0, str(project_root))
+
+from src.physics.engine import PhysicsEngine
+from src.physics.constants import (
+    INCOME, CURRENT_RENT, LANDLORD_ID, LEASE_TIMER, BRAND_PREF, COMMUTE_COST
+)
+from src.agents import OccupancyRuleAgent, BaseAgent
+
+
+# =============================================================================
+# SIMULATION PARAMETERS
+# =============================================================================
+DEFAULT_NUM_TENANTS: int = 1000
+DEFAULT_NUM_LANDLORDS: int = 5
+DEFAULT_NUM_STEPS: int = 120
+# $1000 is affordable for ~88% of tenants (need income > $30k)
+DEFAULT_STARTING_PRICE: float = 1000.0
+DEFAULT_SEED: int = 42
+
+
+def run_simulation_with_logging(
+    agents: List[BaseAgent],
+    engine: PhysicsEngine,
+    num_steps: int,
+    tenant_writer: csv.writer,
+    market_writer: csv.writer,
+) -> None:
+    """
+    Run simulation and write state to CSV at each timestep.
+
+    Args:
+        agents: List of agents (one per landlord)
+        engine: Physics engine instance
+        num_steps: Number of simulation steps
+        tenant_writer: CSV writer for tenant data
+        market_writer: CSV writer for market data
+    """
+    num_tenants = engine.num_tenants
+
+    for step in range(num_steps):
+        # Get current prices from agents
+        current_prices = np.array(
+            [agent.get_price() for agent in agents], dtype=np.float32
+        )
+
+        # Run physics step
+        result = engine.step(current_prices)
+
+        # Market vacancy rate for agent decisions
+        market_vacancy = result.vacancies / num_tenants
+
+        # =================================================================
+        # Write tenant state to CSV
+        # =================================================================
+        tenants = engine.tenants
+        for tenant_id in range(num_tenants):
+            tenant_writer.writerow([
+                step,
+                tenant_id,
+                tenants[tenant_id, INCOME],
+                tenants[tenant_id, CURRENT_RENT],
+                int(tenants[tenant_id, LANDLORD_ID]),
+                int(tenants[tenant_id, LEASE_TIMER]),
+                tenants[tenant_id, BRAND_PREF],
+                tenants[tenant_id, COMMUTE_COST],
+            ])
+
+        # =================================================================
+        # Write market state to CSV
+        # =================================================================
+        for landlord_id, agent in enumerate(agents):
+            market_writer.writerow([
+                step,
+                landlord_id,
+                agent.get_price(),
+                result.occupancy[landlord_id],
+                result.revenue[landlord_id],
+                result.moves,
+                result.vacancies,
+                market_vacancy,
+            ])
+
+        # =================================================================
+        # Agents decide next action
+        # =================================================================
+        for i, agent in enumerate(agents):
+            action = agent.act(
+                occupancy=result.occupancy[i],
+                revenue=result.revenue[i],
+                market_vacancy=market_vacancy,
+            )
+            agent.apply_action(action)
+
+        # Progress indicator
+        if (step + 1) % 12 == 0:
+            print(f"  Step {step + 1}/{num_steps} (Year {(step + 1) // 12})")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Collect simulation data to CSV")
+    parser.add_argument(
+        "--output-dir", "-o",
+        type=Path,
+        default=project_root / "data",
+        help="Output directory for CSV files",
+    )
+    parser.add_argument(
+        "--steps", "-s",
+        type=int,
+        default=DEFAULT_NUM_STEPS,
+        help=f"Number of simulation steps (default: {DEFAULT_NUM_STEPS})",
+    )
+    parser.add_argument(
+        "--tenants", "-t",
+        type=int,
+        default=DEFAULT_NUM_TENANTS,
+        help=f"Number of tenants (default: {DEFAULT_NUM_TENANTS})",
+    )
+    parser.add_argument(
+        "--landlords", "-l",
+        type=int,
+        default=DEFAULT_NUM_LANDLORDS,
+        help=f"Number of landlords (default: {DEFAULT_NUM_LANDLORDS})",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=DEFAULT_SEED,
+        help=f"Random seed (default: {DEFAULT_SEED})",
+    )
+    parser.add_argument(
+        "--price",
+        type=float,
+        default=DEFAULT_STARTING_PRICE,
+        help=f"Starting price (default: {DEFAULT_STARTING_PRICE})",
+    )
+    args = parser.parse_args()
+
+    # Create output directory
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+
+    tenant_csv_path = args.output_dir / "tenant_history.csv"
+    market_csv_path = args.output_dir / "market_history.csv"
+
+    print("=" * 60)
+    print("DATA COLLECTION: Full Simulation State Export")
+    print("=" * 60)
+    print(f"\nParameters:")
+    print(f"  Tenants: {args.tenants}")
+    print(f"  Landlords: {args.landlords}")
+    print(f"  Steps: {args.steps} months ({args.steps // 12} years)")
+    print(f"  Starting price: ${args.price:,.2f}")
+    print(f"  Seed: {args.seed}")
+    print(f"\nOutput files:")
+    print(f"  {tenant_csv_path}")
+    print(f"  {market_csv_path}")
+
+    # Initialize physics engine
+    engine = PhysicsEngine(
+        num_tenants=args.tenants,
+        num_landlords=args.landlords,
+        seed=args.seed,
+        initial_price=args.price,
+    )
+
+    # Create agents
+    agents = [
+        OccupancyRuleAgent(
+            landlord_id=i,
+            initial_price=args.price,
+            target_occupancy=0.93,
+            num_landlords=args.landlords,
+        )
+        for i in range(args.landlords)
+    ]
+
+    print(f"\nAgent types: {[type(a).__name__ for a in agents]}")
+    print("\nRunning simulation...")
+
+    # Open CSV files and write headers
+    with open(tenant_csv_path, "w", newline="") as tenant_file, \
+         open(market_csv_path, "w", newline="") as market_file:
+
+        tenant_writer = csv.writer(tenant_file)
+        market_writer = csv.writer(market_file)
+
+        # Write headers
+        tenant_writer.writerow([
+            "timestep",
+            "tenant_id",
+            "income",
+            "current_rent",
+            "landlord_id",
+            "lease_timer",
+            "brand_pref",
+            "commute_cost",
+        ])
+
+        market_writer.writerow([
+            "timestep",
+            "landlord_id",
+            "price",
+            "occupancy",
+            "revenue",
+            "moves",
+            "vacancies",
+            "market_vacancy_rate",
+        ])
+
+        # Run simulation
+        run_simulation_with_logging(
+            agents=agents,
+            engine=engine,
+            num_steps=args.steps,
+            tenant_writer=tenant_writer,
+            market_writer=market_writer,
+        )
+
+    # Report file sizes
+    tenant_size = tenant_csv_path.stat().st_size / (1024 * 1024)
+    market_size = market_csv_path.stat().st_size / (1024 * 1024)
+
+    print("\n" + "=" * 60)
+    print("DATA COLLECTION COMPLETE")
+    print("=" * 60)
+    print(f"\nFiles written:")
+    print(f"  {tenant_csv_path.name}: {tenant_size:.2f} MB")
+    print(f"    ({args.tenants * args.steps:,} rows)")
+    print(f"  {market_csv_path.name}: {market_size:.2f} MB")
+    print(f"    ({args.landlords * args.steps:,} rows)")
+
+
+if __name__ == "__main__":
+    main()
