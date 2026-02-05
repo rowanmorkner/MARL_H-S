@@ -31,7 +31,9 @@ from src.agents import OccupancyRuleAgent, RandomAgent, FixedPriceAgent, BaseAge
 NUM_TENANTS: int = 1000
 NUM_LANDLORDS: int = 5
 NUM_STEPS: int = 120  # 10 years of monthly data
-STARTING_PRICE: float = 1500.0
+# $1000 is affordable for ~88% of tenants (need income > $30k)
+# This prevents mass homelessness at simulation start
+STARTING_PRICE: float = 1000.0
 SEED: int = 42
 
 # Validation thresholds
@@ -215,6 +217,7 @@ def main():
         num_tenants=NUM_TENANTS,
         num_landlords=NUM_LANDLORDS,
         seed=SEED,
+        initial_price=STARTING_PRICE,
     )
 
     # Create agents (all OccupancyRuleAgents for equilibrium test)
