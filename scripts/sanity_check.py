@@ -12,14 +12,11 @@ Usage:
     python scripts/sanity_check.py
 """
 
-import numpy as np
-from typing import List, Tuple
 import sys
 from pathlib import Path
+from typing import List, Tuple
 
-# Add project root to path for imports
-project_root = Path(__file__).parent.parent
-sys.path.insert(0, str(project_root))
+import numpy as np
 
 from src.physics.engine import PhysicsEngine
 from src.agents import OccupancyRuleAgent, RandomAgent, FixedPriceAgent, BaseAgent

@@ -10,7 +10,6 @@ Usage:
 """
 
 import csv
-import sys
 import threading
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -19,9 +18,8 @@ from typing import List
 
 import numpy as np
 
-# Add project root to path
-project_root = Path(__file__).parent.parent
-sys.path.insert(0, str(project_root))
+# Default output location (relative to project root)
+_PROJECT_ROOT = Path(__file__).parent.parent
 
 from src.config import SimulationConfig
 from src.physics.engine import PhysicsEngine
@@ -33,7 +31,7 @@ from src.analysis.report import generate_report
 
 
 # Output directory for simulation CSVs
-OUTPUT_DIR = project_root / "data" / "raw"
+OUTPUT_DIR = _PROJECT_ROOT / "data" / "raw"
 
 
 def _create_agents(config: SimulationConfig) -> List[BaseAgent]:

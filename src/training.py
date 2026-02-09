@@ -1,0 +1,228 @@
+"""
+Core IPPO training logic: environment wrappers, config, and train function.
+
+Extracted from scripts/train_ippo.py so that training can be imported
+by other callers (e.g. Modal sweep, notebooks) without going through argparse.
+"""
+
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+import supersuit as ss
+from stable_baselines3 import PPO
+from stable_baselines3.common.vec_env import VecEnv
+
+from src.config import SimulationConfig
+from src.environment import HousingMarketEnv
+
+
+# ---------------------------------------------------------------------------
+# VecEnv adapter (bridges SuperSuit → SB3)
+# ---------------------------------------------------------------------------
+
+class SB3VecEnvAdapter(VecEnv):
+    """
+    Adapter that wraps SuperSuit's MarkovVectorEnv for SB3 compatibility.
+
+    SuperSuit's pettingzoo_env_to_vec_env_v1 returns (obs, info) tuples from
+    reset(), but SB3 expects just obs. This wrapper strips the info dict.
+    It also handles the step() return format differences.
+    """
+
+    def __init__(self, vec_env):
+        self._vec_env = vec_env
+        num_envs = vec_env.num_envs
+        observation_space = vec_env.observation_space
+        action_space = vec_env.action_space
+        super().__init__(num_envs, observation_space, action_space)
+
+    def reset(self) -> np.ndarray:
+        """Reset and return only observations (strip infos)."""
+        result = self._vec_env.reset()
+        if isinstance(result, tuple):
+            return result[0]
+        return result
+
+    def step_async(self, actions: np.ndarray) -> None:
+        """Submit actions to the environment."""
+        self._actions = actions
+
+    def step_wait(self):
+        """Wait for step to complete and return (obs, rewards, dones, infos)."""
+        result = self._vec_env.step(self._actions)
+        # SuperSuit returns (obs, rewards, terminateds, truncateds, infos)
+        # SB3 expects (obs, rewards, dones, infos)
+        obs, rewards, terminateds, truncateds, infos = result
+        # SB3 uses a single "dones" array (terminated | truncated)
+        dones = np.logical_or(terminateds, truncateds)
+        return obs, rewards, dones, infos
+
+    def close(self) -> None:
+        self._vec_env.close()
+
+    def env_is_wrapped(self, wrapper_class, indices=None):
+        return [False] * self.num_envs
+
+    def env_method(self, method_name, *method_args, indices=None, **method_kwargs):
+        """Proxy method calls to the underlying env (limited support)."""
+        return [None] * self.num_envs
+
+    def get_attr(self, attr_name, indices=None):
+        """Return attribute from underlying env for each sub-env."""
+        # SB3 calls get_attr("render_mode") during __init__
+        if attr_name == "render_mode":
+            return [None] * self.num_envs
+        return [getattr(self._vec_env, attr_name, None)] * self.num_envs
+
+    def set_attr(self, attr_name, value, indices=None):
+        """Set attribute on underlying env (no-op for most attrs)."""
+        pass
+
+    def seed(self, seed: Optional[int] = None):
+        """Seed is handled by the underlying PettingZoo env config."""
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Environment factory
+# ---------------------------------------------------------------------------
+
+def make_env(config: SimulationConfig) -> SB3VecEnvAdapter:
+    """
+    Build SB3-compatible vectorized env from PettingZoo parallel env.
+
+    Pipeline:
+      1. pettingzoo_env_to_vec_env_v1: each agent becomes a sub-env
+      2. concat_vec_envs_v1: stacks into a single VecEnv
+      3. SB3VecEnvAdapter: adapts API for SB3 compatibility
+
+    Args:
+      config: Simulation parameters.
+
+    Returns:
+      SB3-compatible VecEnv where num_envs = num_landlords.
+    """
+    env = HousingMarketEnv(config)
+    vec_env = ss.pettingzoo_env_to_vec_env_v1(env)
+    vec_env = ss.concat_vec_envs_v1(vec_env, num_vec_envs=1)
+    return SB3VecEnvAdapter(vec_env)
+
+
+# ---------------------------------------------------------------------------
+# Training configuration
+# ---------------------------------------------------------------------------
+
+@dataclass
+class TrainingConfig:
+    """PPO training hyperparameters (separate from simulation config)."""
+    episodes: int = 500
+    learning_rate: float = 3e-4
+    batch_size: int = 64
+    n_epochs: int = 10
+    gamma: float = 0.99
+    net_arch: tuple[int, ...] = (64, 64)
+
+
+# ---------------------------------------------------------------------------
+# Core training function
+# ---------------------------------------------------------------------------
+
+def train_ippo(
+    sim_config: SimulationConfig,
+    train_config: TrainingConfig,
+    save_dir: Path,
+    verbose: int = 0,
+) -> dict:
+    """
+    Train an IPPO model, save it, and return metrics.
+
+    Args:
+      sim_config: Simulation/environment parameters.
+      train_config: PPO hyperparameters.
+      save_dir: Directory to save the trained model + config.
+      verbose: SB3 verbosity level (0=silent, 1=info).
+
+    Returns:
+      Dict with keys: model_path, total_timesteps, training_time_s,
+                      mean_reward_per_step, total_eval_reward.
+    """
+    # Total timesteps = episodes * steps_per_episode * num_agents
+    total_timesteps = (
+        train_config.episodes * sim_config.num_steps * sim_config.num_landlords
+    )
+
+    # Build environment
+    vec_env = make_env(sim_config)
+
+    # PPO with shared MLP policy across all agents
+    # n_steps = episode length (one full episode per rollout)
+    n_steps = sim_config.num_steps
+
+    # Note: seed is not passed to PPO because SuperSuit's ConcatVecEnv
+    # doesn't support the .seed() method that SB3 calls internally.
+    # Reproducibility is handled via sim_config.seed in the env instead.
+    model = PPO(
+        "MlpPolicy",
+        vec_env,
+        learning_rate=train_config.learning_rate,
+        n_steps=n_steps,
+        batch_size=train_config.batch_size,
+        n_epochs=train_config.n_epochs,
+        gamma=train_config.gamma,
+        verbose=verbose,
+        policy_kwargs=dict(net_arch=list(train_config.net_arch)),
+    )
+
+    # Train
+    t0 = time.perf_counter()
+    model.learn(total_timesteps=total_timesteps)
+    training_time_s = time.perf_counter() - t0
+
+    # Save model
+    save_dir.mkdir(parents=True, exist_ok=True)
+    model_path = save_dir / "ippo_model"
+    model.save(str(model_path))
+
+    # Save config for reproducibility
+    config_path = save_dir / "config.txt"
+    with open(config_path, "w") as f:
+        f.write(f"episodes={train_config.episodes}\n")
+        f.write(f"learning_rate={train_config.learning_rate}\n")
+        f.write(f"batch_size={train_config.batch_size}\n")
+        f.write(f"n_epochs={train_config.n_epochs}\n")
+        f.write(f"gamma={train_config.gamma}\n")
+        f.write(f"net_arch={train_config.net_arch}\n")
+        f.write(f"num_landlords={sim_config.num_landlords}\n")
+        f.write(f"num_tenants={sim_config.num_tenants}\n")
+        f.write(f"num_steps={sim_config.num_steps}\n")
+        f.write(f"seed={sim_config.seed}\n")
+        f.write(f"total_timesteps={total_timesteps}\n")
+
+    # Quick eval: run one episode and measure total reward
+    obs = vec_env.reset()
+    total_eval_reward = 0.0
+    eval_steps = 0
+    done = False
+    while not done:
+        action, _ = model.predict(obs, deterministic=True)
+        obs, rewards, dones, infos = vec_env.step(action)
+        total_eval_reward += float(rewards.sum())
+        eval_steps += 1
+        # End when all sub-envs report done (episode finished)
+        if dones.all():
+            done = True
+
+    vec_env.close()
+
+    mean_reward_per_step = total_eval_reward / max(eval_steps, 1)
+
+    return {
+        "model_path": str(model_path) + ".zip",
+        "total_timesteps": total_timesteps,
+        "training_time_s": round(training_time_s, 2),
+        "mean_reward_per_step": round(mean_reward_per_step, 4),
+        "total_eval_reward": round(total_eval_reward, 4),
+    }
