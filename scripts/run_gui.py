@@ -28,12 +28,45 @@ from src.physics.engine import PhysicsEngine
 from src.physics.constants import (
     INCOME, CURRENT_RENT, LANDLORD_ID, LEASE_TIMER, BRAND_PREF, COMMUTE_COST
 )
-from src.agents import OccupancyRuleAgent, BaseAgent
+from src.agents import OccupancyRuleAgent, RandomAgent, RLAgent, BaseAgent
 from src.analysis.report import generate_report
 
 
 # Output directory for simulation CSVs
 OUTPUT_DIR = project_root / "data" / "raw"
+
+
+def _create_agents(config: SimulationConfig) -> List[BaseAgent]:
+    """
+    Factory: create agents based on config.agent_type.
+
+    Supports OccupancyRuleAgent (default), RandomAgent, and RLAgent.
+    """
+    agents: List[BaseAgent] = []
+    for i in range(config.num_landlords):
+        if config.agent_type == "RLAgent":
+            agents.append(RLAgent(
+                landlord_id=i,
+                initial_price=config.initial_rent,
+                model_path=config.rl_model_path,
+                num_tenants=config.num_tenants,
+                num_landlords=config.num_landlords,
+            ))
+        elif config.agent_type == "RandomAgent":
+            agents.append(RandomAgent(
+                landlord_id=i,
+                initial_price=config.initial_rent,
+                seed=config.seed + i,
+            ))
+        else:
+            # Default: OccupancyRuleAgent
+            agents.append(OccupancyRuleAgent(
+                landlord_id=i,
+                initial_price=config.initial_rent,
+                target_occupancy=config.target_occupancy,
+                num_landlords=config.num_landlords,
+            ))
+    return agents
 
 
 def run_simulation(
@@ -59,16 +92,8 @@ def run_simulation(
         # Initialize engine with config
         engine = PhysicsEngine(config=config)
 
-        # Create agents using config values
-        agents: List[BaseAgent] = [
-            OccupancyRuleAgent(
-                landlord_id=i,
-                initial_price=config.initial_rent,
-                target_occupancy=config.target_occupancy,
-                num_landlords=config.num_landlords,
-            )
-            for i in range(config.num_landlords)
-        ]
+        # Create agents using factory based on config.agent_type
+        agents: List[BaseAgent] = _create_agents(config)
 
         # Open CSVs and run simulation
         with open(tenant_path, "w", newline="") as tf, \
@@ -119,7 +144,15 @@ def run_simulation(
                     ])
 
                 # Agent decisions for next step
+                market_mean_price = float(np.mean(prices))
                 for i, agent in enumerate(agents):
+                    # Provide extra state to RLAgent before act()
+                    if isinstance(agent, RLAgent):
+                        my_tenant_count = result.occupancy[i] * config.num_tenants
+                        expiring = engine.get_expiring_leases(i)
+                        expiry_risk = expiring / (my_tenant_count + 1.0)
+                        agent.set_market_state(expiry_risk, market_mean_price)
+
                     action = agent.act(
                         occupancy=result.occupancy[i],
                         revenue=result.revenue[i],
@@ -199,6 +232,31 @@ class SimulationGUI:
 
         # --- Agent Behavior ---
         row = self._add_section(main, "Agent Behavior", row)
+
+        # Agent type dropdown
+        ttk.Label(main, text="Agent Type").grid(row=row, column=0, sticky="w", padx=(8, 8))
+        self.agent_type_var = tk.StringVar(value="OccupancyRuleAgent")
+        agent_combo = ttk.Combobox(
+            main, textvariable=self.agent_type_var, width=17,
+            values=["OccupancyRuleAgent", "RLAgent", "RandomAgent"],
+            state="readonly",
+        )
+        agent_combo.grid(row=row, column=1, sticky="e", padx=(0, 8), pady=2)
+        agent_combo.bind("<<ComboboxSelected>>", self._on_agent_type_changed)
+        row += 1
+
+        # Model path (only relevant for RLAgent)
+        self._model_path_label = ttk.Label(main, text="Model Path (.zip)")
+        self._model_path_label.grid(row=row, column=0, sticky="w", padx=(8, 8))
+        self._model_path_entry = ttk.Entry(main, width=20)
+        self._model_path_entry.insert(0, "")
+        self._model_path_entry.grid(row=row, column=1, sticky="e", padx=(0, 8), pady=2)
+        self.entries["rl_model_path"] = self._model_path_entry
+        # Initially hidden since default is OccupancyRuleAgent
+        self._model_path_label.grid_remove()
+        self._model_path_entry.grid_remove()
+        row += 1
+
         row = self._add_field(main, "Target Vacancy Rate", "target_vacancy_rate", "0.07", row)
         row = self._add_field(main, "Logit Temperature", "logit_temperature", "1.0", row)
         row = self._add_field(main, "Quality Baseline", "quality_baseline", "1.0", row)
@@ -243,6 +301,15 @@ class SimulationGUI:
         self.entries[key] = entry
         return row + 1
 
+    def _on_agent_type_changed(self, event=None) -> None:
+        """Show/hide model path field based on agent type selection."""
+        if self.agent_type_var.get() == "RLAgent":
+            self._model_path_label.grid()
+            self._model_path_entry.grid()
+        else:
+            self._model_path_label.grid_remove()
+            self._model_path_entry.grid_remove()
+
     def _get_config(self) -> SimulationConfig:
         """Parse form values into a SimulationConfig."""
         return SimulationConfig(
@@ -256,6 +323,8 @@ class SimulationGUI:
             target_vacancy_rate=float(self.entries["target_vacancy_rate"].get()),
             logit_temperature=float(self.entries["logit_temperature"].get()),
             quality_baseline=float(self.entries["quality_baseline"].get()),
+            agent_type=self.agent_type_var.get(),
+            rl_model_path=self.entries["rl_model_path"].get().strip(),
             seed=int(self.entries["seed"].get()),
         )
 
