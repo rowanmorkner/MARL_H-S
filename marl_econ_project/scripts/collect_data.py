@@ -26,7 +26,7 @@ from src.physics.engine import PhysicsEngine
 from src.physics.constants import (
     INCOME, CURRENT_RENT, LANDLORD_ID, LEASE_TIMER, BRAND_PREF, COMMUTE_COST
 )
-from src.agents import OccupancyRuleAgent, BaseAgent
+from src.agents import OccupancyRuleAgent, RandomAgent, RLAgent, BaseAgent
 from src.analysis.report import generate_report
 from src.config import SimulationConfig
 
@@ -107,7 +107,15 @@ def run_simulation_with_logging(
         # =================================================================
         # Agents decide next action
         # =================================================================
+        market_mean_price = float(np.mean(current_prices))
         for i, agent in enumerate(agents):
+            # Provide extra state to RLAgent before act()
+            if isinstance(agent, RLAgent):
+                my_tenant_count = result.occupancy[i] * num_tenants
+                expiring = engine.get_expiring_leases(i)
+                expiry_risk = expiring / (my_tenant_count + 1.0)
+                agent.set_market_state(expiry_risk, market_mean_price)
+
             action = agent.act(
                 occupancy=result.occupancy[i],
                 revenue=result.revenue[i],
@@ -159,6 +167,19 @@ def main():
         help=f"Starting price (default: {DEFAULT_STARTING_PRICE})",
     )
     parser.add_argument(
+        "--agent-type",
+        type=str,
+        default="OccupancyRuleAgent",
+        choices=["OccupancyRuleAgent", "RLAgent", "RandomAgent"],
+        help="Agent type to use (default: OccupancyRuleAgent)",
+    )
+    parser.add_argument(
+        "--model-path",
+        type=str,
+        default="",
+        help="Path to trained SB3 model (.zip) for RLAgent",
+    )
+    parser.add_argument(
         "--no-analyze",
         action="store_true",
         help="Skip generating analysis plots after simulation",
@@ -180,28 +201,51 @@ def main():
     print(f"  Steps: {args.steps} months ({args.steps // 12} years)")
     print(f"  Starting price: ${args.price:,.2f}")
     print(f"  Seed: {args.seed}")
+    print(f"  Agent type: {args.agent_type}")
+    if args.agent_type == "RLAgent":
+        print(f"  Model path: {args.model_path}")
     print(f"\nOutput files:")
     print(f"  {tenant_csv_path}")
     print(f"  {market_csv_path}")
 
-    # Initialize physics engine
-    engine = PhysicsEngine(
+    # Build config from CLI args
+    config = SimulationConfig(
         num_tenants=args.tenants,
         num_landlords=args.landlords,
+        num_steps=args.steps,
+        initial_rent=args.price,
         seed=args.seed,
-        initial_price=args.price,
+        agent_type=args.agent_type,
+        rl_model_path=args.model_path,
     )
 
-    # Create agents
-    agents = [
-        OccupancyRuleAgent(
-            landlord_id=i,
-            initial_price=args.price,
-            target_occupancy=0.93,
-            num_landlords=args.landlords,
-        )
-        for i in range(args.landlords)
-    ]
+    # Initialize physics engine with config
+    engine = PhysicsEngine(config=config)
+
+    # Create agents via factory
+    agents: List[BaseAgent] = []
+    for i in range(config.num_landlords):
+        if config.agent_type == "RLAgent":
+            agents.append(RLAgent(
+                landlord_id=i,
+                initial_price=config.initial_rent,
+                model_path=config.rl_model_path,
+                num_tenants=config.num_tenants,
+                num_landlords=config.num_landlords,
+            ))
+        elif config.agent_type == "RandomAgent":
+            agents.append(RandomAgent(
+                landlord_id=i,
+                initial_price=config.initial_rent,
+                seed=config.seed + i,
+            ))
+        else:
+            agents.append(OccupancyRuleAgent(
+                landlord_id=i,
+                initial_price=config.initial_rent,
+                target_occupancy=config.target_occupancy,
+                num_landlords=config.num_landlords,
+            ))
 
     print(f"\nAgent types: {[type(a).__name__ for a in agents]}")
     print("\nRunning simulation...")
@@ -261,12 +305,6 @@ def main():
     # Generate analysis plots unless --no-analyze
     if not args.no_analyze:
         print("\nGenerating analysis plots...")
-        config = SimulationConfig(
-            num_tenants=args.tenants,
-            num_landlords=args.landlords,
-            num_steps=args.steps,
-            initial_rent=args.price,
-        )
         stem = tenant_csv_path.stem.replace("_history", "")
         analysis_dir = args.output_dir / f"{stem}_analysis"
         generate_report(

@@ -31,6 +31,10 @@ class SimulationConfig:
     logit_temperature: float = 1.0      # Higher = more random tenant choice
     quality_baseline: float = 1.0       # Base quality for all landlords
 
+    # Agent configuration
+    agent_type: str = "OccupancyRuleAgent"  # "OccupancyRuleAgent", "RLAgent", "RandomAgent"
+    rl_model_path: str = ""                 # Path to trained SB3 model (.zip)
+
     # Reproducibility
     seed: int = 42
 
