@@ -27,6 +27,8 @@ from src.physics.constants import (
     INCOME, CURRENT_RENT, LANDLORD_ID, LEASE_TIMER, BRAND_PREF, COMMUTE_COST
 )
 from src.agents import OccupancyRuleAgent, BaseAgent
+from src.analysis.report import generate_report
+from src.config import SimulationConfig
 
 
 # =============================================================================
@@ -156,6 +158,11 @@ def main():
         default=DEFAULT_STARTING_PRICE,
         help=f"Starting price (default: {DEFAULT_STARTING_PRICE})",
     )
+    parser.add_argument(
+        "--no-analyze",
+        action="store_true",
+        help="Skip generating analysis plots after simulation",
+    )
     args = parser.parse_args()
 
     # Create output directory
@@ -250,6 +257,26 @@ def main():
     print(f"    ({args.tenants * args.steps:,} rows)")
     print(f"  {market_csv_path.name}: {market_size:.2f} MB")
     print(f"    ({args.landlords * args.steps:,} rows)")
+
+    # Generate analysis plots unless --no-analyze
+    if not args.no_analyze:
+        print("\nGenerating analysis plots...")
+        config = SimulationConfig(
+            num_tenants=args.tenants,
+            num_landlords=args.landlords,
+            num_steps=args.steps,
+            initial_rent=args.price,
+        )
+        stem = tenant_csv_path.stem.replace("_history", "")
+        analysis_dir = args.output_dir / f"{stem}_analysis"
+        generate_report(
+            tenant_csv=tenant_csv_path,
+            market_csv=market_csv_path,
+            output_dir=analysis_dir,
+            config=config,
+        )
+        n_plots = len(list(analysis_dir.glob("*.png")))
+        print(f"  {analysis_dir.name}/: {n_plots} plots + summary_stats.txt")
 
 
 if __name__ == "__main__":
