@@ -29,6 +29,7 @@ from src.physics.constants import (
     INCOME, CURRENT_RENT, LANDLORD_ID, LEASE_TIMER, BRAND_PREF, COMMUTE_COST
 )
 from src.agents import OccupancyRuleAgent, BaseAgent
+from src.analysis.report import generate_report
 
 
 # Output directory for simulation CSVs
@@ -132,10 +133,23 @@ def run_simulation(
         # Report sizes
         t_mb = tenant_path.stat().st_size / (1024 * 1024)
         m_mb = market_path.stat().st_size / (1024 * 1024)
+
+        # Generate analysis plots
+        progress_callback(-1, -1)  # Signal "Analyzing..." to GUI
+        analysis_dir = OUTPUT_DIR / f"{output_name}_analysis"
+        generate_report(
+            tenant_csv=tenant_path,
+            market_csv=market_path,
+            output_dir=analysis_dir,
+            config=config,
+        )
+        n_plots = len(list(analysis_dir.glob("*.png")))
+
         msg = (
             f"Saved to data/raw/:\n"
             f"  {tenant_path.name} ({t_mb:.1f} MB)\n"
-            f"  {market_path.name} ({m_mb:.2f} MB)"
+            f"  {market_path.name} ({m_mb:.2f} MB)\n"
+            f"  {analysis_dir.name}/ ({n_plots} plots + summary)"
         )
         done_callback(True, msg)
 
@@ -279,8 +293,12 @@ class SimulationGUI:
 
     def _update_progress(self, step: int, total: int) -> None:
         """Thread-safe progress update."""
-        self.progress["value"] = step
-        self.status_var.set(f"Step {step}/{total}")
+        if step == -1:
+            # Analysis phase
+            self.status_var.set("Generating analysis plots...")
+        else:
+            self.progress["value"] = step
+            self.status_var.set(f"Step {step}/{total}")
 
     def _on_done(self, success: bool, message: str) -> None:
         """Handle simulation completion from worker thread."""
