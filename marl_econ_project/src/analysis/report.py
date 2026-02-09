@@ -15,9 +15,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from src.analysis import metrics
-from src.analysis import plots
-from src.config import SimulationConfig
+from . import metrics
+from . import plots
+from ..config import SimulationConfig
 
 
 # Explicit dtypes for fast CSV loading (halves memory vs float64 defaults)

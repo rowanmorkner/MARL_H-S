@@ -12,15 +12,13 @@ Usage:
 
 import argparse
 import csv
-import sys
 from pathlib import Path
 from typing import List
 
 import numpy as np
 
-# Add project root to path for imports
-project_root = Path(__file__).parent.parent
-sys.path.insert(0, str(project_root))
+# Default output location (relative to project root)
+_PROJECT_ROOT = Path(__file__).parent.parent
 
 from src.physics.engine import PhysicsEngine
 from src.physics.constants import (
@@ -133,7 +131,7 @@ def main():
     parser.add_argument(
         "--output-dir", "-o",
         type=Path,
-        default=project_root / "data",
+        default=_PROJECT_ROOT / "data",
         help="Output directory for CSV files",
     )
     parser.add_argument(
