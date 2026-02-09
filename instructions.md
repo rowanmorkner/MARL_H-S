@@ -103,6 +103,40 @@ uv run python marl_econ_project/scripts/collect_data.py \
 
 Each output directory will contain analysis plots (price trajectories, occupancy rates, revenue, vacancy trends, etc.) for side-by-side comparison.
 
+## Step 4: Monitor Training with TensorBoard
+
+The training script supports economic telemetry via TensorBoard. Pass `--tensorboard DIR` to enable it:
+
+```bash
+uv run python marl_econ_project/scripts/train_ippo.py \
+  --episodes 500 \
+  --save-dir marl_econ_project/models/run1 \
+  --tensorboard marl_econ_project/tb_logs
+```
+
+Then launch TensorBoard to view live metrics:
+
+```bash
+tensorboard --logdir marl_econ_project/tb_logs
+```
+
+### Metrics Logged
+
+| Metric | Description |
+|--------|-------------|
+| `econ/market_mean_price` | Average price across all landlords |
+| `econ/price_dispersion` | Std dev of prices (convergence indicator) |
+| `econ/collusion_index` | 0 = competitive (marginal cost), 1 = monopolistic (price ceiling) |
+| `econ/market_vacancy_rate` | Fraction of tenants without a landlord |
+| `econ/mean_occupancy` | Average occupancy fraction across landlords |
+| `econ/mean_revenue` | Average landlord revenue |
+| `econ/mean_reward` | Mean reward across agents per step |
+| `econ/rolling_reward_100` | 100-step rolling average reward (smoothed) |
+| `econ/policy_entropy` | Policy exploration indicator (higher = more random) |
+| `econ/agent_N_price` | Individual landlord prices (when <= 10 landlords) |
+
+The **collusion index** is the key thesis metric: it measures how far above marginal cost the agents are pricing. Watch for this to rise and stabilize during training — that signals learned tacit collusion.
+
 ## Important Notes
 
 - **Landlord count must match:** The number of landlords used during simulation must match the number used during training (since agents share a single policy trained on that market size).
