@@ -135,6 +135,7 @@ def train_ippo(
     train_config: TrainingConfig,
     save_dir: Path,
     verbose: int = 0,
+    tensorboard_dir: Optional[Path] = None,
 ) -> dict:
     """
     Train an IPPO model, save it, and return metrics.
@@ -144,6 +145,8 @@ def train_ippo(
       train_config: PPO hyperparameters.
       save_dir: Directory to save the trained model + config.
       verbose: SB3 verbosity level (0=silent, 1=info).
+      tensorboard_dir: If provided, enable TensorBoard logging with
+                       economic telemetry callback to this directory.
 
     Returns:
       Dict with keys: model_path, total_timesteps, training_time_s,
@@ -164,6 +167,9 @@ def train_ippo(
     # Note: seed is not passed to PPO because SuperSuit's ConcatVecEnv
     # doesn't support the .seed() method that SB3 calls internally.
     # Reproducibility is handled via sim_config.seed in the env instead.
+    # Enable TensorBoard logging if a directory is provided
+    tb_log = str(tensorboard_dir) if tensorboard_dir else None
+
     model = PPO(
         "MlpPolicy",
         vec_env,
@@ -174,11 +180,25 @@ def train_ippo(
         gamma=train_config.gamma,
         verbose=verbose,
         policy_kwargs=dict(net_arch=list(train_config.net_arch)),
+        tensorboard_log=tb_log,
     )
+
+    # Build callback list (economic telemetry when TensorBoard is enabled)
+    callbacks = []
+    if tensorboard_dir is not None:
+        from src.callbacks import EconTelemetryCallback
+        callbacks.append(EconTelemetryCallback(
+            sim_config=sim_config,
+            vec_env=vec_env,
+            verbose=verbose,
+        ))
 
     # Train
     t0 = time.perf_counter()
-    model.learn(total_timesteps=total_timesteps)
+    model.learn(
+        total_timesteps=total_timesteps,
+        callback=callbacks if callbacks else None,
+    )
     training_time_s = time.perf_counter() - t0
 
     # Save model

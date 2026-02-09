@@ -73,6 +73,13 @@ def main():
         default=42,
         help="Random seed (default: 42)",
     )
+    parser.add_argument(
+        "--tensorboard",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help="Enable TensorBoard logging with economic telemetry to DIR",
+    )
     args = parser.parse_args()
 
     # Build configs from CLI args
@@ -102,6 +109,8 @@ def main():
     print(f"  Learning rate: {train_config.learning_rate}")
     print(f"  Batch size: {train_config.batch_size}")
     print(f"  Save dir: {args.save_dir}")
+    if args.tensorboard:
+        print(f"  TensorBoard: {args.tensorboard}")
     print()
 
     # Train
@@ -110,6 +119,7 @@ def main():
         train_config=train_config,
         save_dir=args.save_dir,
         verbose=1,
+        tensorboard_dir=args.tensorboard,
     )
 
     print(f"\nModel saved to {results['model_path']}")
