@@ -11,15 +11,20 @@ Design Principles:
 - Float32 for memory efficiency (sufficient precision for simulation)
 """
 
+from __future__ import annotations
+
 import numpy as np
 from numpy.typing import NDArray
-from typing import Tuple, NamedTuple
+from typing import Tuple, NamedTuple, TYPE_CHECKING
 
 from .constants import (
     INCOME, CURRENT_RENT, LANDLORD_ID, LEASE_TIMER, BRAND_PREF, COMMUTE_COST,
     NUM_TENANT_COLS, LEASE_TERM_MONTHS, AFFORDABILITY_RATIO, SWITCHING_COST_BASE,
     INCOME_LOG_MEAN, INCOME_LOG_SIGMA, LOGIT_TEMPERATURE, QUALITY_BASELINE
 )
+
+if TYPE_CHECKING:
+    from ..config import SimulationConfig
 
 
 class StepResult(NamedTuple):
@@ -41,38 +46,71 @@ class PhysicsEngine:
 
     __slots__ = (
         'num_tenants', 'num_landlords', 'tenants', 'rng', '_initial_price',
-        '_shopper_mask', '_utility_buffer', '_prob_buffer'
+        '_shopper_mask', '_utility_buffer', '_prob_buffer',
+        # Config-driven parameters (override module constants when config provided)
+        '_income_log_mean', '_income_log_sigma', '_affordability_ratio',
+        '_switching_cost_base', '_logit_temperature', '_quality_baseline',
+        '_lease_term_months',
     )
 
     def __init__(
         self,
-        num_tenants: int,
-        num_landlords: int,
+        num_tenants: int = 1000,
+        num_landlords: int = 5,
         seed: int | None = None,
-        initial_price: float = 1500.0
+        initial_price: float = 1500.0,
+        config: SimulationConfig | None = None,
     ):
         """
         Initialize the physics engine.
+
+        Two construction modes:
+        1. Explicit args: PhysicsEngine(num_tenants=100, num_landlords=5, ...)
+        2. Config object:  PhysicsEngine(config=my_config)
 
         Args:
             num_tenants: Total number of tenants in the market
             num_landlords: Number of competing landlords
             seed: Random seed for reproducibility
             initial_price: Starting rent for all tenants (default $1500)
+            config: Optional SimulationConfig to override all other params
         """
-        self.num_tenants = num_tenants
-        self.num_landlords = num_landlords
-        self.rng = np.random.default_rng(seed)
-        self._initial_price = initial_price
+        # If config provided, use its values; otherwise use explicit args
+        if config is not None:
+            self.num_tenants = config.num_tenants
+            self.num_landlords = config.num_landlords
+            self.rng = np.random.default_rng(config.seed)
+            self._initial_price = config.initial_rent
+            # Config-driven economic parameters
+            self._income_log_mean = config.income_log_mean
+            self._income_log_sigma = config.income_log_sigma
+            self._affordability_ratio = config.affordability_ratio
+            self._switching_cost_base = config.moving_cost
+            self._logit_temperature = config.logit_temperature
+            self._quality_baseline = config.quality_baseline
+            self._lease_term_months = config.lease_term_months
+        else:
+            self.num_tenants = num_tenants
+            self.num_landlords = num_landlords
+            self.rng = np.random.default_rng(seed)
+            self._initial_price = initial_price
+            # Fall back to module-level constants
+            self._income_log_mean = INCOME_LOG_MEAN
+            self._income_log_sigma = INCOME_LOG_SIGMA
+            self._affordability_ratio = AFFORDABILITY_RATIO
+            self._switching_cost_base = SWITCHING_COST_BASE
+            self._logit_temperature = LOGIT_TEMPERATURE
+            self._quality_baseline = QUALITY_BASELINE
+            self._lease_term_months = LEASE_TERM_MONTHS
 
         # Initialize tenant matrix
         self.tenants = self._initialize_tenants()
 
         # Pre-allocate buffers for step computations (avoids repeated allocation)
         # Max shoppers is all tenants; we slice as needed
-        self._shopper_mask = np.zeros(num_tenants, dtype=np.bool_)
-        self._utility_buffer = np.zeros((num_tenants, num_landlords + 1), dtype=np.float32)
-        self._prob_buffer = np.zeros((num_tenants, num_landlords + 1), dtype=np.float32)
+        self._shopper_mask = np.zeros(self.num_tenants, dtype=np.bool_)
+        self._utility_buffer = np.zeros((self.num_tenants, self.num_landlords + 1), dtype=np.float32)
+        self._prob_buffer = np.zeros((self.num_tenants, self.num_landlords + 1), dtype=np.float32)
 
     def _initialize_tenants(self) -> NDArray[np.float32]:
         """
@@ -83,9 +121,9 @@ class PhysicsEngine:
         """
         tenants = np.zeros((self.num_tenants, NUM_TENANT_COLS), dtype=np.float32)
 
-        # Column 0: Income (log-normal, targeting ~$65k mean)
+        # Column 0: Income (log-normal, targeting configured mean)
         tenants[:, INCOME] = self.rng.lognormal(
-            INCOME_LOG_MEAN, INCOME_LOG_SIGMA, self.num_tenants
+            self._income_log_mean, self._income_log_sigma, self.num_tenants
         ).astype(np.float32)
 
         # Column 2: Landlord ID (uniform random assignment for those who can afford)
@@ -94,7 +132,7 @@ class PhysicsEngine:
         ).astype(np.float32)
 
         # Check affordability: tenants who can't afford initial price start homeless
-        max_affordable = tenants[:, INCOME] * (AFFORDABILITY_RATIO / 12.0)
+        max_affordable = tenants[:, INCOME] * (self._affordability_ratio / 12.0)
         cannot_afford = max_affordable < self._initial_price
 
         # Mark unaffordable tenants as homeless (-1), set their rent to 0
@@ -106,7 +144,7 @@ class PhysicsEngine:
         # Housed tenants: staggered 1-12 months to prevent mass migration
         # Homeless tenants: timer=1 so they shop immediately
         tenants[:, LEASE_TIMER] = self.rng.integers(
-            1, LEASE_TERM_MONTHS + 1, self.num_tenants
+            1, self._lease_term_months + 1, self.num_tenants
         ).astype(np.float32)
         tenants[cannot_afford, LEASE_TIMER] = 1
 
@@ -230,7 +268,7 @@ class PhysicsEngine:
         income_scale = incomes / 12000.0  # Scale to ~5 for median income
 
         # Monthly affordability ceiling
-        max_affordable = incomes * (AFFORDABILITY_RATIO / 12.0)
+        max_affordable = incomes * (self._affordability_ratio / 12.0)
 
         # =================================================================
         # Compute base utility for each landlord (broadcasting)
@@ -242,7 +280,7 @@ class PhysicsEngine:
 
         # Base quality for all landlords (broadcast: num_shoppers x num_landlords)
         quality = np.full(
-            (num_shoppers, self.num_landlords), QUALITY_BASELINE, dtype=np.float32
+            (num_shoppers, self.num_landlords), self._quality_baseline, dtype=np.float32
         )
 
         # Add brand differentiation: first half of landlords preferred by +pref tenants
@@ -257,7 +295,7 @@ class PhysicsEngine:
         # Switching cost (only for moves, not renewals)
         # Base switching cost + commute adjustment
         switching_cost = (
-            SWITCHING_COST_BASE / income_scale[:, np.newaxis] +
+            self._switching_cost_base / income_scale[:, np.newaxis] +
             commute_costs[:, np.newaxis] * 0.5  # Commute cost adds 0-0.5 disutility
         )
 
@@ -309,7 +347,7 @@ class PhysicsEngine:
             (num_shoppers,) array of chosen landlord IDs (-1 = homeless/no affordable option)
         """
         # Numerically stable softmax
-        utilities_scaled = utilities / LOGIT_TEMPERATURE
+        utilities_scaled = utilities / self._logit_temperature
         max_util = np.max(utilities_scaled, axis=1, keepdims=True)
 
         # Detect tenants with no affordable options (all utilities = -inf)
@@ -391,7 +429,7 @@ class PhysicsEngine:
 
         # Reset lease timers for housed tenants
         # Homeless tenants get timer=1 so they shop again next month
-        new_timers = np.where(is_homeless, 1, LEASE_TERM_MONTHS)
+        new_timers = np.where(is_homeless, 1, self._lease_term_months)
         self.tenants[shopper_indices, LEASE_TIMER] = new_timers
 
         return moves
