@@ -20,6 +20,9 @@ from src.training import TrainingConfig, train_ippo
 # Default save location (relative to project root)
 _PROJECT_ROOT = Path(__file__).parent.parent
 
+# Pull defaults from SimulationConfig so CLI stays in sync automatically
+_DEFAULTS = SimulationConfig()
+
 
 def main():
     parser = argparse.ArgumentParser(
@@ -52,27 +55,72 @@ def main():
     parser.add_argument(
         "--num-landlords",
         type=int,
-        default=5,
-        help="Number of landlord agents (default: 5)",
+        default=_DEFAULTS.num_landlords,
+        help=f"Number of landlord agents (default: {_DEFAULTS.num_landlords})",
     )
     parser.add_argument(
         "--num-tenants",
         type=int,
-        default=1000,
-        help="Number of tenants (default: 1000)",
+        default=_DEFAULTS.num_tenants,
+        help=f"Number of tenants (default: {_DEFAULTS.num_tenants})",
     )
     parser.add_argument(
         "--num-steps",
         type=int,
-        default=120,
-        help="Episode length in months (default: 120)",
+        default=_DEFAULTS.num_steps,
+        help=f"Episode length in months (default: {_DEFAULTS.num_steps})",
     )
     parser.add_argument(
         "--seed",
         type=int,
-        default=42,
-        help="Random seed (default: 42)",
+        default=_DEFAULTS.seed,
+        help=f"Random seed (default: {_DEFAULTS.seed})",
     )
+
+    # --- Economic parameters ---
+    parser.add_argument(
+        "--avg-income",
+        type=float,
+        default=_DEFAULTS.avg_yearly_income,
+        help=f"Average yearly tenant income (default: {_DEFAULTS.avg_yearly_income:.0f})",
+    )
+    parser.add_argument(
+        "--initial-rent",
+        type=float,
+        default=_DEFAULTS.initial_rent,
+        help=f"Starting rent for all landlords in $/mo (default: {_DEFAULTS.initial_rent:.0f})",
+    )
+    parser.add_argument(
+        "--marginal-cost",
+        type=float,
+        default=_DEFAULTS.marginal_cost,
+        help=f"Landlord cost per unit per month (default: {_DEFAULTS.marginal_cost:.0f})",
+    )
+    parser.add_argument(
+        "--moving-cost",
+        type=float,
+        default=_DEFAULTS.moving_cost,
+        help=f"Tenant switching cost in dollars (default: {_DEFAULTS.moving_cost:.0f})",
+    )
+    parser.add_argument(
+        "--affordability-ratio",
+        type=float,
+        default=_DEFAULTS.affordability_ratio,
+        help=f"Max rent-to-income ratio (default: {_DEFAULTS.affordability_ratio})",
+    )
+    parser.add_argument(
+        "--logit-temperature",
+        type=float,
+        default=_DEFAULTS.logit_temperature,
+        help=f"Tenant choice randomness; higher = more random (default: {_DEFAULTS.logit_temperature})",
+    )
+    parser.add_argument(
+        "--quality-baseline",
+        type=float,
+        default=_DEFAULTS.quality_baseline,
+        help=f"Base quality for all landlords (default: {_DEFAULTS.quality_baseline})",
+    )
+
     parser.add_argument(
         "--tensorboard",
         type=Path,
@@ -88,6 +136,13 @@ def main():
         num_tenants=args.num_tenants,
         num_steps=args.num_steps,
         seed=args.seed,
+        avg_yearly_income=args.avg_income,
+        initial_rent=args.initial_rent,
+        marginal_cost=args.marginal_cost,
+        moving_cost=args.moving_cost,
+        affordability_ratio=args.affordability_ratio,
+        logit_temperature=args.logit_temperature,
+        quality_baseline=args.quality_baseline,
     )
     train_config = TrainingConfig(
         episodes=args.episodes,
@@ -100,10 +155,19 @@ def main():
     print("=" * 60)
     print("IPPO TRAINING: Housing Market Landlord Agents")
     print("=" * 60)
-    print(f"\nConfig:")
+    print(f"\nMarket structure:")
     print(f"  Landlords: {sim_config.num_landlords}")
     print(f"  Tenants: {sim_config.num_tenants}")
     print(f"  Episode length: {sim_config.num_steps} months")
+    print(f"\nEconomic parameters:")
+    print(f"  Avg yearly income: ${sim_config.avg_yearly_income:,.0f}")
+    print(f"  Initial rent: ${sim_config.initial_rent:,.0f}/mo")
+    print(f"  Marginal cost: ${sim_config.marginal_cost:,.0f}/mo")
+    print(f"  Moving cost: ${sim_config.moving_cost:,.0f}")
+    print(f"  Affordability ratio: {sim_config.affordability_ratio}")
+    print(f"  Logit temperature: {sim_config.logit_temperature}")
+    print(f"  Quality baseline: {sim_config.quality_baseline}")
+    print(f"\nTraining:")
     print(f"  Episodes: {train_config.episodes}")
     print(f"  Total timesteps: {total_timesteps:,}")
     print(f"  Learning rate: {train_config.learning_rate}")
