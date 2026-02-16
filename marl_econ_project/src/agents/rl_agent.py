@@ -30,7 +30,7 @@ class RLAgent(BaseAgent):
   # Override __slots__ — need extra attrs beyond BaseAgent
   __slots__ = (
     "_model", "_num_tenants", "_num_landlords", "_price_ceiling",
-    "_last_expiry_risk", "_last_market_mean_price",
+    "_last_expiry_risk", "_last_market_mean_price", "_deterministic",
   )
 
   def __init__(
@@ -41,6 +41,7 @@ class RLAgent(BaseAgent):
     num_tenants: int,
     num_landlords: int,
     price_ceiling: float = 5000.0,
+    deterministic: bool = True,
   ):
     """
     Initialize the RL agent with a pre-trained model.
@@ -52,12 +53,15 @@ class RLAgent(BaseAgent):
       num_tenants: Total tenants in the market (for normalization).
       num_landlords: Total landlords (for fair-share computation).
       price_ceiling: Max price bound (must match training env).
+      deterministic: If True, pick argmax action; if False, sample
+                     from the policy distribution (keeps exploration).
     """
     super().__init__(landlord_id, initial_price, price_ceiling=price_ceiling)
     self._model = PPO.load(model_path)
     self._num_tenants = num_tenants
     self._num_landlords = num_landlords
     self._price_ceiling = price_ceiling
+    self._deterministic = deterministic
     # These are set externally before act() via set_market_state()
     self._last_expiry_risk: float = 0.0
     self._last_market_mean_price: float = initial_price
@@ -111,5 +115,5 @@ class RLAgent(BaseAgent):
     ], dtype=np.float32)
     obs = np.clip(obs, 0.0, 1.0)
 
-    action, _ = self._model.predict(obs, deterministic=True)
+    action, _ = self._model.predict(obs, deterministic=self._deterministic)
     return int(action)

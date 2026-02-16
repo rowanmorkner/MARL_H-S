@@ -178,6 +178,11 @@ def main():
         help="Path to trained SB3 model (.zip) for RLAgent",
     )
     parser.add_argument(
+        "--stochastic",
+        action="store_true",
+        help="Use stochastic (sampling) inference for RLAgent instead of deterministic argmax",
+    )
+    parser.add_argument(
         "--no-analyze",
         action="store_true",
         help="Skip generating analysis plots after simulation",
@@ -220,27 +225,33 @@ def main():
     # Initialize physics engine with config
     engine = PhysicsEngine(config=config)
 
+    # Randomize starting prices ±10% to match training env and create
+    # immediate price dispersion (identical prices → identical obs → flatline)
+    rng = np.random.default_rng(config.seed)
+    initial_prices = config.initial_rent * rng.uniform(0.90, 1.10, config.num_landlords)
+
     # Create agents via factory
     agents: List[BaseAgent] = []
     for i in range(config.num_landlords):
         if config.agent_type == "RLAgent":
             agents.append(RLAgent(
                 landlord_id=i,
-                initial_price=config.initial_rent,
+                initial_price=initial_prices[i],
                 model_path=config.rl_model_path,
                 num_tenants=config.num_tenants,
                 num_landlords=config.num_landlords,
+                deterministic=not args.stochastic,
             ))
         elif config.agent_type == "RandomAgent":
             agents.append(RandomAgent(
                 landlord_id=i,
-                initial_price=config.initial_rent,
+                initial_price=initial_prices[i],
                 seed=config.seed + i,
             ))
         else:
             agents.append(OccupancyRuleAgent(
                 landlord_id=i,
-                initial_price=config.initial_rent,
+                initial_price=initial_prices[i],
                 target_occupancy=config.target_occupancy,
                 num_landlords=config.num_landlords,
             ))
