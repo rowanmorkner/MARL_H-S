@@ -222,11 +222,13 @@ def train_ippo(
         f.write(f"total_timesteps={total_timesteps}\n")
 
     # Quick eval: run one episode and measure total reward
+    # Guard against infinite loops if env never signals done
+    max_eval_steps = sim_config.num_steps * 2
     obs = vec_env.reset()
     total_eval_reward = 0.0
     eval_steps = 0
     done = False
-    while not done:
+    while not done and eval_steps < max_eval_steps:
         action, _ = model.predict(obs, deterministic=True)
         obs, rewards, dones, infos = vec_env.step(action)
         total_eval_reward += float(rewards.sum())

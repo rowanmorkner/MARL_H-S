@@ -304,18 +304,23 @@ class PhysicsEngine:
 
         # =================================================================
         # Renewal option: no switching cost, use renewal price
+        # Only for housed tenants — homeless (LANDLORD_ID == -1) would cause
+        # negative indexing into renewal_prices/quality, corrupting the last
+        # landlord's utility column.
         # =================================================================
-        # For each shopper's current landlord, compute renewal utility
         shopper_range = np.arange(num_shoppers)
+        housed_mask = current_landlords >= 0
+        housed_range = shopper_range[housed_mask]
+        housed_landlords = current_landlords[housed_mask]
 
         renewal_price_disutility = (
-            renewal_prices[current_landlords] / income_scale
+            renewal_prices[housed_landlords] / income_scale[housed_mask]
         )
-        renewal_quality = quality[shopper_range, current_landlords]
+        renewal_quality = quality[housed_range, housed_landlords]
         renewal_utility = renewal_quality - renewal_price_disutility
 
         # Override the current landlord option with renewal utility (no switching cost)
-        utilities[shopper_range, current_landlords] = renewal_utility
+        utilities[housed_range, housed_landlords] = renewal_utility
 
         # =================================================================
         # Affordability mask: set utility to -inf for unaffordable options
@@ -323,9 +328,14 @@ class PhysicsEngine:
         unaffordable = street_prices[np.newaxis, :] > max_affordable[:, np.newaxis]
         utilities[unaffordable] = -np.inf
 
-        # Renewal affordability check
-        renewal_unaffordable = renewal_prices[current_landlords] > max_affordable
-        utilities[renewal_unaffordable, current_landlords[renewal_unaffordable]] = -np.inf
+        # Renewal affordability check (housed tenants only)
+        renewal_unaffordable_mask = housed_mask.copy()
+        renewal_unaffordable_mask[housed_mask] &= (
+            renewal_prices[housed_landlords] > max_affordable[housed_mask]
+        )
+        unaffordable_range = shopper_range[renewal_unaffordable_mask]
+        unaffordable_landlords = current_landlords[renewal_unaffordable_mask]
+        utilities[unaffordable_range, unaffordable_landlords] = -np.inf
 
         return utilities
 

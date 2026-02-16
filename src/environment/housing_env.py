@@ -97,8 +97,11 @@ class HousingMarketEnv(ParallelEnv):
     # Fresh physics engine with new tenant draws
     self._engine = PhysicsEngine(config=self._config)
 
-    # Reset prices to initial rent
-    self._prices[:] = self._config.initial_rent
+    # Randomize starting prices ±10% around initial_rent to create
+    # immediate price dispersion so tenants have a reason to move.
+    rng = np.random.default_rng(seed)
+    noise = rng.uniform(0.90, 1.10, self._config.num_landlords)
+    self._prices[:] = self._config.initial_rent * noise
     self._step_count = 0
 
     # Run one engine step with initial prices to get baseline metrics
@@ -155,9 +158,13 @@ class HousingMarketEnv(ParallelEnv):
     truncated = {}
     infos = {}
 
-    # Normalization constant for reward stability
+    # Normalization constant: scale by expected profit per agent so typical
+    # rewards are ~1.0 and price-change deltas are ~0.01–0.05 (meaningful
+    # gradient signal for PPO). Old denominator used price_ceiling which
+    # crushed rewards to ~0.001.
     reward_norm = (
-      self._price_ceiling * self._config.num_tenants / self._config.num_landlords
+      (self._config.initial_rent - self._config.marginal_cost)
+      * self._config.num_tenants / self._config.num_landlords
     )
 
     for i, agent in enumerate(self.agents):

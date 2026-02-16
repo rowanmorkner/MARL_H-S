@@ -120,6 +120,12 @@ def main():
         default=_DEFAULTS.quality_baseline,
         help=f"Base quality for all landlords (default: {_DEFAULTS.quality_baseline})",
     )
+    parser.add_argument(
+        "--lease-term",
+        type=int,
+        default=3,
+        help="Lease term in months for training (default: 3, shorter = faster feedback)",
+    )
 
     parser.add_argument(
         "--tensorboard",
@@ -143,6 +149,7 @@ def main():
         affordability_ratio=args.affordability_ratio,
         logit_temperature=args.logit_temperature,
         quality_baseline=args.quality_baseline,
+        lease_term_months=args.lease_term,
     )
     train_config = TrainingConfig(
         episodes=args.episodes,
@@ -167,6 +174,7 @@ def main():
     print(f"  Affordability ratio: {sim_config.affordability_ratio}")
     print(f"  Logit temperature: {sim_config.logit_temperature}")
     print(f"  Quality baseline: {sim_config.quality_baseline}")
+    print(f"  Lease term: {sim_config.lease_term_months} months")
     print(f"\nTraining:")
     print(f"  Episodes: {train_config.episodes}")
     print(f"  Total timesteps: {total_timesteps:,}")

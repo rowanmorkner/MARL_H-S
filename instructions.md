@@ -50,10 +50,10 @@ uv run python scripts/train_ippo.py \
 
 ```bash
 uv run python scripts/train_ippo.py \
-  --episodes 100000 \
+  --episodes 1000 \
   --lr 1e-4 \
   --num-landlords 5 \
-  --num-tenants 1000 \
+  --num-tenants 10000 \
   --save-dir models/long_run \
   --tensorboard tb_logs
 ```
@@ -161,6 +161,11 @@ uv run python scripts/collect_data.py \
   --steps 120 \
   -o data/raw/rl_run
 ```
+uv run python scripts/collect_data.py \
+  --agent-type RLAgent \
+  --model-path models/long_run/ippo_model.zip \
+  --steps 120 \
+  -o data/raw/ippo_1000_run
 
 Each output directory contains analysis plots for side-by-side comparison.
 
