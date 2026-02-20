@@ -48,6 +48,7 @@ def generate_report(
     tenant_csv: Path,
     market_csv: Path,
     output_dir: Path,
+    plots_dir: Optional[Path] = None,
     config: Optional[SimulationConfig] = None,
 ) -> Path:
     """
@@ -56,7 +57,8 @@ def generate_report(
     Args:
         tenant_csv: Path to tenant history CSV.
         market_csv: Path to market history CSV.
-        output_dir: Directory to save PNGs and summary_stats.txt.
+        output_dir: Directory to save summary_stats.txt.
+        plots_dir: Directory to save PNGs. Defaults to output_dir if not provided.
         config: Optional SimulationConfig for economic parameters.
                 Falls back to SimulationConfig defaults if not provided.
 
@@ -69,6 +71,10 @@ def generate_report(
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Plots go into a separate subdirectory if specified
+    plots_dir = Path(plots_dir) if plots_dir else output_dir
+    plots_dir.mkdir(parents=True, exist_ok=True)
 
     # Load data with explicit dtypes
     tenant_df = pd.read_csv(tenant_csv, dtype=TENANT_DTYPES)
@@ -99,7 +105,7 @@ def generate_report(
     ]
 
     for filename, fig in plot_specs:
-        fig.savefig(output_dir / f"{filename}.png", dpi=150, bbox_inches="tight")
+        fig.savefig(plots_dir / f"{filename}.png", dpi=150, bbox_inches="tight")
         plt.close(fig)
 
     # --- Summary stats ---

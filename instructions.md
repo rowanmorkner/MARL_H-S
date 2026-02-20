@@ -1,44 +1,89 @@
-
-
 ## Training
 
+### Quick (all defaults)
 
-### Long Run (tuned hyperparameters)
+```bash
+uv run python scripts/train_ippo.py
+```
+
+### Full (all flags, modify and paste)
 
 ```bash
 uv run python scripts/train_ippo.py \
-  --episodes 100 \
-  --lr 1e-4 \
-  --num-landlords 10 \
+  --episodes 500 \
+  --lr 3e-4 \
+  --batch-size 64 \
+  --save-dir models/ippo_1 \
+  --tensorboard tb_logs \
+  --num-landlords 5 \
   --num-tenants 1000 \
-  --save-dir models/ippo_6 \
-  --initial-rent 500 
+  --num-steps 120 \
+  --seed 42 \
+  --avg-income 65000 \
+  --initial-rent 1000 \
+  --marginal-cost 350 \
+  --moving-cost 1500 \
+  --affordability-ratio 0.50 \
+  --logit-temperature 1.0 \
+  --quality-baseline 5.0 \
+  --lease-term 12 \
+  --excess-supply 0.05 \
+  --price-sensitivity 0.05 \
+  --outside-option-quality -2.0 \
+  --outside-option-cost 800 \
+  --incumbency-bonus 0.3 \
+  --soft-affordability-threshold 0.30 \
+  --burden-steepness 50.0 \
+  --brand-pref-weight 0.5
 ```
 
 ### CLI Options
 
+#### Training-Specific
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--episodes`            | 500  | Number of training episodes |
 | `--lr`                  | 3e-4 | Learning rate |
 | `--batch-size`          | 64   | Mini-batch size for PPO updates |
-| `--save-dir`            | `models/ippo_default` | Where to save the trained model |
+| `--save-dir`            | `models/ippo_N` *(auto-incremented)* | Where to save the trained model |
+| `--tensorboard`         | *(disabled)* | Directory for TensorBoard economic telemetry |
+
+#### Shared Simulation Parameters
+
+These flags are available to both `train_ippo.py` and `collect_data.py`.
+
+| Flag | Default | Description |
+|------|---------|-------------|
 | `--num-landlords`       | 5     | Number of landlord agents |
 | `--num-tenants`         | 1000  | Number of tenants in the market |
-| `--num-steps`           | 120   |  Episode length in months |
+| `--num-steps`           | 120   | Episode length in months |
 | `--seed`                | 42    | Random seed for the environment |
-| `--tensorboard`         | *(disabled)* | Directory for TensorBoard economic telemetry |
-| `avg-income`            | 65000 | Average yearly tenant income in dollars |
-| `initial-rent`          | 1500  | Starting rent for all landlords in $/mo |
+| `--avg-income`          | 65000 | Average yearly tenant income in dollars |
+| `--initial-rent`        | 1000  | Starting rent for all landlords in $/mo |
 | `--marginal-cost`       | 350   | Landlord cost per unit per month in dollars |
-| `--moving-cost`         | 2000  | Tenant switching cost in dollars |
-| `--affordability-ratio` | 0.5   | Max rent-to-income ratio for tenants |
+| `--moving-cost`         | 1500  | Tenant switching cost in dollars |
+| `--affordability-ratio` | 0.50  | Hard ceiling on rent-to-income ratio (monthly) |
 | `--logit-temperature`   | 1.0   | Tenant choice randomness; higher = more random |
-| `--quality-baseline`    | 0.5   | Base quality for all landlords (0 to 1) |
-| `--lease-term`          | 12    | Lease term in months for training (shorter = faster feedback) |
-| `--excess-supply`       | 0.05  | Excess supply ratio: total units = tenants * (1 + ratio) |
+| `--quality-baseline`    | 5.0   | Base quality of stable housing vs homelessness |
+| `--lease-term`          | 12    | Lease term in months |
+| `--excess-supply`       | 0.05  | Excess supply ratio: total units = tenants × (1 + ratio) |
 
+#### Tenant Decision Model (McFadden Logit)
+
+These parameters control the theory-grounded tenant choice model. See the
+[PR description](https://github.com/rowanmorkner/MARL_H-S/pull/1) for
+economic references.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--price-sensitivity`            | 0.05  | β coefficient scaling price/income into utility space |
+| `--outside-option-quality`       | -2.0  | Non-financial utility of exiting the market (negative = bad) |
+| `--outside-option-cost`          | 800   | Monthly dollar cost of the outside option (shelter, etc.) |
+| `--incumbency-bonus`             | 0.3   | Extra utility for renewing at current landlord (status quo bias) |
+| `--soft-affordability-threshold` | 0.30  | Rent-to-income ratio where quadratic penalty kicks in |
+| `--burden-steepness`             | 50.0  | Quadratic penalty coefficient above soft threshold |
+| `--brand-pref-weight`            | 0.5   | Weight on tenant brand_pref × landlord_quality interaction |
 
 
 ## TensorBoard Monitoring
@@ -54,39 +99,63 @@ Open `http://localhost:6006` in your browser. Metrics update live during trainin
 
 ## Running Simulations
 
-### Command-Line
+Output structure: `data/<model>/run_N/` containing CSVs, `summary_stats.txt`,
+and a `plots/` subdirectory. Run number auto-increments per experiment group.
+
+### Quick (all defaults, rule-based agent)
+
+```bash
+uv run python scripts/collect_data.py
+```
+
+### Full (all flags, modify and paste)
 
 ```bash
 uv run python scripts/collect_data.py \
-  --agent-type RLAgent \
-  --model-path models/ippo_6/ippo_model.zip \
-  --steps 120 \
-  --tenants 1000 \
-  --landlords 10 \
-  --price 500 \
-  --excess-supply 0.05 \
+  --model ippo_1 \
   --stochastic \
-  -o data/raw
+  --no-analyze \
+  --num-landlords 5 \
+  --num-tenants 1000 \
+  --num-steps 120 \
+  --seed 42 \
+  --avg-income 65000 \
+  --initial-rent 1000 \
+  --marginal-cost 350 \
+  --moving-cost 1500 \
+  --affordability-ratio 0.50 \
+  --logit-temperature 1.0 \
+  --quality-baseline 5.0 \
+  --lease-term 12 \
+  --excess-supply 0.05 \
+  --price-sensitivity 0.05 \
+  --outside-option-quality -2.0 \
+  --outside-option-cost 800 \
+  --incumbency-bonus 0.3 \
+  --soft-affordability-threshold 0.30 \
+  --burden-steepness 50.0 \
+  --brand-pref-weight 0.5
 ```
 
-Add `--no-analyze` to skip plot generation.
+### `--model` Shorthand
+
+| Value | Agent | Run name | Model path |
+|-------|-------|----------|------------|
+| `occ` *(default)* | OccupancyRuleAgent | `occ` | — |
+| `random` | RandomAgent | `random` | — |
+| `ippo_N` | RLAgent | `ippo_N` | `models/ippo_N/ippo_model.zip` |
+| `/path/to/model.zip` | RLAgent | *(parent dir name)* | as given |
+
 
 ### CLI Options
 
-
+#### Simulation-Specific
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--agent-type` | `RLAgent` | Which agent class to simulate
-| `--model-path` | `models/ippo_default/ippo_model.zip` | Path to the trained RL model |
-| `--steps` | 120 | Number of months to simulate |
-| `--tenants` | 1000 | Number of tenants in the simulation |
-| `--landlords` | 5 | Number of landlords in the simulation |
-| `--price` | 500 | Initial rent price for all landlords |
-| `--excess-supply` | 0.0 | Initial excess supply (vacancy rate) in the market |
-| `--stochastic` | *(disabled)* | Whether to enable stochastic elements in the environment (income shocks, etc.) |
-| `-o`, `--output-dir` | `data/raw` | Directory to save raw simulation data and generated plots |
-| `--no-analyze` | *(disabled)* | If set, skip generating plots and only save
-| `seed` | 42 | Random seed for reproducibility |
+| `--model`       | `occ` | Model shorthand: `occ`, `random`, `ippo_N`, or path to `.zip` |
+| `--stochastic`  | *(disabled)* | Enable stochastic (sampling) inference for RLAgent |
+| `--no-analyze`  | *(disabled)* | Skip generating plots; only save CSVs |
 
-
+All [shared simulation parameters](#shared-simulation-parameters) are also
+available (landlords, tenants, steps, income, rent, logit params, etc.).

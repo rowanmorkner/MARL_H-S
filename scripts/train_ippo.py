@@ -7,17 +7,34 @@ convert the PettingZoo parallel environment into a vectorized environment
 suitable for SB3's PPO implementation.
 
 Usage:
-  uv run python scripts/train_ippo.py --episodes 500 --save-dir models/ippo_run1
+  uv run python scripts/train_ippo.py                          # saves to models/ippo_1, then ippo_2, ...
+  uv run python scripts/train_ippo.py --save-dir models/custom # explicit save directory
   uv run python scripts/train_ippo.py --episodes 1000 --lr 1e-4 --num-landlords 5
 """
 
 import argparse
+import re
 from pathlib import Path
 
 from src.config import add_simulation_args, sim_config_from_args
 from src.training import TrainingConfig, train_ippo
 
 _PROJECT_ROOT = Path(__file__).parent.parent
+_MODELS_DIR = _PROJECT_ROOT / "models"
+
+
+def _next_save_dir() -> Path:
+    """Find the next sequential save directory (models/ippo_1, ippo_2, ...).
+
+    Scans existing ippo_N directories under models/ and returns ippo_{max+1}.
+    """
+    max_index = 0
+    if _MODELS_DIR.exists():
+        for entry in _MODELS_DIR.iterdir():
+            match = re.fullmatch(r"ippo_(\d+)", entry.name)
+            if match:
+                max_index = max(max_index, int(match.group(1)))
+    return _MODELS_DIR / f"ippo_{max_index + 1}"
 
 
 def main():
@@ -40,8 +57,8 @@ def main():
     )
     parser.add_argument(
         "--save-dir", type=Path,
-        default=_PROJECT_ROOT / "models" / "ippo_default",
-        help="Directory to save trained model (default: models/ippo_default)",
+        default=None,
+        help="Directory to save trained model (default: models/ippo_N, auto-incremented)",
     )
     parser.add_argument(
         "--tensorboard", type=Path, default=None, metavar="DIR",
@@ -54,6 +71,10 @@ def main():
     parser.set_defaults(lease_term=3)
 
     args = parser.parse_args()
+
+    # Resolve auto-incremented save directory if not explicitly provided
+    if args.save_dir is None:
+        args.save_dir = _next_save_dir()
 
     # Build configs from CLI args
     sim_config = sim_config_from_args(args)

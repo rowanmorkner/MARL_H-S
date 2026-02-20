@@ -2,22 +2,32 @@
 """
 Data Collection Script - Export full simulation state to CSV.
 
-Outputs:
-  - tenant_history.csv: Full tenant matrix at every timestep
-  - market_history.csv: Per-landlord metrics (price, occupancy, revenue) per timestep
+Outputs (per run):
+  data/<run-name>/run_N/
+    tenant_history.csv   - Full tenant matrix at every timestep
+    market_history.csv   - Per-landlord metrics per timestep
+    summary_stats.txt    - Aggregate statistics
+    plots/               - Analysis PNGs
 
 Usage:
-    python scripts/collect_data.py [--output-dir OUTPUT_DIR] [--num-steps 120]
+    python scripts/collect_data.py                       # OccupancyRuleAgent → data/occ/run_1/
+    python scripts/collect_data.py --model ippo_7        # RLAgent → data/ippo_7/run_1/
+    python scripts/collect_data.py --model random        # RandomAgent → data/random/run_1/
+    python scripts/collect_data.py --model occ           # OccupancyRuleAgent → data/occ/run_1/
 """
 
 import argparse
 import csv
+import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import List
 
 import numpy as np
 
 _PROJECT_ROOT = Path(__file__).parent.parent
+_MODELS_DIR = _PROJECT_ROOT / "models"
+_DATA_DIR = _PROJECT_ROOT / "data"
 
 from src.config import add_simulation_args, sim_config_from_args, SimulationConfig
 from src.physics.engine import PhysicsEngine
@@ -26,6 +36,83 @@ from src.physics.constants import (
 )
 from src.agents import OccupancyRuleAgent, RandomAgent, RLAgent, BaseAgent
 from src.analysis.report import generate_report
+
+# Shorthand aliases for --model flag
+_AGENT_ALIASES = {
+    "occ": "OccupancyRuleAgent",
+    "random": "RandomAgent",
+}
+
+
+@dataclass
+class ResolvedModel:
+    """Parsed result of the --model flag."""
+    agent_type: str       # "OccupancyRuleAgent" | "RLAgent" | "RandomAgent"
+    model_path: str       # Path to .zip for RLAgent, empty otherwise
+    run_name: str         # Directory name under data/
+
+
+def _resolve_model(model_arg: str) -> ResolvedModel:
+    """Resolve a --model shorthand into agent type, model path, and run name.
+
+    Accepts:
+      - "occ"      → OccupancyRuleAgent, no model, run_name="occ"
+      - "random"   → RandomAgent, no model, run_name="random"
+      - "ippo_7"   → RLAgent, models/ippo_7/ippo_model.zip, run_name="ippo_7"
+      - Full path  → RLAgent, that path, run_name inferred from path
+    """
+    # Check shorthand aliases first
+    if model_arg in _AGENT_ALIASES:
+        return ResolvedModel(
+            agent_type=_AGENT_ALIASES[model_arg],
+            model_path="",
+            run_name=model_arg,
+        )
+
+    # Check if it's an ippo_N shorthand (resolve to model directory)
+    if re.fullmatch(r"ippo_\d+", model_arg):
+        model_zip = _MODELS_DIR / model_arg / "ippo_model.zip"
+        if not model_zip.exists():
+            raise FileNotFoundError(
+                f"Model not found: {model_zip}\n"
+                f"Train first with: uv run python scripts/train_ippo.py --save-dir models/{model_arg}"
+            )
+        return ResolvedModel(
+            agent_type="RLAgent",
+            model_path=str(model_zip),
+            run_name=model_arg,
+        )
+
+    # Treat as a direct path to a model .zip
+    model_path = Path(model_arg)
+    if model_path.exists() and model_path.suffix == ".zip":
+        # Infer run name from parent directory (e.g. models/my_model/file.zip → my_model)
+        run_name = model_path.parent.name or "rl"
+        return ResolvedModel(
+            agent_type="RLAgent",
+            model_path=str(model_path),
+            run_name=run_name,
+        )
+
+    raise ValueError(
+        f"Unknown model: '{model_arg}'\n"
+        f"Valid options: 'occ', 'random', 'ippo_N', or a path to a .zip model file"
+    )
+
+
+def _next_run_dir(run_name: str) -> Path:
+    """Find the next sequential run directory (data/<run_name>/run_1, run_2, ...).
+
+    Scans existing run_N directories and returns run_{max+1}.
+    """
+    base = _DATA_DIR / run_name
+    max_index = 0
+    if base.exists():
+        for entry in base.iterdir():
+            match = re.fullmatch(r"run_(\d+)", entry.name)
+            if match:
+                max_index = max(max_index, int(match.group(1)))
+    return base / f"run_{max_index + 1}"
 
 
 def run_simulation_with_logging(
@@ -135,18 +222,8 @@ def main():
 
     # --- Collection-specific flags ---
     parser.add_argument(
-        "--output-dir", "-o", type=Path,
-        default=_PROJECT_ROOT / "data",
-        help="Output directory for CSV files",
-    )
-    parser.add_argument(
-        "--agent-type", type=str, default="OccupancyRuleAgent",
-        choices=["OccupancyRuleAgent", "RLAgent", "RandomAgent"],
-        help="Agent type to use (default: OccupancyRuleAgent)",
-    )
-    parser.add_argument(
-        "--model-path", type=str, default="",
-        help="Path to trained SB3 model (.zip) for RLAgent",
+        "--model", type=str, default=None,
+        help="Model shorthand: 'occ', 'random', 'ippo_N', or path to .zip (default: occ)",
     )
     parser.add_argument(
         "--stochastic", action="store_true",
@@ -162,19 +239,26 @@ def main():
 
     args = parser.parse_args()
 
+    # Resolve --model shorthand into agent type, model path, and run name
+    resolved = _resolve_model(args.model or "occ")
+
     # Build config from CLI args
     config = sim_config_from_args(args)
-    config.agent_type = args.agent_type
-    config.rl_model_path = args.model_path
+    config.agent_type = resolved.agent_type
+    config.rl_model_path = resolved.model_path
 
-    # Create output directory
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    tenant_csv_path = args.output_dir / "tenant_history.csv"
-    market_csv_path = args.output_dir / "market_history.csv"
+    # Auto-increment run directory
+    run_dir = _next_run_dir(resolved.run_name)
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    tenant_csv_path = run_dir / "tenant_history.csv"
+    market_csv_path = run_dir / "market_history.csv"
+    plots_dir = run_dir / "plots"
 
     print("=" * 60)
     print("DATA COLLECTION: Full Simulation State Export")
     print("=" * 60)
+    print(f"\nRun: {run_dir.relative_to(_PROJECT_ROOT)}")
     print(f"\nParameters:")
     print(f"  Tenants: {config.num_tenants}")
     print(f"  Landlords: {config.num_landlords}")
@@ -184,12 +268,9 @@ def main():
     print(f"  Steps: {config.num_steps} months ({config.num_steps // 12} years)")
     print(f"  Starting price: ${config.initial_rent:,.2f}")
     print(f"  Seed: {config.seed}")
-    print(f"  Agent type: {config.agent_type}")
-    if config.agent_type == "RLAgent":
-        print(f"  Model path: {config.rl_model_path}")
-    print(f"\nOutput files:")
-    print(f"  {tenant_csv_path}")
-    print(f"  {market_csv_path}")
+    print(f"  Model: {args.model or 'occ'} ({resolved.agent_type})")
+    if resolved.model_path:
+        print(f"  Model path: {resolved.model_path}")
 
     # Initialize physics engine
     engine = PhysicsEngine(config)
@@ -235,25 +316,26 @@ def main():
     print("\n" + "=" * 60)
     print("DATA COLLECTION COMPLETE")
     print("=" * 60)
-    print(f"\nFiles written:")
-    print(f"  {tenant_csv_path.name}: {tenant_size:.2f} MB")
-    print(f"    ({config.num_tenants * config.num_steps:,} rows)")
-    print(f"  {market_csv_path.name}: {market_size:.2f} MB")
-    print(f"    ({config.num_landlords * config.num_steps:,} rows)")
+    run_rel = run_dir.relative_to(_PROJECT_ROOT)
+    print(f"\n{run_rel}/")
+    print(f"  tenant_history.csv: {tenant_size:.2f} MB "
+          f"({config.num_tenants * config.num_steps:,} rows)")
+    print(f"  market_history.csv: {market_size:.2f} MB "
+          f"({config.num_landlords * config.num_steps:,} rows)")
 
-    # Generate analysis plots unless --no-analyze
+    # Generate analysis plots + summary stats unless --no-analyze
     if not args.no_analyze:
-        print("\nGenerating analysis plots...")
-        stem = tenant_csv_path.stem.replace("_history", "")
-        analysis_dir = args.output_dir / f"{stem}_analysis"
+        print("\nGenerating analysis...")
         generate_report(
             tenant_csv=tenant_csv_path,
             market_csv=market_csv_path,
-            output_dir=analysis_dir,
+            output_dir=run_dir,
+            plots_dir=plots_dir,
             config=config,
         )
-        n_plots = len(list(analysis_dir.glob("*.png")))
-        print(f"  {analysis_dir.name}/: {n_plots} plots + summary_stats.txt")
+        n_plots = len(list(plots_dir.glob("*.png")))
+        print(f"  summary_stats.txt")
+        print(f"  plots/: {n_plots} plots")
 
 
 if __name__ == "__main__":
