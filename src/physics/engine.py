@@ -48,6 +48,10 @@ class PhysicsEngine:
         '_income_log_mean', '_income_log_sigma', '_affordability_ratio',
         '_switching_cost_base', '_logit_temperature', '_quality_baseline',
         '_lease_term_months',
+        # Tenant decision model parameters (McFadden logit extensions)
+        '_price_sensitivity', '_outside_option_quality', '_outside_option_cost',
+        '_incumbency_bonus', '_soft_affordability_threshold', '_burden_steepness',
+        '_brand_pref_weight', '_landlord_qualities',
     )
 
     def __init__(self, config: SimulationConfig):
@@ -70,11 +74,26 @@ class PhysicsEngine:
         self._quality_baseline = config.quality_baseline
         self._lease_term_months = config.lease_term_months
 
+        # Tenant decision model parameters
+        self._price_sensitivity = config.price_sensitivity
+        self._outside_option_quality = config.outside_option_quality
+        self._outside_option_cost = config.outside_option_cost
+        self._incumbency_bonus = config.incumbency_bonus
+        self._soft_affordability_threshold = config.soft_affordability_threshold
+        self._burden_steepness = config.burden_steepness
+        self._brand_pref_weight = config.brand_pref_weight
+
+        # Per-landlord quality draws (re-drawn each episode for domain randomization)
+        self._landlord_qualities = self.rng.uniform(
+            -1, 1, self.num_landlords
+        ).astype(np.float32)
+
         # Initialize tenant matrix
         self.tenants = self._initialize_tenants()
 
         # Pre-allocate buffers for step computations (avoids repeated allocation)
-        # Max shoppers is all tenants; we slice as needed
+        # Max shoppers is all tenants; we slice as needed.
+        # +1 column for the outside option (exit market / homelessness)
         self._shopper_mask = np.zeros(self.num_tenants, dtype=np.bool_)
         self._utility_buffer = np.zeros((self.num_tenants, self.num_landlords + 1), dtype=np.float32)
         self._prob_buffer = np.zeros((self.num_tenants, self.num_landlords + 1), dtype=np.float32)
@@ -227,9 +246,13 @@ class PhysicsEngine:
         """
         Compute utility matrix for all shoppers across all options.
 
-        Utility model:
-        - U_stay = quality_current - renewal_price/income_scale
-        - U_move = quality_new - street_price/income_scale - switching_cost
+        Utility model (McFadden conditional logit with extensions):
+        - U_move(i,j) = quality(i,j) - β·price_j/income_scale_i - switching_cost - burden_penalty
+        - U_stay(i,j) = quality(i,j) - β·renewal_j/income_scale_i + incumbency_bonus - burden_penalty
+        - U_outside(i) = outside_quality - β·outside_cost/income_scale_i
+
+        Where β = price_sensitivity scales dollar-denominated terms relative to
+        quality (fixes the ~185:1 scale mismatch in the original model).
 
         Args:
             shoppers: (num_shoppers, 6) tenant data
@@ -237,12 +260,14 @@ class PhysicsEngine:
             renewal_prices: (num_landlords,) renewal prices
 
         Returns:
-            (num_shoppers, num_landlords) utility matrix
+            (num_shoppers, num_landlords + 1) utility matrix
+            Last column is the outside option (exit market / homelessness).
         """
         num_shoppers = shoppers.shape[0]
+        beta = self._price_sensitivity
 
-        # Work buffer (reuse pre-allocated where possible, but shoppers varies)
-        utilities = np.zeros((num_shoppers, self.num_landlords), dtype=np.float32)
+        # +1 column for outside option
+        utilities = np.zeros((num_shoppers, self.num_landlords + 1), dtype=np.float32)
 
         # Extract relevant columns (creates views, not copies)
         incomes = shoppers[:, INCOME]
@@ -251,79 +276,91 @@ class PhysicsEngine:
         commute_costs = shoppers[:, COMMUTE_COST]
 
         # Income scaling factor (higher income = less price sensitive)
-        # Normalize to annual income to keep utility scale reasonable
-        income_scale = incomes / 12000.0  # Scale to ~5 for median income
+        income_scale = incomes / 12000.0  # ~5.4 for median $65k income
 
-        # Monthly affordability ceiling
-        max_affordable = incomes * (self._affordability_ratio / 12.0)
+        # Monthly income for burden calculations
+        monthly_income = incomes / 12.0
 
         # =================================================================
-        # Compute base utility for each landlord (broadcasting)
+        # Quality: baseline + brand preference × landlord quality interaction
+        # Each landlord has a random quality draw; tenants with matching
+        # brand_pref prefer higher-quality landlords (Rosen 1974 hedonic).
         # =================================================================
-        # Quality: baseline + brand preference component
-        # Brand pref is distributed N(0,1), we use it to create landlord preference
-        # Landlord 0 gets +brand_pref, others get -brand_pref/(num_landlords-1)
-        # This creates differentiated demand
-
-        # Base quality for all landlords (broadcast: num_shoppers x num_landlords)
         quality = np.full(
             (num_shoppers, self.num_landlords), self._quality_baseline, dtype=np.float32
         )
+        quality += self._brand_pref_weight * (
+            brand_prefs[:, np.newaxis] * self._landlord_qualities[np.newaxis, :]
+        )
 
-        # Add brand differentiation: first half of landlords preferred by +pref tenants
-        half = self.num_landlords // 2
-        if half > 0:
-            quality[:, :half] += (brand_prefs[:, np.newaxis] * 0.1)
-            quality[:, half:] -= (brand_prefs[:, np.newaxis] * 0.1)
+        # =================================================================
+        # Price disutility scaled by β (McFadden price coefficient)
+        # At β=0.05, $1000 rent at median income → ~9.2 utils (same order as quality)
+        # =================================================================
+        price_disutility = beta * street_prices[np.newaxis, :] / income_scale[:, np.newaxis]
 
-        # Price disutility (broadcast street_prices across shoppers)
-        price_disutility = street_prices[np.newaxis, :] / income_scale[:, np.newaxis]
-
-        # Switching cost (only for moves, not renewals)
-        # Amortize one-time moving cost over lease term so it's comparable
-        # to the monthly rent flow in price_disutility.
+        # Switching cost: amortized financial cost + commute disutility
         switching_cost = (
-            self._switching_cost_base / (self._lease_term_months * income_scale[:, np.newaxis]) +
-            commute_costs[:, np.newaxis] * 0.5  # Commute cost adds 0-0.5 disutility
+            beta * self._switching_cost_base / (self._lease_term_months * income_scale[:, np.newaxis])
+            + commute_costs[:, np.newaxis] * 0.5
         )
 
         # Base utility for moving to any landlord
-        utilities[:, :] = quality - price_disutility - switching_cost
+        utilities[:, :self.num_landlords] = quality - price_disutility - switching_cost
 
         # =================================================================
-        # Renewal option: no switching cost, use renewal price
-        # Only for housed tenants — homeless (LANDLORD_ID == -1) would cause
-        # negative indexing into renewal_prices/quality, corrupting the last
-        # landlord's utility column.
+        # Soft affordability penalty: quadratic cost-burden above threshold
+        # (replaces the old hard -inf cutoff at 40%)
+        # Tenants CAN be cost-burdened, but experience progressive disutility.
+        # =================================================================
+        street_burden = street_prices[np.newaxis, :] / monthly_income[:, np.newaxis]
+        street_excess = np.maximum(street_burden - self._soft_affordability_threshold, 0.0)
+        utilities[:, :self.num_landlords] -= self._burden_steepness * (street_excess ** 2)
+
+        # Hard ceiling: absolute inability to pay (raised from old 40% to 50%)
+        max_affordable = monthly_income * self._affordability_ratio
+        hard_unaffordable = street_prices[np.newaxis, :] > max_affordable[:, np.newaxis]
+        utilities[:, :self.num_landlords][hard_unaffordable] = -np.inf
+
+        # =================================================================
+        # Renewal option: no switching cost, use renewal price, add incumbency bonus
+        # (Genesove & Mayer 2001, Clark & Lisowski 2017 status quo bias)
+        # Only for housed tenants — homeless (LANDLORD_ID == -1) skip this.
         # =================================================================
         shopper_range = np.arange(num_shoppers)
         housed_mask = current_landlords >= 0
         housed_range = shopper_range[housed_mask]
         housed_landlords = current_landlords[housed_mask]
 
-        renewal_price_disutility = (
-            renewal_prices[housed_landlords] / income_scale[housed_mask]
-        )
-        renewal_quality = quality[housed_range, housed_landlords]
-        renewal_utility = renewal_quality - renewal_price_disutility
+        if np.any(housed_mask):
+            renewal_price_disutility = (
+                beta * renewal_prices[housed_landlords] / income_scale[housed_mask]
+            )
+            renewal_quality = quality[housed_range, housed_landlords]
+            renewal_utility = renewal_quality - renewal_price_disutility + self._incumbency_bonus
 
-        # Override the current landlord option with renewal utility (no switching cost)
-        utilities[housed_range, housed_landlords] = renewal_utility
+            # Soft burden penalty on renewal price
+            renewal_burden = renewal_prices[housed_landlords] / monthly_income[housed_mask]
+            renewal_excess = np.maximum(renewal_burden - self._soft_affordability_threshold, 0.0)
+            renewal_utility -= self._burden_steepness * (renewal_excess ** 2)
+
+            # Override the move-to-current-landlord entry with renewal utility
+            utilities[housed_range, housed_landlords] = renewal_utility
+
+            # Hard ceiling for renewals
+            renewal_hard = renewal_prices[housed_landlords] > max_affordable[housed_mask]
+            if np.any(renewal_hard):
+                utilities[housed_range[renewal_hard], housed_landlords[renewal_hard]] = -np.inf
 
         # =================================================================
-        # Affordability mask: set utility to -inf for unaffordable options
+        # Outside option: exit market / homelessness (Arnott 1989)
+        # Creates smooth downward-sloping demand instead of binary cliff.
+        # Low-income tenants exit at higher rates (correct empirically).
         # =================================================================
-        unaffordable = street_prices[np.newaxis, :] > max_affordable[:, np.newaxis]
-        utilities[unaffordable] = -np.inf
-
-        # Renewal affordability check (housed tenants only)
-        renewal_unaffordable_mask = housed_mask.copy()
-        renewal_unaffordable_mask[housed_mask] &= (
-            renewal_prices[housed_landlords] > max_affordable[housed_mask]
+        utilities[:, self.num_landlords] = (
+            self._outside_option_quality
+            - beta * self._outside_option_cost / income_scale
         )
-        unaffordable_range = shopper_range[renewal_unaffordable_mask]
-        unaffordable_landlords = current_landlords[renewal_unaffordable_mask]
-        utilities[unaffordable_range, unaffordable_landlords] = -np.inf
 
         return utilities
 
@@ -336,46 +373,40 @@ class PhysicsEngine:
         Convert utilities to probabilities and sample choices.
 
         Uses the numerically stable softmax trick: subtract max before exp.
+        The last column (index num_landlords) is the outside option; choosing
+        it is remapped to -1 (homeless).
 
         Args:
-            utilities: (num_shoppers, num_landlords) utility matrix
+            utilities: (num_shoppers, num_landlords + 1) utility matrix
             num_shoppers: number of active shoppers
 
         Returns:
-            (num_shoppers,) array of chosen landlord IDs (-1 = homeless/no affordable option)
+            (num_shoppers,) array of chosen landlord IDs (-1 = homeless/outside option)
         """
         # Numerically stable softmax
         utilities_scaled = utilities / self._logit_temperature
         max_util = np.max(utilities_scaled, axis=1, keepdims=True)
 
-        # Detect tenants with no affordable options (all utilities = -inf)
-        no_affordable = np.all(np.isinf(utilities_scaled) & (utilities_scaled < 0), axis=1)
-
-        # Handle all-inf case for softmax calculation
+        # Handle all-inf edge case for softmax calculation
         max_util = np.where(np.isinf(max_util), 0, max_util)
 
         exp_util = np.exp(utilities_scaled - max_util)
 
-        # Handle inf values (set exp to 0 for -inf utilities)
+        # Zero out -inf utilities (unaffordable options beyond hard ceiling)
         exp_util = np.where(np.isinf(utilities_scaled), 0, exp_util)
 
         # Normalize to probabilities
         sum_exp = np.sum(exp_util, axis=1, keepdims=True)
-
-        # Avoid division by zero (will be overwritten by -1 for homeless anyway)
-        sum_exp = np.where(sum_exp == 0, 1, sum_exp)
+        sum_exp = np.where(sum_exp == 0, 1, sum_exp)  # avoid div-by-zero
         probs = exp_util / sum_exp
 
-        # Sample from categorical distribution (vectorized)
-        # Use cumsum trick for efficient vectorized sampling
+        # Sample from categorical distribution (vectorized cumsum trick)
         cumprobs = np.cumsum(probs, axis=1)
         random_vals = self.rng.uniform(0, 1, num_shoppers).astype(np.float32)
-
-        # Find first index where cumprob > random_val
         choices = np.argmax(cumprobs >= random_vals[:, np.newaxis], axis=1).astype(np.int32)
 
-        # Mark tenants with no affordable options as homeless (-1)
-        choices[no_affordable] = -1
+        # Remap outside option (column num_landlords) to homeless marker (-1)
+        choices[choices == self.num_landlords] = -1
 
         return choices
 
@@ -564,6 +595,10 @@ class PhysicsEngine:
             self.rng = np.random.default_rng(seed)
         if initial_price is not None:
             self._initial_price = initial_price
+        # Re-draw per-landlord quality for domain randomization across episodes
+        self._landlord_qualities = self.rng.uniform(
+            -1, 1, self.num_landlords
+        ).astype(np.float32)
         self.tenants = self._initialize_tenants()
         return self.tenants
 
