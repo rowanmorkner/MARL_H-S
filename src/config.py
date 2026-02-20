@@ -6,6 +6,7 @@ or programmatically. The PhysicsEngine and agents read from this config at runti
 """
 
 from dataclasses import dataclass, field
+from math import ceil
 import numpy as np
 
 
@@ -26,6 +27,9 @@ class SimulationConfig:
     affordability_ratio: float = 0.40   # Max rent-to-income ratio (monthly)
     lease_term_months: int = 12         # Standard lease duration
 
+    # Supply structure
+    excess_supply_ratio: float = 0.05   # Total units = tenants * (1 + ratio)
+
     # Agent behavior
     target_vacancy_rate: float = 0.07   # OccupancyRuleAgent target
     logit_temperature: float = 1.0      # Higher = more random tenant choice
@@ -39,6 +43,16 @@ class SimulationConfig:
     seed: int = 42
 
     # --- Derived values (computed from above) ---
+
+    @property
+    def units_per_landlord(self) -> int:
+        """Number of housing units each landlord owns."""
+        return ceil(self.num_tenants * (1 + self.excess_supply_ratio) / self.num_landlords)
+
+    @property
+    def total_units(self) -> int:
+        """Total housing units across all landlords."""
+        return self.units_per_landlord * self.num_landlords
 
     @property
     def target_occupancy(self) -> float:

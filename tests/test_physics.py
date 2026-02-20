@@ -106,16 +106,16 @@ class TestStepMechanics:
         # At minimum, timers should be >= expected_min (shoppers reset to 12)
         assert np.all(engine.tenants[:, LEASE_TIMER] >= 0)
 
-    def test_occupancy_sums_to_one(self):
-        """Occupancy rates sum to ~1.0 (minus any vacancies)."""
+    def test_occupancy_accounts_for_all_tenants(self):
+        """Occupancy * units_per_landlord + vacancies == num_tenants."""
         engine = PhysicsEngine(num_tenants=1000, num_landlords=5, seed=42)
         prices = np.array([1500, 1600, 1700, 1550, 1650], dtype=np.float32)
         result = engine.step(prices)
 
-        # Sum of occupancy + vacancy rate should be 1.0
-        total_occupancy = np.sum(result.occupancy)
-        vacancy_rate = result.vacancies / 1000
-        assert abs(total_occupancy + vacancy_rate - 1.0) < 0.001
+        # Occupancy is now utilization (count / units_per_landlord)
+        # Total housed + vacancies should equal num_tenants
+        total_housed = np.sum(result.occupancy * engine._units_per_landlord)
+        assert abs(total_housed + result.vacancies - 1000) < 1.0
 
     def test_revenue_non_negative(self):
         """Revenue is always non-negative."""
@@ -222,8 +222,10 @@ class TestEdgeCases:
         prices = np.array([700, 5000], dtype=np.float32)
         engine.step(prices)
 
-        # All should choose landlord 0 (the only affordable option)
-        assert np.all(engine.tenants[:, LANDLORD_ID] == 0)
+        # All housed tenants should be at landlord 0 (the only affordable option).
+        # Some may be homeless due to capacity limits.
+        housed = engine.tenants[:, LANDLORD_ID] >= 0
+        assert np.all(engine.tenants[housed, LANDLORD_ID] == 0)
 
 
 class TestMetrics:

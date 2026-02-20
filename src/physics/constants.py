@@ -23,7 +23,7 @@ NUM_TENANT_COLS: int = 6
 # =============================================================================
 LEASE_TERM_MONTHS: int = 12           # Standard lease duration
 AFFORDABILITY_RATIO: float = 0.40     # Max rent-to-income ratio (monthly)
-SWITCHING_COST_BASE: float = 1500.0   # Base moving cost in dollars
+SWITCHING_COST_BASE: float = 1000.0   # Base moving cost in dollars
 MARGINAL_COST_PER_UNIT: float = 350.0 # Landlord cost per unit per month
 
 # Income distribution parameters (log-normal)

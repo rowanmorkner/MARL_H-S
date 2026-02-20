@@ -47,6 +47,7 @@ class PhysicsEngine:
     __slots__ = (
         'num_tenants', 'num_landlords', 'tenants', 'rng', '_initial_price',
         '_shopper_mask', '_utility_buffer', '_prob_buffer',
+        '_units_per_landlord',
         # Config-driven parameters (override module constants when config provided)
         '_income_log_mean', '_income_log_sigma', '_affordability_ratio',
         '_switching_cost_base', '_logit_temperature', '_quality_baseline',
@@ -81,6 +82,7 @@ class PhysicsEngine:
             self.num_landlords = config.num_landlords
             self.rng = np.random.default_rng(config.seed)
             self._initial_price = config.initial_rent
+            self._units_per_landlord = config.units_per_landlord
             # Config-driven economic parameters
             self._income_log_mean = config.income_log_mean
             self._income_log_sigma = config.income_log_sigma
@@ -94,6 +96,8 @@ class PhysicsEngine:
             self.num_landlords = num_landlords
             self.rng = np.random.default_rng(seed)
             self._initial_price = initial_price
+            # No excess supply in legacy mode: units == tenants / landlords
+            self._units_per_landlord = max(1, num_tenants // num_landlords)
             # Fall back to module-level constants
             self._income_log_mean = INCOME_LOG_MEAN
             self._income_log_sigma = INCOME_LOG_SIGMA
@@ -126,19 +130,34 @@ class PhysicsEngine:
             self._income_log_mean, self._income_log_sigma, self.num_tenants
         ).astype(np.float32)
 
-        # Column 2: Landlord ID (uniform random assignment for those who can afford)
-        tenants[:, LANDLORD_ID] = self.rng.integers(
-            0, self.num_landlords, self.num_tenants
-        ).astype(np.float32)
-
-        # Check affordability: tenants who can't afford initial price start homeless
+        # Column 2: Landlord ID — capacity-aware random assignment
+        # Shuffle tenant indices, then fill landlords up to capacity in order
+        # to guarantee no landlord starts over capacity.
+        tenants[:, LANDLORD_ID] = -1  # Default homeless
         max_affordable = tenants[:, INCOME] * (self._affordability_ratio / 12.0)
-        cannot_afford = max_affordable < self._initial_price
+        can_afford = max_affordable >= self._initial_price
 
-        # Mark unaffordable tenants as homeless (-1), set their rent to 0
-        tenants[cannot_afford, LANDLORD_ID] = -1
-        tenants[cannot_afford, CURRENT_RENT] = 0.0
-        tenants[~cannot_afford, CURRENT_RENT] = self._initial_price
+        affordable_indices = np.where(can_afford)[0]
+        self.rng.shuffle(affordable_indices)
+
+        # Assign tenants round-robin across landlords, respecting capacity
+        cap = self._units_per_landlord
+        counts = np.zeros(self.num_landlords, dtype=np.int32)
+        for idx in affordable_indices:
+            # Pick a random landlord that still has space
+            available = np.where(counts < cap)[0]
+            if len(available) == 0:
+                break  # All landlords full
+            ll = self.rng.choice(available)
+            tenants[idx, LANDLORD_ID] = float(ll)
+            counts[ll] += 1
+
+        cannot_afford = ~can_afford
+        housed = tenants[:, LANDLORD_ID] >= 0
+
+        # Set rents: housed tenants pay initial price, others pay nothing
+        tenants[housed, CURRENT_RENT] = self._initial_price
+        tenants[~housed, CURRENT_RENT] = 0.0
 
         # Column 3: Lease timer
         # Housed tenants: staggered 1-12 months to prevent mass migration
@@ -146,7 +165,7 @@ class PhysicsEngine:
         tenants[:, LEASE_TIMER] = self.rng.integers(
             1, self._lease_term_months + 1, self.num_tenants
         ).astype(np.float32)
-        tenants[cannot_afford, LEASE_TIMER] = 1
+        tenants[~housed, LEASE_TIMER] = 1
 
         # Column 4: Brand preference (standard normal)
         tenants[:, BRAND_PREF] = self.rng.standard_normal(
@@ -217,6 +236,11 @@ class PhysicsEngine:
             moves = self._apply_choices(
                 shopper_indices, shoppers, choices, street_prices, renewal_prices
             )
+
+            # =================================================================
+            # STAGE 5b: Enforce capacity constraints (overflow cascade)
+            # =================================================================
+            self._enforce_capacity(shopper_indices, street_prices)
 
         # =================================================================
         # STAGE 6: Compute metrics
@@ -444,6 +468,81 @@ class PhysicsEngine:
 
         return moves
 
+    def _enforce_capacity(
+        self,
+        shopper_indices: NDArray[np.intp],
+        street_prices: NDArray[np.float32],
+    ) -> None:
+        """
+        Post-processing capacity enforcement after tenant choices.
+
+        Existing lease-holders (non-shoppers) keep their spots. If a landlord
+        is over capacity, excess *new shoppers* are spilled to the next cheapest
+        landlord with space. Only if no landlord has space does a tenant become
+        homeless.
+
+        Args:
+            shopper_indices: indices of tenants who were shopping this step
+            street_prices: current landlord prices (used for overflow ordering)
+        """
+        cap = self._units_per_landlord
+        landlord_ids = self.tenants[:, LANDLORD_ID].astype(np.int32)
+
+        # Count total tenants per landlord (housed only)
+        valid = landlord_ids >= 0
+        counts = np.bincount(landlord_ids[valid], minlength=self.num_landlords)
+
+        # Find over-capacity landlords
+        over_mask = counts > cap
+        if not np.any(over_mask):
+            return
+
+        # Build set of shoppers for fast lookup
+        shopper_set = set(shopper_indices.tolist())
+
+        # Sort landlords by ascending price for overflow cascade
+        price_order = np.argsort(street_prices)
+
+        for ll in np.where(over_mask)[0]:
+            excess = counts[ll] - cap
+
+            # Find shoppers at this landlord (new arrivals who can be displaced)
+            at_ll = np.where(landlord_ids == ll)[0]
+            shoppers_at_ll = np.array([idx for idx in at_ll if idx in shopper_set])
+
+            if len(shoppers_at_ll) == 0:
+                continue
+
+            # Randomly pick which shoppers to evict
+            num_evict = min(excess, len(shoppers_at_ll))
+            evict_indices = self.rng.choice(shoppers_at_ll, size=num_evict, replace=False)
+
+            # Overflow cascade: place evicted tenants at cheapest landlord with space
+            for tenant_idx in evict_indices:
+                placed = False
+                income = self.tenants[tenant_idx, INCOME]
+                max_affordable = income * (self._affordability_ratio / 12.0)
+
+                for alt_ll in price_order:
+                    if alt_ll == ll:
+                        continue
+                    if counts[alt_ll] < cap and street_prices[alt_ll] <= max_affordable:
+                        # Place tenant at alternative landlord
+                        self.tenants[tenant_idx, LANDLORD_ID] = float(alt_ll)
+                        self.tenants[tenant_idx, CURRENT_RENT] = street_prices[alt_ll]
+                        self.tenants[tenant_idx, LEASE_TIMER] = self._lease_term_months
+                        counts[alt_ll] += 1
+                        counts[ll] -= 1
+                        placed = True
+                        break
+
+                if not placed:
+                    # No space anywhere — tenant becomes homeless
+                    self.tenants[tenant_idx, LANDLORD_ID] = -1
+                    self.tenants[tenant_idx, CURRENT_RENT] = 0.0
+                    self.tenants[tenant_idx, LEASE_TIMER] = 1
+                    counts[ll] -= 1
+
     def _compute_metrics(
         self,
         prices: NDArray[np.float32]
@@ -455,7 +554,7 @@ class PhysicsEngine:
             prices: (num_landlords,) current prices
 
         Returns:
-            occupancy: (num_landlords,) fraction of tenants at each landlord
+            occupancy: (num_landlords,) utilization rate (tenants / units_per_landlord)
             revenue: (num_landlords,) total rent collected
             vacancies: total number of tenants with landlord_id == -1
         """
@@ -468,15 +567,15 @@ class PhysicsEngine:
         valid_landlords = landlord_ids[valid_mask]
         valid_rents = rents[valid_mask]
 
-        # Occupancy counts
+        # Occupancy as utilization rate: tenants / units_per_landlord (0-1, 1=full)
         counts = np.bincount(valid_landlords, minlength=self.num_landlords)
-        occupancy = counts.astype(np.float32) / self.num_tenants
+        occupancy = counts.astype(np.float32) / self._units_per_landlord
 
         # Revenue (sum of rents per landlord)
         revenue = np.bincount(
             valid_landlords, weights=valid_rents, minlength=self.num_landlords
         ).astype(np.float32)
-
+        
         # Vacancies (tenants with no landlord)
         vacancies = int(np.sum(~valid_mask))
 

@@ -157,6 +157,8 @@ class EconTelemetryCallback(BaseCallback):
         # Supply/demand
         self.logger.record("econ/market_vacancy_rate", vacancy_rate)
         self.logger.record("econ/mean_occupancy", mean_occupancy)
+        # Utilization = same as occupancy (now tenants/units, not tenants/total)
+        self.logger.record("econ/mean_utilization", mean_occupancy)
         self.logger.record("econ/mean_revenue", mean_revenue)
 
         # Reward tracking

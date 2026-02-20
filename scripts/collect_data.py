@@ -172,6 +172,12 @@ def main():
         help="Agent type to use (default: OccupancyRuleAgent)",
     )
     parser.add_argument(
+        "--excess-supply",
+        type=float,
+        default=0.05,
+        help="Excess supply ratio: total units = tenants * (1 + ratio) (default: 0.05)",
+    )
+    parser.add_argument(
         "--model-path",
         type=str,
         default="",
@@ -195,22 +201,6 @@ def main():
     tenant_csv_path = args.output_dir / "tenant_history.csv"
     market_csv_path = args.output_dir / "market_history.csv"
 
-    print("=" * 60)
-    print("DATA COLLECTION: Full Simulation State Export")
-    print("=" * 60)
-    print(f"\nParameters:")
-    print(f"  Tenants: {args.tenants}")
-    print(f"  Landlords: {args.landlords}")
-    print(f"  Steps: {args.steps} months ({args.steps // 12} years)")
-    print(f"  Starting price: ${args.price:,.2f}")
-    print(f"  Seed: {args.seed}")
-    print(f"  Agent type: {args.agent_type}")
-    if args.agent_type == "RLAgent":
-        print(f"  Model path: {args.model_path}")
-    print(f"\nOutput files:")
-    print(f"  {tenant_csv_path}")
-    print(f"  {market_csv_path}")
-
     # Build config from CLI args
     config = SimulationConfig(
         num_tenants=args.tenants,
@@ -220,7 +210,27 @@ def main():
         seed=args.seed,
         agent_type=args.agent_type,
         rl_model_path=args.model_path,
+        excess_supply_ratio=args.excess_supply,
     )
+
+    print("=" * 60)
+    print("DATA COLLECTION: Full Simulation State Export")
+    print("=" * 60)
+    print(f"\nParameters:")
+    print(f"  Tenants: {args.tenants}")
+    print(f"  Landlords: {args.landlords}")
+    print(f"  Excess supply: {config.excess_supply_ratio:.0%} "
+          f"({config.units_per_landlord} units/landlord, "
+          f"{config.total_units} total)")
+    print(f"  Steps: {args.steps} months ({args.steps // 12} years)")
+    print(f"  Starting price: ${args.price:,.2f}")
+    print(f"  Seed: {args.seed}")
+    print(f"  Agent type: {args.agent_type}")
+    if args.agent_type == "RLAgent":
+        print(f"  Model path: {args.model_path}")
+    print(f"\nOutput files:")
+    print(f"  {tenant_csv_path}")
+    print(f"  {market_csv_path}")
 
     # Initialize physics engine with config
     engine = PhysicsEngine(config=config)
