@@ -14,150 +14,49 @@ Usage:
 import argparse
 from pathlib import Path
 
-from src.config import SimulationConfig
+from src.config import add_simulation_args, sim_config_from_args
 from src.training import TrainingConfig, train_ippo
 
-# Default save location (relative to project root)
 _PROJECT_ROOT = Path(__file__).parent.parent
-
-# Pull defaults from SimulationConfig so CLI stays in sync automatically
-_DEFAULTS = SimulationConfig()
 
 
 def main():
     parser = argparse.ArgumentParser(
         description="Train IPPO landlord agents on the housing market environment"
     )
+
+    # --- Training-specific flags ---
     parser.add_argument(
-        "--episodes",
-        type=int,
-        default=500,
+        "--episodes", type=int, default=500,
         help="Number of training episodes (default: 500)",
     )
     parser.add_argument(
-        "--lr", "--learning-rate",
-        type=float,
-        default=3e-4,
+        "--lr", "--learning-rate", type=float, default=3e-4,
         help="Learning rate (default: 3e-4)",
     )
     parser.add_argument(
-        "--batch-size",
-        type=int,
-        default=64,
+        "--batch-size", type=int, default=64,
         help="Mini-batch size for PPO updates (default: 64)",
     )
     parser.add_argument(
-        "--save-dir",
-        type=Path,
+        "--save-dir", type=Path,
         default=_PROJECT_ROOT / "models" / "ippo_default",
         help="Directory to save trained model (default: models/ippo_default)",
     )
     parser.add_argument(
-        "--num-landlords",
-        type=int,
-        default=_DEFAULTS.num_landlords,
-        help=f"Number of landlord agents (default: {_DEFAULTS.num_landlords})",
-    )
-    parser.add_argument(
-        "--num-tenants",
-        type=int,
-        default=_DEFAULTS.num_tenants,
-        help=f"Number of tenants (default: {_DEFAULTS.num_tenants})",
-    )
-    parser.add_argument(
-        "--num-steps",
-        type=int,
-        default=_DEFAULTS.num_steps,
-        help=f"Episode length in months (default: {_DEFAULTS.num_steps})",
-    )
-    parser.add_argument(
-        "--seed",
-        type=int,
-        default=_DEFAULTS.seed,
-        help=f"Random seed (default: {_DEFAULTS.seed})",
-    )
-
-    # --- Economic parameters ---
-    parser.add_argument(
-        "--avg-income",
-        type=float,
-        default=_DEFAULTS.avg_yearly_income,
-        help=f"Average yearly tenant income (default: {_DEFAULTS.avg_yearly_income:.0f})",
-    )
-    parser.add_argument(
-        "--initial-rent",
-        type=float,
-        default=_DEFAULTS.initial_rent,
-        help=f"Starting rent for all landlords in $/mo (default: {_DEFAULTS.initial_rent:.0f})",
-    )
-    parser.add_argument(
-        "--marginal-cost",
-        type=float,
-        default=_DEFAULTS.marginal_cost,
-        help=f"Landlord cost per unit per month (default: {_DEFAULTS.marginal_cost:.0f})",
-    )
-    parser.add_argument(
-        "--moving-cost",
-        type=float,
-        default=_DEFAULTS.moving_cost,
-        help=f"Tenant switching cost in dollars (default: {_DEFAULTS.moving_cost:.0f})",
-    )
-    parser.add_argument(
-        "--affordability-ratio",
-        type=float,
-        default=_DEFAULTS.affordability_ratio,
-        help=f"Max rent-to-income ratio (default: {_DEFAULTS.affordability_ratio})",
-    )
-    parser.add_argument(
-        "--logit-temperature",
-        type=float,
-        default=_DEFAULTS.logit_temperature,
-        help=f"Tenant choice randomness; higher = more random (default: {_DEFAULTS.logit_temperature})",
-    )
-    parser.add_argument(
-        "--quality-baseline",
-        type=float,
-        default=_DEFAULTS.quality_baseline,
-        help=f"Base quality for all landlords (default: {_DEFAULTS.quality_baseline})",
-    )
-    parser.add_argument(
-        "--lease-term",
-        type=int,
-        default=3,
-        help="Lease term in months for training (default: 3, shorter = faster feedback)",
-    )
-    parser.add_argument(
-        "--excess-supply",
-        type=float,
-        default=_DEFAULTS.excess_supply_ratio,
-        help=f"Excess supply ratio: total units = tenants * (1 + ratio) (default: {_DEFAULTS.excess_supply_ratio})",
-    )
-
-    parser.add_argument(
-        "--tensorboard",
-        type=Path,
-        default=None,
-        metavar="DIR",
+        "--tensorboard", type=Path, default=None, metavar="DIR",
         help="Enable TensorBoard logging with economic telemetry to DIR",
     )
+
+    # --- Shared simulation flags (from config.py) ---
+    add_simulation_args(parser)
+    # Override lease-term default: shorter leases = faster RL feedback
+    parser.set_defaults(lease_term=3)
+
     args = parser.parse_args()
 
     # Build configs from CLI args
-    sim_config = SimulationConfig(
-        num_landlords=args.num_landlords,
-        num_tenants=args.num_tenants,
-        num_steps=args.num_steps,
-        seed=args.seed,
-        avg_yearly_income=args.avg_income,
-        initial_rent=args.initial_rent,
-        marginal_cost=args.marginal_cost,
-        moving_cost=args.moving_cost,
-        affordability_ratio=args.affordability_ratio,
-        logit_temperature=args.logit_temperature,
-        quality_baseline=args.quality_baseline,
-        lease_term_months=args.lease_term,
-        excess_supply_ratio=args.excess_supply,
-    )
+    sim_config = sim_config_from_args(args)
     train_config = TrainingConfig(
         episodes=args.episodes,
         learning_rate=args.lr,

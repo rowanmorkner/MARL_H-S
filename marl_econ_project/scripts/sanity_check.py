@@ -18,8 +18,9 @@ from typing import List, Tuple
 
 import numpy as np
 
+from src.config import SimulationConfig
 from src.physics.engine import PhysicsEngine
-from src.agents import OccupancyRuleAgent, RandomAgent, FixedPriceAgent, BaseAgent
+from src.agents import OccupancyRuleAgent, RandomAgent, BaseAgent
 
 
 # =============================================================================
@@ -209,13 +210,14 @@ def main():
     print(f"  Starting price: ${STARTING_PRICE:,.2f}")
     print(f"  Seed: {SEED}")
 
-    # Initialize physics engine
-    engine = PhysicsEngine(
+    # Initialize physics engine via config
+    config = SimulationConfig(
         num_tenants=NUM_TENANTS,
         num_landlords=NUM_LANDLORDS,
         seed=SEED,
-        initial_price=STARTING_PRICE,
+        initial_rent=STARTING_PRICE,
     )
+    engine = PhysicsEngine(config)
 
     # Create agents (all OccupancyRuleAgents for equilibrium test)
     agents = [
@@ -265,17 +267,6 @@ def main():
     r_prices, r_occ, _, _ = run_simulation(random_agents, engine, 24)
     print(f"  Final price range: [{r_prices[-1].min():.0f}, {r_prices[-1].max():.0f}]")
     print(f"  Final total occupancy: {r_occ[-1].sum():.2%}")
-
-    # Test FixedPriceAgent
-    engine.reset(seed=SEED)
-    fixed_agents = [
-        FixedPriceAgent(landlord_id=i, initial_price=STARTING_PRICE)
-        for i in range(NUM_LANDLORDS)
-    ]
-    print("\nRunning FixedPriceAgent test (24 months)...")
-    f_prices, f_occ, _, _ = run_simulation(fixed_agents, engine, 24)
-    print(f"  Final prices: {f_prices[-1]}")
-    print(f"  Final total occupancy: {f_occ[-1].sum():.2%}")
 
     return 0 if passed else 1
 

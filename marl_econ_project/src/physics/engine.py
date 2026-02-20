@@ -15,16 +15,13 @@ from __future__ import annotations
 
 import numpy as np
 from numpy.typing import NDArray
-from typing import Tuple, NamedTuple, TYPE_CHECKING
+from typing import Tuple, NamedTuple
 
 from .constants import (
     INCOME, CURRENT_RENT, LANDLORD_ID, LEASE_TIMER, BRAND_PREF, COMMUTE_COST,
-    NUM_TENANT_COLS, LEASE_TERM_MONTHS, AFFORDABILITY_RATIO, SWITCHING_COST_BASE,
-    INCOME_LOG_MEAN, INCOME_LOG_SIGMA, LOGIT_TEMPERATURE, QUALITY_BASELINE
+    NUM_TENANT_COLS,
 )
-
-if TYPE_CHECKING:
-    from ..config import SimulationConfig
+from ..config import SimulationConfig
 
 
 class StepResult(NamedTuple):
@@ -48,64 +45,30 @@ class PhysicsEngine:
         'num_tenants', 'num_landlords', 'tenants', 'rng', '_initial_price',
         '_shopper_mask', '_utility_buffer', '_prob_buffer',
         '_units_per_landlord',
-        # Config-driven parameters (override module constants when config provided)
         '_income_log_mean', '_income_log_sigma', '_affordability_ratio',
         '_switching_cost_base', '_logit_temperature', '_quality_baseline',
         '_lease_term_months',
     )
 
-    def __init__(
-        self,
-        num_tenants: int = 1000,
-        num_landlords: int = 5,
-        seed: int | None = None,
-        initial_price: float = 1500.0,
-        config: SimulationConfig | None = None,
-    ):
+    def __init__(self, config: SimulationConfig):
         """
-        Initialize the physics engine.
-
-        Two construction modes:
-        1. Explicit args: PhysicsEngine(num_tenants=100, num_landlords=5, ...)
-        2. Config object:  PhysicsEngine(config=my_config)
+        Initialize the physics engine from a SimulationConfig.
 
         Args:
-            num_tenants: Total number of tenants in the market
-            num_landlords: Number of competing landlords
-            seed: Random seed for reproducibility
-            initial_price: Starting rent for all tenants (default $1500)
-            config: Optional SimulationConfig to override all other params
+            config: All simulation parameters.
         """
-        # If config provided, use its values; otherwise use explicit args
-        if config is not None:
-            self.num_tenants = config.num_tenants
-            self.num_landlords = config.num_landlords
-            self.rng = np.random.default_rng(config.seed)
-            self._initial_price = config.initial_rent
-            self._units_per_landlord = config.units_per_landlord
-            # Config-driven economic parameters
-            self._income_log_mean = config.income_log_mean
-            self._income_log_sigma = config.income_log_sigma
-            self._affordability_ratio = config.affordability_ratio
-            self._switching_cost_base = config.moving_cost
-            self._logit_temperature = config.logit_temperature
-            self._quality_baseline = config.quality_baseline
-            self._lease_term_months = config.lease_term_months
-        else:
-            self.num_tenants = num_tenants
-            self.num_landlords = num_landlords
-            self.rng = np.random.default_rng(seed)
-            self._initial_price = initial_price
-            # No excess supply in legacy mode: units == tenants / landlords
-            self._units_per_landlord = max(1, num_tenants // num_landlords)
-            # Fall back to module-level constants
-            self._income_log_mean = INCOME_LOG_MEAN
-            self._income_log_sigma = INCOME_LOG_SIGMA
-            self._affordability_ratio = AFFORDABILITY_RATIO
-            self._switching_cost_base = SWITCHING_COST_BASE
-            self._logit_temperature = LOGIT_TEMPERATURE
-            self._quality_baseline = QUALITY_BASELINE
-            self._lease_term_months = LEASE_TERM_MONTHS
+        self.num_tenants = config.num_tenants
+        self.num_landlords = config.num_landlords
+        self.rng = np.random.default_rng(config.seed)
+        self._initial_price = config.initial_rent
+        self._units_per_landlord = config.units_per_landlord
+        self._income_log_mean = config.income_log_mean
+        self._income_log_sigma = config.income_log_sigma
+        self._affordability_ratio = config.affordability_ratio
+        self._switching_cost_base = config.moving_cost
+        self._logit_temperature = config.logit_temperature
+        self._quality_baseline = config.quality_baseline
+        self._lease_term_months = config.lease_term_months
 
         # Initialize tenant matrix
         self.tenants = self._initialize_tenants()
