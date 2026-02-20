@@ -178,7 +178,9 @@ class TestEdgeCases:
         assert not np.array_equal(engine.tenants, initial)
 
     def test_affordability_constraint(self):
-        """Unaffordable options are not chosen."""
+        """Tenants above the hard ceiling (50%) never choose that landlord."""
+        # At $24k income, monthly = $2000, hard ceiling (50%) = $1000/mo
+        # Landlord 1 at $5000 is well above the hard ceiling
         engine = _engine(num_tenants=100, num_landlords=2)
         engine.tenants[:, INCOME] = 24000
         engine.tenants[:, LEASE_TIMER] = 0
@@ -186,8 +188,57 @@ class TestEdgeCases:
         prices = np.array([700, 5000], dtype=np.float32)
         engine.step(prices)
 
+        # No tenant should be at the unaffordable landlord
         housed = engine.tenants[:, LANDLORD_ID] >= 0
         assert np.all(engine.tenants[housed, LANDLORD_ID] == 0)
+
+    def test_outside_option_high_prices(self):
+        """When all landlords price very high, some tenants exit via outside option."""
+        engine = _engine(num_tenants=200, num_landlords=2, seed=99)
+        engine.tenants[:, LEASE_TIMER] = 0  # Force all to shop
+
+        # Both landlords price high — outside option should attract some tenants
+        prices = np.array([3000, 3000], dtype=np.float32)
+        result = engine.step(prices)
+        assert result.vacancies > 0, "Expected some tenants to choose outside option"
+
+    def test_incumbency_bonus_favors_renewal(self):
+        """With incumbency bonus, tenants prefer staying even at slightly higher rent."""
+        # Two landlords at same price; all tenants start at landlord 0
+        engine = _engine(num_tenants=200, num_landlords=2, seed=42,
+                         incumbency_bonus=1.0, brand_pref_weight=0.0)
+        engine.tenants[:, LANDLORD_ID] = 0
+        engine.tenants[:, CURRENT_RENT] = 1000.0
+        engine.tenants[:, LEASE_TIMER] = 0
+
+        # Landlord 0 charges slightly more than landlord 1
+        prices = np.array([1050, 1000], dtype=np.float32)
+        result = engine.step(prices)
+
+        # With strong incumbency bonus, majority should stay at landlord 0
+        at_0 = np.sum(engine.tenants[:, LANDLORD_ID] == 0)
+        at_1 = np.sum(engine.tenants[:, LANDLORD_ID] == 1)
+        assert at_0 > at_1, "Incumbency bonus should keep tenants at current landlord"
+
+    def test_soft_affordability_progressive(self):
+        """Soft penalty reduces demand progressively above 30% burden."""
+        # At $60k income, monthly=$5000. Use prices that straddle the 30% threshold.
+        # Landlord 0: 25% burden ($1250, no penalty)
+        # Landlord 1: 35% burden ($1750, small penalty)
+        # Both should have tenants, but LL1 should have fewer due to soft penalty.
+        engine = _engine(num_tenants=500, num_landlords=2, seed=42,
+                         brand_pref_weight=0.0)  # disable brand noise for clean test
+        engine.tenants[:, INCOME] = 60000
+        engine.tenants[:, LEASE_TIMER] = 0
+
+        prices = np.array([1250, 1750], dtype=np.float32)
+        result = engine.step(prices)
+
+        at_0 = np.sum(engine.tenants[:, LANDLORD_ID] == 0)
+        at_1 = np.sum(engine.tenants[:, LANDLORD_ID] == 1)
+        assert at_0 > 0, "25% burden landlord should have tenants"
+        assert at_1 > 0, "35% burden landlord should have some tenants (soft penalty)"
+        assert at_0 > at_1, "Higher burden should reduce demand"
 
 
 class TestMetrics:

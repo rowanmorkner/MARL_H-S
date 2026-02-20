@@ -25,8 +25,17 @@ class SimulationConfig:
     initial_rent: float = 1_000.0
     marginal_cost: float = 350.0        # Landlord cost per unit per month
     moving_cost: float = 1_500.0        # Base switching cost in dollars
-    affordability_ratio: float = 0.40   # Max rent-to-income ratio (monthly)
+    affordability_ratio: float = 0.50   # Hard ceiling on rent-to-income ratio (monthly)
     lease_term_months: int = 12         # Standard lease duration
+
+    # Tenant decision model (McFadden conditional logit parameters)
+    price_sensitivity: float = 0.05     # β coefficient on price/income_scale (lower = more inelastic)
+    outside_option_quality: float = -2.0  # Non-financial utility of homelessness (negative = bad)
+    outside_option_cost: float = 800.0    # Monthly dollar cost of outside option (shelter, etc.)
+    incumbency_bonus: float = 0.3       # Extra utility for renewing at current landlord (status quo bias)
+    soft_affordability_threshold: float = 0.30  # Burden ratio where quadratic penalty starts
+    burden_steepness: float = 50.0      # Quadratic penalty coefficient above soft threshold
+    brand_pref_weight: float = 0.5      # Weight on brand_pref * landlord_quality interaction
 
     # Supply structure
     excess_supply_ratio: float = 0.05   # Total units = tenants * (1 + ratio)
@@ -34,7 +43,7 @@ class SimulationConfig:
     # Agent behavior
     target_vacancy_rate: float = 0.07   # OccupancyRuleAgent target
     logit_temperature: float = 1.0      # Higher = more random tenant choice
-    quality_baseline: float = 1.0       # Base quality for all landlords
+    quality_baseline: float = 5.0       # Base quality of stable housing vs homelessness
 
     # Agent configuration
     agent_type: str = "OccupancyRuleAgent"  # "OccupancyRuleAgent", "RLAgent", "RandomAgent"
@@ -142,6 +151,36 @@ def add_simulation_args(parser: argparse.ArgumentParser) -> None:
         help=f"Excess supply ratio: total units = tenants * (1 + ratio) (default: {d.excess_supply_ratio})",
     )
 
+    # Tenant decision model parameters
+    parser.add_argument(
+        "--price-sensitivity", type=float, default=d.price_sensitivity,
+        help=f"Beta coefficient on price/income (default: {d.price_sensitivity})",
+    )
+    parser.add_argument(
+        "--outside-option-quality", type=float, default=d.outside_option_quality,
+        help=f"Non-financial utility of homelessness (default: {d.outside_option_quality})",
+    )
+    parser.add_argument(
+        "--outside-option-cost", type=float, default=d.outside_option_cost,
+        help=f"Monthly dollar cost of outside option (default: {d.outside_option_cost})",
+    )
+    parser.add_argument(
+        "--incumbency-bonus", type=float, default=d.incumbency_bonus,
+        help=f"Extra utility for staying at current landlord (default: {d.incumbency_bonus})",
+    )
+    parser.add_argument(
+        "--soft-affordability-threshold", type=float, default=d.soft_affordability_threshold,
+        help=f"Burden ratio where penalty starts (default: {d.soft_affordability_threshold})",
+    )
+    parser.add_argument(
+        "--burden-steepness", type=float, default=d.burden_steepness,
+        help=f"Quadratic penalty coefficient (default: {d.burden_steepness})",
+    )
+    parser.add_argument(
+        "--brand-pref-weight", type=float, default=d.brand_pref_weight,
+        help=f"Weight on brand preference interaction (default: {d.brand_pref_weight})",
+    )
+
 
 def sim_config_from_args(args: argparse.Namespace) -> SimulationConfig:
     """Build a SimulationConfig from parsed CLI args (shared flags only)."""
@@ -159,4 +198,11 @@ def sim_config_from_args(args: argparse.Namespace) -> SimulationConfig:
         quality_baseline=args.quality_baseline,
         lease_term_months=args.lease_term,
         excess_supply_ratio=args.excess_supply,
+        price_sensitivity=args.price_sensitivity,
+        outside_option_quality=args.outside_option_quality,
+        outside_option_cost=args.outside_option_cost,
+        incumbency_bonus=args.incumbency_bonus,
+        soft_affordability_threshold=args.soft_affordability_threshold,
+        burden_steepness=args.burden_steepness,
+        brand_pref_weight=args.brand_pref_weight,
     )
