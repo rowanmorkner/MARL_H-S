@@ -1,11 +1,12 @@
 """
 SimulationConfig - Central configuration for all tunable simulation parameters.
 
-This replaces hardcoded constants with a config object that can be set via GUI
-or programmatically. The PhysicsEngine and agents read from this config at runtime.
+The PhysicsEngine and agents read from this config at runtime. Also provides
+shared CLI arg helpers so train_ippo.py and collect_data.py stay in sync.
 """
 
-from dataclasses import dataclass, field
+import argparse
+from dataclasses import dataclass
 from math import ceil
 import numpy as np
 
@@ -68,3 +69,94 @@ class SimulationConfig:
     def income_log_sigma(self) -> float:
         """Log-normal sigma (fixed at 0.5 for reasonable income spread)."""
         return 0.5
+
+
+# ---------------------------------------------------------------------------
+# Shared CLI arg helpers (used by train_ippo.py and collect_data.py)
+# ---------------------------------------------------------------------------
+
+_DEFAULTS = SimulationConfig()
+
+
+def add_simulation_args(parser: argparse.ArgumentParser) -> None:
+    """Add all SimulationConfig-related CLI flags to a parser.
+
+    Both training and data-collection scripts call this so their shared
+    flags stay in sync. Script-specific flags are added separately.
+    """
+    d = _DEFAULTS
+
+    # Market structure
+    parser.add_argument(
+        "--num-landlords", type=int, default=d.num_landlords,
+        help=f"Number of landlord agents (default: {d.num_landlords})",
+    )
+    parser.add_argument(
+        "--num-tenants", type=int, default=d.num_tenants,
+        help=f"Number of tenants (default: {d.num_tenants})",
+    )
+    parser.add_argument(
+        "--num-steps", type=int, default=d.num_steps,
+        help=f"Episode / simulation length in months (default: {d.num_steps})",
+    )
+    parser.add_argument(
+        "--seed", type=int, default=d.seed,
+        help=f"Random seed (default: {d.seed})",
+    )
+
+    # Economic parameters
+    parser.add_argument(
+        "--avg-income", type=float, default=d.avg_yearly_income,
+        help=f"Average yearly tenant income (default: {d.avg_yearly_income:.0f})",
+    )
+    parser.add_argument(
+        "--initial-rent", type=float, default=d.initial_rent,
+        help=f"Starting rent for all landlords $/mo (default: {d.initial_rent:.0f})",
+    )
+    parser.add_argument(
+        "--marginal-cost", type=float, default=d.marginal_cost,
+        help=f"Landlord cost per unit per month (default: {d.marginal_cost:.0f})",
+    )
+    parser.add_argument(
+        "--moving-cost", type=float, default=d.moving_cost,
+        help=f"Tenant switching cost in dollars (default: {d.moving_cost:.0f})",
+    )
+    parser.add_argument(
+        "--affordability-ratio", type=float, default=d.affordability_ratio,
+        help=f"Max rent-to-income ratio (default: {d.affordability_ratio})",
+    )
+    parser.add_argument(
+        "--logit-temperature", type=float, default=d.logit_temperature,
+        help=f"Tenant choice randomness; higher = more random (default: {d.logit_temperature})",
+    )
+    parser.add_argument(
+        "--quality-baseline", type=float, default=d.quality_baseline,
+        help=f"Base quality for all landlords (default: {d.quality_baseline})",
+    )
+    parser.add_argument(
+        "--lease-term", type=int, default=d.lease_term_months,
+        help=f"Lease term in months (default: {d.lease_term_months})",
+    )
+    parser.add_argument(
+        "--excess-supply", type=float, default=d.excess_supply_ratio,
+        help=f"Excess supply ratio: total units = tenants * (1 + ratio) (default: {d.excess_supply_ratio})",
+    )
+
+
+def sim_config_from_args(args: argparse.Namespace) -> SimulationConfig:
+    """Build a SimulationConfig from parsed CLI args (shared flags only)."""
+    return SimulationConfig(
+        num_landlords=args.num_landlords,
+        num_tenants=args.num_tenants,
+        num_steps=args.num_steps,
+        seed=args.seed,
+        avg_yearly_income=args.avg_income,
+        initial_rent=args.initial_rent,
+        marginal_cost=args.marginal_cost,
+        moving_cost=args.moving_cost,
+        affordability_ratio=args.affordability_ratio,
+        logit_temperature=args.logit_temperature,
+        quality_baseline=args.quality_baseline,
+        lease_term_months=args.lease_term,
+        excess_supply_ratio=args.excess_supply,
+    )

@@ -7,7 +7,7 @@ Run with: pytest tests/test_agents.py -v
 import numpy as np
 import pytest
 
-from src.agents import BaseAgent, RandomAgent, FixedPriceAgent, OccupancyRuleAgent
+from src.agents import BaseAgent, RandomAgent, OccupancyRuleAgent
 from src.agents.base import ACTION_PRICE_MULTIPLIERS, NUM_ACTIONS
 
 
@@ -29,41 +29,39 @@ class TestBaseAgent:
 
     def test_apply_action_hold(self):
         """Action 2 (Hold) keeps price unchanged."""
-        agent = FixedPriceAgent(landlord_id=0, initial_price=1500.0)
+        agent = OccupancyRuleAgent(landlord_id=0, initial_price=1500.0)
         agent.apply_action(2)
         assert agent.get_price() == 1500.0
 
     def test_apply_action_hike(self):
         """Action 4 increases price by 5%."""
-        agent = FixedPriceAgent(landlord_id=0, initial_price=1000.0)
+        agent = OccupancyRuleAgent(landlord_id=0, initial_price=1000.0)
         agent.apply_action(4)
         assert agent.get_price() == pytest.approx(1050.0)
 
     def test_apply_action_cut(self):
         """Action 0 decreases price by 5%."""
-        agent = FixedPriceAgent(landlord_id=0, initial_price=1000.0)
+        agent = OccupancyRuleAgent(landlord_id=0, initial_price=1000.0)
         agent.apply_action(0)
         assert agent.get_price() == pytest.approx(950.0)
 
     def test_price_floor_enforced(self):
         """Price cannot go below floor."""
-        agent = FixedPriceAgent(landlord_id=0, initial_price=520.0, price_floor=500.0)
-        # Multiple cuts should hit the floor
+        agent = OccupancyRuleAgent(landlord_id=0, initial_price=520.0, price_floor=500.0)
         for _ in range(10):
             agent.apply_action(0)  # -5% each time
         assert agent.get_price() == 500.0
 
     def test_price_ceiling_enforced(self):
         """Price cannot exceed ceiling."""
-        agent = FixedPriceAgent(landlord_id=0, initial_price=4800.0, price_ceiling=5000.0)
-        # Multiple hikes should hit the ceiling
+        agent = OccupancyRuleAgent(landlord_id=0, initial_price=4800.0, price_ceiling=5000.0)
         for _ in range(10):
             agent.apply_action(4)  # +5% each time
         assert agent.get_price() == 5000.0
 
     def test_invalid_action_raises(self):
         """Invalid action raises ValueError."""
-        agent = FixedPriceAgent(landlord_id=0, initial_price=1500.0)
+        agent = OccupancyRuleAgent(landlord_id=0, initial_price=1500.0)
         with pytest.raises(ValueError):
             agent.apply_action(5)
         with pytest.raises(ValueError):
@@ -71,7 +69,7 @@ class TestBaseAgent:
 
     def test_reset(self):
         """Reset restores initial price."""
-        agent = FixedPriceAgent(landlord_id=0, initial_price=1500.0)
+        agent = OccupancyRuleAgent(landlord_id=0, initial_price=1500.0)
         agent.apply_action(4)  # Hike
         agent.apply_action(4)  # Hike
         assert agent.get_price() != 1500.0
@@ -80,9 +78,9 @@ class TestBaseAgent:
 
     def test_repr(self):
         """Agent has readable repr."""
-        agent = FixedPriceAgent(landlord_id=3, initial_price=1234.56)
+        agent = OccupancyRuleAgent(landlord_id=3, initial_price=1234.56)
         repr_str = repr(agent)
-        assert "FixedPriceAgent" in repr_str
+        assert "OccupancyRuleAgent" in repr_str
         assert "id=3" in repr_str
         assert "1234.56" in repr_str
 
@@ -128,36 +126,7 @@ class TestRandomAgent:
         actions1 = [agent1.act(0.2, 10000, 0.05) for _ in range(20)]
         actions2 = [agent2.act(0.2, 10000, 0.05) for _ in range(20)]
 
-        # Very unlikely to be identical
         assert actions1 != actions2
-
-
-class TestFixedPriceAgent:
-    """Tests for FixedPriceAgent."""
-
-    def test_always_holds(self):
-        """FixedPriceAgent always returns action 2 (Hold)."""
-        agent = FixedPriceAgent(landlord_id=0, initial_price=1500.0)
-
-        # Test with various inputs
-        test_cases = [
-            (0.1, 5000, 0.2),   # Low occupancy
-            (0.5, 50000, 0.05), # High occupancy
-            (0.2, 20000, 0.1),  # Medium
-        ]
-        for occ, rev, vac in test_cases:
-            assert agent.act(occupancy=occ, revenue=rev, market_vacancy=vac) == 2
-
-    def test_price_stays_constant(self):
-        """Price never changes over many steps."""
-        agent = FixedPriceAgent(landlord_id=0, initial_price=1500.0)
-        initial_price = agent.get_price()
-
-        for _ in range(100):
-            action = agent.act(occupancy=0.2, revenue=10000, market_vacancy=0.05)
-            agent.apply_action(action)
-
-        assert agent.get_price() == initial_price
 
 
 class TestOccupancyRuleAgent:
@@ -166,75 +135,54 @@ class TestOccupancyRuleAgent:
     def test_cuts_price_when_low_occupancy(self):
         """Agent cuts price when occupancy is below target."""
         agent = OccupancyRuleAgent(
-            landlord_id=0,
-            initial_price=1500.0,
-            target_occupancy=0.93,
+            landlord_id=0, initial_price=1500.0, target_occupancy=0.93,
         )
-        # Very low occupancy (way below 0.93/5 = 0.186 per landlord)
         action = agent.act(occupancy=0.05, revenue=5000, market_vacancy=0.1)
-        assert action in [0, 1]  # Should cut (panic or small)
+        assert action in [0, 1]
 
     def test_raises_price_when_high_occupancy(self):
         """Agent raises price when occupancy is above target."""
         agent = OccupancyRuleAgent(
-            landlord_id=0,
-            initial_price=1500.0,
-            target_occupancy=0.93,
+            landlord_id=0, initial_price=1500.0, target_occupancy=0.93,
         )
-        # High occupancy (above 0.186 + threshold)
         action = agent.act(occupancy=0.30, revenue=30000, market_vacancy=0.02)
-        assert action in [3, 4]  # Should hike (small or aggressive)
+        assert action in [3, 4]
 
     def test_holds_at_target(self):
         """Agent holds when at target occupancy."""
         agent = OccupancyRuleAgent(
-            landlord_id=0,
-            initial_price=1500.0,
-            target_occupancy=0.93,
-            panic_threshold=0.05,
+            landlord_id=0, initial_price=1500.0,
+            target_occupancy=0.93, panic_threshold=0.05,
         )
-        # Exactly at target (0.93/5 = 0.186)
         action = agent.act(occupancy=0.186, revenue=18600, market_vacancy=0.07)
-        assert action == 2  # Should hold
+        assert action == 2
 
     def test_panic_cut_triggers(self):
         """Panic cut triggers when far below target."""
         agent = OccupancyRuleAgent(
-            landlord_id=0,
-            initial_price=1500.0,
-            target_occupancy=0.93,
-            panic_threshold=0.05,
+            landlord_id=0, initial_price=1500.0,
+            target_occupancy=0.93, panic_threshold=0.05,
         )
-        # Far below target (0.186 - 0.10 = 0.086)
         action = agent.act(occupancy=0.05, revenue=5000, market_vacancy=0.15)
-        assert action == 0  # Panic cut
+        assert action == 0
 
     def test_aggressive_hike_triggers(self):
         """Aggressive hike triggers when far above target."""
         agent = OccupancyRuleAgent(
-            landlord_id=0,
-            initial_price=1500.0,
-            target_occupancy=0.93,
-            panic_threshold=0.05,
+            landlord_id=0, initial_price=1500.0,
+            target_occupancy=0.93, panic_threshold=0.05,
         )
-        # Far above target (0.186 + 0.10 = 0.286)
         action = agent.act(occupancy=0.35, revenue=35000, market_vacancy=0.01)
-        assert action == 4  # Aggressive hike
+        assert action == 4
 
     def test_convergence_over_time(self):
         """Agent price converges when occupancy stays constant."""
         agent = OccupancyRuleAgent(
-            landlord_id=0,
-            initial_price=1500.0,
-            target_occupancy=0.93,
+            landlord_id=0, initial_price=1500.0, target_occupancy=0.93,
         )
-
-        # Simulate with slightly low occupancy
         for _ in range(50):
             action = agent.act(occupancy=0.15, revenue=15000, market_vacancy=0.07)
             agent.apply_action(action)
-
-        # Price should have decreased
         assert agent.get_price() < 1500.0
 
 
@@ -245,21 +193,17 @@ class TestAgentIntegration:
         """All agents have the same interface."""
         agents = [
             RandomAgent(landlord_id=0, initial_price=1500.0),
-            FixedPriceAgent(landlord_id=1, initial_price=1500.0),
-            OccupancyRuleAgent(landlord_id=2, initial_price=1500.0),
+            OccupancyRuleAgent(landlord_id=1, initial_price=1500.0),
         ]
 
         for agent in agents:
-            # All have get_price
             price = agent.get_price()
             assert isinstance(price, float)
 
-            # All have act
             action = agent.act(occupancy=0.2, revenue=10000, market_vacancy=0.05)
             assert isinstance(action, int)
             assert 0 <= action < NUM_ACTIONS
 
-            # All have apply_action
             new_price = agent.apply_action(action)
             assert isinstance(new_price, float)
 
@@ -267,22 +211,19 @@ class TestAgentIntegration:
         """Different agent types can coexist."""
         agents = [
             RandomAgent(landlord_id=0, initial_price=1500.0, seed=42),
-            FixedPriceAgent(landlord_id=1, initial_price=1600.0),
+            OccupancyRuleAgent(landlord_id=1, initial_price=1600.0),
             OccupancyRuleAgent(landlord_id=2, initial_price=1550.0),
         ]
 
-        # Simulate 10 steps
         for _ in range(10):
             for agent in agents:
                 action = agent.act(occupancy=0.2, revenue=10000, market_vacancy=0.05)
                 agent.apply_action(action)
 
-        # Each should have different prices
+        # All agents should have changed from initial prices
+        # (RandomAgent drifts, OccupancyRuleAgents cut due to low occupancy)
         prices = [a.get_price() for a in agents]
-        # FixedPriceAgent should be unchanged
-        assert prices[1] == 1600.0
-        # Others may have changed
-        # (RandomAgent is unpredictable, OccupancyRule should cut due to low occupancy)
+        assert len(set(f"{p:.2f}" for p in prices)) > 1  # Not all identical
 
 
 if __name__ == "__main__":

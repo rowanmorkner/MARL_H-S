@@ -1,16 +1,18 @@
 """
-Base agent interface for the housing market simulation.
+Agent interface and implementations for the housing market simulation.
 
-All agents (dumb baselines and RL agents) inherit from this interface.
+Provides the abstract BaseAgent interface, action-space constants, and
+concrete agents: RandomAgent (baseline) and OccupancyRuleAgent (heuristic).
 """
 
 from abc import ABC, abstractmethod
 from typing import Optional
+
 import numpy as np
+from numpy.random import Generator
 
 
 # Action space: 5 discrete price adjustments
-# Mapping matches the README spec
 ACTION_PRICE_MULTIPLIERS: dict[int, float] = {
     0: 0.95,   # Panic Cut: -5%
     1: 0.99,   # Small Cut: -1%
@@ -39,15 +41,6 @@ class BaseAgent(ABC):
         price_floor: float = 500.0,
         price_ceiling: float = 5000.0,
     ):
-        """
-        Initialize the agent.
-
-        Args:
-            landlord_id: Unique identifier for this landlord
-            initial_price: Starting monthly rent price
-            price_floor: Minimum allowed price (prevents negative prices)
-            price_ceiling: Maximum allowed price (sanity bound)
-        """
         self.landlord_id = landlord_id
         self._price = initial_price
         self._price_floor = price_floor
@@ -63,13 +56,8 @@ class BaseAgent(ABC):
         """
         Select an action based on current market state.
 
-        Args:
-            occupancy: Fraction of tenants at this landlord (0-1)
-            revenue: Revenue from last month
-            market_vacancy: Overall market vacancy rate (0-1)
-
         Returns:
-            Action index (0-4) representing price adjustment
+            Action index (0-4) representing price adjustment.
         """
         raise NotImplementedError
 
@@ -78,35 +66,85 @@ class BaseAgent(ABC):
         return self._price
 
     def apply_action(self, action: int) -> float:
-        """
-        Apply an action to update the price.
-
-        Args:
-            action: Action index (0-4)
-
-        Returns:
-            New price after adjustment
-        """
+        """Apply an action to update the price. Returns new price."""
         if action not in ACTION_PRICE_MULTIPLIERS:
             raise ValueError(f"Invalid action: {action}. Must be 0-4.")
 
         multiplier = ACTION_PRICE_MULTIPLIERS[action]
         new_price = self._price * multiplier
-
-        # Clamp to bounds
         self._price = np.clip(new_price, self._price_floor, self._price_ceiling)
-
         return self._price
 
     def reset(self, initial_price: Optional[float] = None) -> None:
-        """
-        Reset the agent to initial state.
-
-        Args:
-            initial_price: New starting price (uses original if None)
-        """
+        """Reset the agent to initial state."""
         if initial_price is not None:
             self._price = initial_price
 
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}(id={self.landlord_id}, price={self._price:.2f})"
+
+
+# ---------------------------------------------------------------------------
+# Concrete agents
+# ---------------------------------------------------------------------------
+
+
+class RandomAgent(BaseAgent):
+    """Uniformly samples from the 5 discrete actions each step (baseline)."""
+
+    __slots__ = ("_rng",)
+
+    def __init__(
+        self,
+        landlord_id: int,
+        initial_price: float,
+        seed: Optional[int] = None,
+        **kwargs,
+    ):
+        super().__init__(landlord_id, initial_price, **kwargs)
+        self._rng: Generator = np.random.default_rng(seed)
+
+    def act(self, occupancy: float, revenue: float, market_vacancy: float) -> int:
+        return int(self._rng.integers(0, NUM_ACTIONS))
+
+
+class OccupancyRuleAgent(BaseAgent):
+    """
+    Heuristic agent that adjusts price based on occupancy vs target share.
+
+    - occupancy < target → cut price
+    - occupancy > target → raise price
+    - at target → hold
+    """
+
+    __slots__ = ("_target_occupancy", "_panic_threshold", "_num_landlords")
+
+    def __init__(
+        self,
+        landlord_id: int,
+        initial_price: float,
+        target_occupancy: float = 0.93,
+        panic_threshold: float = 0.05,
+        num_landlords: int = 5,
+        **kwargs,
+    ):
+        super().__init__(landlord_id, initial_price, **kwargs)
+        self._target_occupancy = target_occupancy
+        self._panic_threshold = panic_threshold
+        self._num_landlords = num_landlords
+
+    def act(self, occupancy: float, revenue: float, market_vacancy: float) -> int:
+        # Expected share: target market occupancy divided equally among landlords
+        target_share = self._target_occupancy / self._num_landlords
+        deviation = occupancy - target_share
+
+        if deviation < -self._panic_threshold:
+            return 0  # Panic Cut: -5%
+        elif deviation < 0:
+            return 1  # Small Cut: -1%
+        elif deviation > self._panic_threshold:
+            return 4  # Aggressive Hike: +5%
+        elif deviation > 0:
+            return 3  # Small Hike: +1%
+        else:
+            return 2  # Hold: 0%

@@ -7,10 +7,10 @@ Target: Handle millions of steps efficiently for RL training.
 """
 
 import time
-from pathlib import Path
 
 import numpy as np
 
+from src.config import SimulationConfig
 from src.physics.engine import PhysicsEngine
 
 
@@ -23,19 +23,18 @@ def benchmark_step_throughput(
     """
     Benchmark the step function throughput.
 
-    Args:
-        num_tenants: Number of tenants in simulation
-        num_landlords: Number of landlords
-        num_steps: Number of steps to benchmark
-        warmup_steps: Warmup steps before timing
-
     Returns:
-        Dict with timing statistics
+        Dict with timing statistics.
     """
-    engine = PhysicsEngine(num_tenants, num_landlords, seed=42)
+    config = SimulationConfig(
+        num_tenants=num_tenants,
+        num_landlords=num_landlords,
+        seed=42,
+    )
+    engine = PhysicsEngine(config)
     prices = np.random.uniform(1000, 2000, num_landlords).astype(np.float32)
 
-    # Warmup (JIT compilation, cache warming)
+    # Warmup (cache warming)
     for _ in range(warmup_steps):
         engine.step(prices)
 
@@ -63,9 +62,8 @@ def main():
     print("Physics Engine Benchmark")
     print("=" * 60)
 
-    # Test configurations
+    # Test configurations: (tenants, landlords, steps)
     configs = [
-        # (tenants, landlords, steps)
         (100, 2, 10000),      # Small: quick iteration
         (1000, 5, 10000),     # Medium: typical training
         (10000, 10, 5000),    # Large: stress test
@@ -92,8 +90,8 @@ def main():
     print("=" * 60)
 
     for num_tenants in [1000, 10000, 100000]:
-        engine = PhysicsEngine(num_tenants, 10, seed=42)
-        # Tenant matrix memory (float32 = 4 bytes)
+        config = SimulationConfig(num_tenants=num_tenants, num_landlords=10, seed=42)
+        engine = PhysicsEngine(config)
         matrix_bytes = engine.tenants.nbytes
         total_kb = matrix_bytes / 1024
         print(f"{num_tenants:>10} tenants: {total_kb:>8.1f} KB tenant matrix")
@@ -102,7 +100,6 @@ def main():
     print("Training Simulation (1M steps estimate)")
     print("=" * 60)
 
-    # Estimate time for 1M training steps
     result = benchmark_step_throughput(1000, 5, 5000)
     estimated_1m_time = 1_000_000 / result['steps_per_sec']
     print(f"Estimated time for 1M steps: {estimated_1m_time:.1f} seconds ({estimated_1m_time/60:.1f} minutes)")
