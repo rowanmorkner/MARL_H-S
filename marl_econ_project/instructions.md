@@ -50,12 +50,12 @@ uv run python scripts/train_ippo.py \
 
 ```bash
 uv run python scripts/train_ippo.py \
-  --episodes 1000 \
+  --episodes 100 \
   --lr 1e-4 \
-  --num-landlords 5 \
-  --num-tenants 10000 \
-  --save-dir models/long_run \
-  --tensorboard tb_logs
+  --num-landlords 10 \
+  --num-tenants 1000 \
+  --save-dir models/ippo_6 \
+  --initial-rent 500 
 ```
 
 ### CLI Options
@@ -117,10 +117,13 @@ agents are pricing. Watch for it to rise and stabilize — that signals learned 
 ```bash
 uv run python scripts/collect_data.py \
   --agent-type RLAgent \
-  --model-path models/run1/ippo_model.zip \
+  --model-path models/ippo_6/ippo_model.zip \
   --steps 120 \
   --tenants 1000 \
-  --landlords 5 \
+  --landlords 10 \
+  --price 500 \
+  --excess-supply 0.05 \
+  --stochastic \
   -o data/raw
 ```
 

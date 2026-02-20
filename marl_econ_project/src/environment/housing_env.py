@@ -158,21 +158,29 @@ class HousingMarketEnv(ParallelEnv):
     truncated = {}
     infos = {}
 
-    # Normalization constant: scale by expected profit per agent so typical
-    # rewards are ~1.0 and price-change deltas are ~0.01–0.05 (meaningful
-    # gradient signal for PPO). Old denominator used price_ceiling which
-    # crushed rewards to ~0.001.
-    reward_norm = (
-      (self._config.initial_rent - self._config.marginal_cost)
-      * self._config.num_tenants / self._config.num_landlords
+    # Normalization constant: expected profit when renting at initial_rent
+    # to an even share of tenants, minus carrying cost on all units.
+
+    expected_revenue = (
+      self._config.initial_rent
+      * self._config.num_tenants 
+      / self._config.num_landlords
     )
+   # expected cost = marginal cost * nub of units per landlord
+
+
+    expected_cost = self._config.marginal_cost * self._config.units_per_landlord
+
+    reward_norm = max(expected_revenue - expected_cost, 1.0)
+
 
     for i, agent in enumerate(self.agents):
       observations[agent] = self._get_observation(i)
 
-      # Reward = profit: revenue - marginal_cost * num_occupied_tenants
-      num_occupied = self._last_result.occupancy[i] * self._config.num_tenants
-      profit = self._last_result.revenue[i] - self._config.marginal_cost * num_occupied
+      # Reward = profit: revenue - carrying cost on ALL units
+
+      profit = self._compute_revenue(i) - self._compute_costs(i)
+
       rewards[agent] = float(profit / reward_norm)
 
       # No early termination
@@ -210,6 +218,31 @@ class HousingMarketEnv(ParallelEnv):
     """
     return gymnasium.spaces.Discrete(5)
 
+  def _compute_costs(self, agent_idx: int) -> float:
+    """
+    Total monthly cost for a landlord. Carrying costs are charged on ALL
+    units (mortgage, maintenance, taxes), not just occupied ones.
+
+    Args:
+      agent_idx: Integer index of the landlord.
+
+    Returns:
+      Total cost in dollars for this month.
+    """
+    return self._config.marginal_cost * self._config.units_per_landlord
+
+  def _compute_revenue(self, agent_idx: int) -> float:
+    """
+    Total monthly revenue for a landlord from rent collection.
+
+    Args:
+      agent_idx: Integer index of the landlord.
+
+    Returns:
+      Total revenue in dollars for this month.
+    """
+    return float(self._last_result.revenue[agent_idx])
+
   def _get_observation(self, agent_idx: int) -> NDArray[np.float32]:
     """
     Build the 5-dim normalized observation vector for one agent.
@@ -221,22 +254,19 @@ class HousingMarketEnv(ParallelEnv):
       Float32 array of shape (5,) with values clipped to [0, 1].
     """
     result = self._last_result
-    num_landlords = self._config.num_landlords
     num_tenants = self._config.num_tenants
+    units = self._config.units_per_landlord
 
-    # Fair share of market: what fraction of tenants each landlord would
-    # have if market were evenly divided
-    fair_share = 1.0 / num_landlords
-
-    # Dim 0: my_occupancy — relative to fair share, clamped [0,1]
-    my_occupancy = result.occupancy[agent_idx] / fair_share
+    # Dim 0: my_occupancy — utilization rate (0-1, 1=full building)
+    # occupancy is already tenants/units_per_landlord from the engine
+    my_occupancy = float(result.occupancy[agent_idx])
 
     # Dim 1: my_avg_rent_norm — current price / price ceiling
     my_rent_norm = self._prices[agent_idx] / self._price_ceiling
 
     # Dim 2: my_expiry_risk — fraction of my tenants with expiring leases
     expiring = self._engine.get_expiring_leases(agent_idx)
-    my_tenant_count = result.occupancy[agent_idx] * num_tenants
+    my_tenant_count = result.occupancy[agent_idx] * units
     # Add 1 to denominator to avoid division by zero
     my_expiry_risk = expiring / (my_tenant_count + 1.0)
 

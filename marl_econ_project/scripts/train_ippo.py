@@ -126,6 +126,12 @@ def main():
         default=3,
         help="Lease term in months for training (default: 3, shorter = faster feedback)",
     )
+    parser.add_argument(
+        "--excess-supply",
+        type=float,
+        default=_DEFAULTS.excess_supply_ratio,
+        help=f"Excess supply ratio: total units = tenants * (1 + ratio) (default: {_DEFAULTS.excess_supply_ratio})",
+    )
 
     parser.add_argument(
         "--tensorboard",
@@ -150,6 +156,7 @@ def main():
         logit_temperature=args.logit_temperature,
         quality_baseline=args.quality_baseline,
         lease_term_months=args.lease_term,
+        excess_supply_ratio=args.excess_supply,
     )
     train_config = TrainingConfig(
         episodes=args.episodes,
@@ -165,6 +172,9 @@ def main():
     print(f"\nMarket structure:")
     print(f"  Landlords: {sim_config.num_landlords}")
     print(f"  Tenants: {sim_config.num_tenants}")
+    print(f"  Excess supply: {sim_config.excess_supply_ratio:.0%} "
+          f"({sim_config.units_per_landlord} units/landlord, "
+          f"{sim_config.total_units} total)")
     print(f"  Episode length: {sim_config.num_steps} months")
     print(f"\nEconomic parameters:")
     print(f"  Avg yearly income: ${sim_config.avg_yearly_income:,.0f}")
