@@ -317,9 +317,10 @@ class PhysicsEngine:
         price_disutility = street_prices[np.newaxis, :] / income_scale[:, np.newaxis]
 
         # Switching cost (only for moves, not renewals)
-        # Base switching cost + commute adjustment
+        # Amortize one-time moving cost over lease term so it's comparable
+        # to the monthly rent flow in price_disutility.
         switching_cost = (
-            self._switching_cost_base / income_scale[:, np.newaxis] +
+            self._switching_cost_base / (self._lease_term_months * income_scale[:, np.newaxis]) +
             commute_costs[:, np.newaxis] * 0.5  # Commute cost adds 0-0.5 disutility
         )
 

@@ -182,6 +182,7 @@ class HousingMarketEnv(ParallelEnv):
       profit = self._compute_revenue(i) - self._compute_costs(i)
 
       rewards[agent] = float(profit / reward_norm)
+      
 
       # No early termination
       terminated[agent] = False
