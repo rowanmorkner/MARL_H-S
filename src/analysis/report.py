@@ -223,8 +223,11 @@ def generate_report_from_db(
     stats = metrics.summary_stats(tenant_df, market_df, marginal_cost, affordability_ratio)
     _write_summary(stats, output_dir / "summary_stats.txt")
 
-    # Also insert into DB
+    # Also insert into DB (idempotently for a given run_id)
     from ..db import insert_summary_stats
+    # Ensure re-running report generation for the same run_id does not fail due to
+    # primary key conflicts on summary_stats.run_id.
+    conn.execute("DELETE FROM summary_stats WHERE run_id = ?", [run_id])
     insert_summary_stats(conn, run_id, stats)
 
     return output_dir
