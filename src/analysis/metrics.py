@@ -199,7 +199,8 @@ def summary_stats(
     # Rent burden
     housed = final_tenants[final_tenants["landlord_id"] >= 0]
     if len(housed) > 0:
-        burden = housed["current_rent"] / (housed["income"] / 12.0)  # REVIEW(bug): Same zero-income issue as compute_rent_burden_over_time — add .replace(0, np.nan).
+        monthly_income = (housed["income"] / 12.0).replace(0, np.nan)
+        burden = housed["current_rent"] / monthly_income
         mean_burden = float(burden.mean())
         pct_burdened = float((burden > 0.30).mean())
     else:
