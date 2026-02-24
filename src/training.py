@@ -90,24 +90,65 @@ class SB3VecEnvAdapter(VecEnv):
 # Environment factory
 # ---------------------------------------------------------------------------
 
-def make_env(config: SimulationConfig) -> SB3VecEnvAdapter:
+def make_env(
+    config: SimulationConfig,
+    num_vec_envs: int = 1,
+    num_cpus: int = 0,
+) -> SB3VecEnvAdapter:
     """
     Build SB3-compatible vectorized env from PettingZoo parallel env.
 
     Pipeline:
       1. pettingzoo_env_to_vec_env_v1: each agent becomes a sub-env
-      2. concat_vec_envs_v1: stacks into a single VecEnv
+      2. concat_vec_envs_v1: stacks into a single VecEnv (optionally parallel)
       3. SB3VecEnvAdapter: adapts API for SB3 compatibility
 
     Args:
       config: Simulation parameters.
+      num_vec_envs: Number of env copies to run in parallel.
+      num_cpus: Number of CPUs for subprocess parallelism (0 = in-process).
 
     Returns:
-      SB3-compatible VecEnv where num_envs = num_landlords.
+      SB3-compatible VecEnv where num_envs = num_landlords * num_vec_envs.
     """
     env = HousingMarketEnv(config)
     vec_env = ss.pettingzoo_env_to_vec_env_v1(env)
-    vec_env = ss.concat_vec_envs_v1(vec_env, num_vec_envs=1)
+
+    if num_cpus <= 1:
+        # In-process: concat_vec_envs_v1 works fine with 0 or 1 cpus
+        vec_env = ss.concat_vec_envs_v1(
+            vec_env, num_vec_envs=num_vec_envs, num_cpus=0,
+        )
+    else:
+        # Multiprocessing: build ProcConcatVec directly because
+        # concat_vec_envs_v1 has a bug — it doesn't pass obs_space/act_space
+        # to the ProcConcatVec constructor.
+        import cloudpickle
+        from supersuit.vector.concat_vec_env import ConcatVecEnv
+        from supersuit.vector.constructors import call_wrap
+        from supersuit.vector.multiproc_vec import ProcConcatVec
+
+        pickled = cloudpickle.dumps(vec_env)
+        env_fns = [lambda p=pickled: cloudpickle.loads(p) for _ in range(num_vec_envs)]
+        envs_per_env = getattr(vec_env, "num_envs", 1)
+
+        # Distribute env fns across CPUs
+        envs_per_cpu = (num_vec_envs + num_cpus - 1) // num_cpus
+        env_cpu_div = []
+        idx = 0
+        while idx < num_vec_envs:
+            env_cpu_div.append(env_fns[idx : idx + envs_per_cpu])
+            idx += envs_per_cpu
+
+        cat_env_fns = [call_wrap(ConcatVecEnv, chunk) for chunk in env_cpu_div]
+        vec_env = ProcConcatVec(
+            cat_env_fns,
+            vec_env.observation_space,
+            vec_env.action_space,
+            num_vec_envs * envs_per_env,
+            vec_env.metadata,
+        )
+
     return SB3VecEnvAdapter(vec_env)
 
 
@@ -136,6 +177,7 @@ def train_ippo(
     save_dir: Path,
     verbose: int = 0,
     tensorboard_dir: Optional[Path] = None,
+    num_vec_envs: int = 1,
 ) -> dict:
     """
     Train an IPPO model, save it, and return metrics.
@@ -157,8 +199,9 @@ def train_ippo(
         train_config.episodes * sim_config.num_steps * sim_config.num_landlords
     )
 
-    # Build environment
-    vec_env = make_env(sim_config)
+    # Build environment (optionally parallel)
+    num_cpus = num_vec_envs if num_vec_envs > 1 else 0
+    vec_env = make_env(sim_config, num_vec_envs=num_vec_envs, num_cpus=num_cpus)
 
     # PPO with shared MLP policy across all agents
     # n_steps = episode length (one full episode per rollout)
@@ -179,6 +222,7 @@ def train_ippo(
         n_epochs=train_config.n_epochs,
         gamma=train_config.gamma,
         verbose=verbose,
+        device="cpu",
         policy_kwargs=dict(net_arch=list(train_config.net_arch)),
         tensorboard_log=tb_log,
     )
@@ -186,12 +230,17 @@ def train_ippo(
     # Build callback list (economic telemetry when TensorBoard is enabled)
     callbacks = []
     if tensorboard_dir is not None:
-        from src.callbacks import EconTelemetryCallback
-        callbacks.append(EconTelemetryCallback(
-            sim_config=sim_config,
-            vec_env=vec_env,
-            verbose=verbose,
-        ))
+        if num_vec_envs > 1:
+            print("  [warning] EconTelemetryCallback disabled with "
+                  f"num_vec_envs={num_vec_envs} (subprocess mode can't "
+                  "read env internals). SB3 built-in TB logging still works.")
+        else:
+            from src.callbacks import EconTelemetryCallback
+            callbacks.append(EconTelemetryCallback(
+                sim_config=sim_config,
+                vec_env=vec_env,
+                verbose=verbose,
+            ))
 
     # Train
     t0 = time.perf_counter()
@@ -219,6 +268,7 @@ def train_ippo(
         f.write(f"num_tenants={sim_config.num_tenants}\n")
         f.write(f"num_steps={sim_config.num_steps}\n")
         f.write(f"seed={sim_config.seed}\n")
+        f.write(f"num_vec_envs={num_vec_envs}\n")
         f.write(f"total_timesteps={total_timesteps}\n")
 
     # Quick eval: run one episode and measure total reward
@@ -239,6 +289,8 @@ def train_ippo(
 
     vec_env.close()
 
+    # Normalize eval reward so metrics are comparable across num_vec_envs
+    total_eval_reward /= num_vec_envs
     mean_reward_per_step = total_eval_reward / max(eval_steps, 1)
 
     return {

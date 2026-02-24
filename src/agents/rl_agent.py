@@ -57,7 +57,7 @@ class RLAgent(BaseAgent):
                      from the policy distribution (keeps exploration).
     """
     super().__init__(landlord_id, initial_price, price_ceiling=price_ceiling)
-    self._model = PPO.load(model_path)
+    self._model = PPO.load(model_path, device="cpu")
     self._num_tenants = num_tenants
     self._num_landlords = num_landlords
     self._price_ceiling = price_ceiling

@@ -75,6 +75,10 @@ def main():
         "--dry-run", action="store_true",
         help="Print commands without executing them",
     )
+    parser.add_argument(
+        "--num-envs", type=int, default=8,
+        help="Number of parallel env copies for training (default: 8)",
+    )
     args = parser.parse_args()
 
     total_trains = len(EPISODE_COUNTS) * len(LANDLORD_COUNTS)
@@ -116,6 +120,7 @@ def main():
                     "--num-landlords", str(landlords),
                     "--save-dir", str(save_dir),
                     "--tensorboard", str(_TB_DIR),
+                    "--num-envs", str(args.num_envs),
                 ], dry_run=args.dry_run)
                 if not args.dry_run:
                     print(f"  Training took {time.time() - step_start:.1f}s")
@@ -124,6 +129,10 @@ def main():
             print(f"\n  Collecting data (rents: {INITIAL_RENTS})...")
             step_start = time.time()
             for rent in INITIAL_RENTS:
+                data_dir = _PROJECT_ROOT / "data" / f"{tag}_rent_{rent}"
+                if not args.dry_run and (data_dir / "run_1").exists():
+                    print(f"  Data already exists at {data_dir}, skipping.")
+                    continue
                 if args.dry_run:
                     link_path = _PROJECT_ROOT / "models" / f"{tag}_rent_{rent}" / "ippo_model.zip"
                 else:

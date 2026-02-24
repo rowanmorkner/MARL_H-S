@@ -10,31 +10,30 @@ uv run python scripts/train_ippo.py
 
 ```bash
 uv run python scripts/train_ippo.py \
-  --episodes 500 \
+  --episodes 1000 \
   --lr 3e-4 \
   --batch-size 64 \
-  --save-dir models/ippo_1 \
   --tensorboard tb_logs \
   --num-landlords 5 \
-  --num-tenants 1000 \
-  --num-steps 120 \
+  --num-tenants 6942\
+  --num-steps 1200 \
   --seed 42 \
-  --avg-income 65000 \
-  --initial-rent 1000 \
-  --marginal-cost 350 \
-  --moving-cost 1500 \
-  --affordability-ratio 0.50 \
-  --logit-temperature 1.0 \
-  --quality-baseline 5.0 \
+  --avg-income 92000 \
+  --initial-rent 720 \
+  --marginal-cost 360 \
+  --moving-cost 2000 \
+  --affordability-ratio 0.35 \
+  --logit-temperature 2.0 \
   --lease-term 12 \
-  --excess-supply 0.05 \
+  --excess-supply 0.10 \
   --price-sensitivity 0.05 \
   --outside-option-quality -2.0 \
   --outside-option-cost 800 \
   --incumbency-bonus 0.3 \
   --soft-affordability-threshold 0.30 \
   --burden-steepness 50.0 \
-  --brand-pref-weight 0.5
+  --brand-pref-weight 0.5 \
+  --num-envs 8
 ```
 
 ### CLI Options
