@@ -15,7 +15,7 @@ uv run python scripts/train_ippo.py \
   --batch-size 64 \
   --tensorboard tb_logs \
   --num-landlords 5 \
-  --num-tenants 6942\
+  --num-tenants 6942 \
   --num-steps 1200 \
   --seed 42 \
   --avg-income 92000 \
