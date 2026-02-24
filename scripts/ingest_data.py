@@ -3,7 +3,7 @@
 One-time migration: ingest existing CSV data directories into DuckDB.
 
 Walks all data/<sweep_name>/run_N/ directories, parses sweep params from
-directory names, loads CSVs, and inserts into the DuckDB database.
+directory names, and uses DuckDB's native CSV reader for fast bulk loading.
 
 Idempotent: skips runs already present in the DB (matched by run_name + run_number).
 
@@ -17,21 +17,16 @@ import re
 import time
 from pathlib import Path
 
-import pandas as pd
-
 _PROJECT_ROOT = Path(__file__).parent.parent
 _DATA_DIR = _PROJECT_ROOT / "data"
 
 from src.config import SimulationConfig
-from src.db import get_db, init_schema, create_run, insert_market_rows, insert_tenant_rows, insert_summary_stats
+from src.db import get_db, init_schema, create_run, insert_summary_stats
 from src.analysis.metrics import summary_stats
 
 
 def _parse_sweep_params(dir_name: str) -> dict:
-    """Parse sweep parameters from directory name like 'sweep_ep_1000_ll_5_rent_2000'.
-
-    Returns a dict with keys that can override SimulationConfig defaults.
-    """
+    """Parse sweep parameters from directory name like 'sweep_ep_1000_ll_5_rent_2000'."""
     params = {}
 
     ep_match = re.search(r"ep_(\d+)", dir_name)
@@ -88,7 +83,6 @@ def main():
     for sweep_dir in sweep_dirs:
         run_name = sweep_dir.name
 
-        # Skip non-sweep directories (e.g. if someone has other dirs in data/)
         run_dirs = sorted(sweep_dir.glob("run_*"))
         if not run_dirs:
             continue
@@ -98,13 +92,11 @@ def main():
         episodes = sweep_params.get("episodes")
 
         for run_dir in run_dirs:
-            # Parse run number
             run_match = re.fullmatch(r"run_(\d+)", run_dir.name)
             if not run_match:
                 continue
             run_number = int(run_match.group(1))
 
-            # Skip if already ingested
             if (run_name, run_number) in existing:
                 total_skipped += 1
                 continue
@@ -118,37 +110,36 @@ def main():
 
             print(f"  Ingesting {run_name}/run_{run_number}...", end=" ", flush=True)
 
-            # Detect agent type from directory name
-            agent_type = "RLAgent"  # Sweep runs are all IPPO/RL
-
-            # Create run record
+            agent_type = "RLAgent"
             run_id = create_run(conn, run_name, run_number, config, agent_type, episodes=episodes)
 
-            # Load and insert market history
-            market_df = pd.read_csv(market_csv)
-            market_rows = [
-                (
-                    int(row.timestep), int(row.landlord_id), float(row.price),
-                    float(row.occupancy), float(row.revenue), int(row.moves),
-                    int(row.vacancies), float(row.market_vacancy_rate),
-                )
-                for row in market_df.itertuples(index=False)
-            ]
-            insert_market_rows(conn, run_id, market_rows)
+            # Use DuckDB native CSV reader for bulk loading (no pandas, no Python loops)
+            conn.execute(
+                f"""
+                INSERT INTO market_history
+                SELECT {run_id} as run_id, timestep, landlord_id::SMALLINT, price,
+                       occupancy, revenue, moves::INTEGER, vacancies::INTEGER, market_vacancy_rate
+                FROM read_csv_auto('{market_csv}')
+                """
+            )
 
-            # Load and insert tenant history
-            tenant_df = pd.read_csv(tenant_csv)
-            tenant_rows = [
-                (
-                    int(row.timestep), int(row.tenant_id), float(row.income),
-                    float(row.current_rent), int(row.landlord_id),
-                    int(row.lease_timer), float(row.brand_pref), float(row.commute_cost),
-                )
-                for row in tenant_df.itertuples(index=False)
-            ]
-            insert_tenant_rows(conn, run_id, tenant_rows)
+            conn.execute(
+                f"""
+                INSERT INTO tenant_history
+                SELECT {run_id} as run_id, timestep::INTEGER, tenant_id::INTEGER,
+                       income, current_rent, landlord_id::SMALLINT,
+                       lease_timer::SMALLINT, brand_pref, commute_cost
+                FROM read_csv_auto('{tenant_csv}')
+                """
+            )
 
-            # Compute and insert summary stats
+            # Compute summary stats from DB (no pandas needed)
+            market_df = conn.execute(
+                "SELECT * FROM market_history WHERE run_id = ?", [run_id]
+            ).df()
+            tenant_df = conn.execute(
+                "SELECT * FROM tenant_history WHERE run_id = ?", [run_id]
+            ).df()
             stats = summary_stats(
                 tenant_df, market_df,
                 marginal_cost=config.marginal_cost,
@@ -156,13 +147,15 @@ def main():
             )
             insert_summary_stats(conn, run_id, stats)
 
+            n_market = len(market_df)
+            n_tenant = len(tenant_df)
+
             total_ingested += 1
-            print(f"run_id={run_id} ({len(market_rows)} market, {len(tenant_rows)} tenant rows)")
+            print(f"run_id={run_id} ({n_market} market, {n_tenant} tenant rows)")
 
     elapsed = time.time() - start
     print(f"\nDone in {elapsed:.1f}s. Ingested: {total_ingested}, Skipped: {total_skipped}")
 
-    # Quick verification
     count = conn.execute("SELECT count(*) FROM runs").fetchone()[0]
     print(f"Total runs in DB: {count}")
 
