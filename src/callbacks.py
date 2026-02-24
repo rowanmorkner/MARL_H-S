@@ -18,9 +18,6 @@ Usage:
 
 from collections import deque
 # REVIEW(zen): Path and Optional are imported but never used — remove dead imports.
-from pathlib import Path
-from typing import Optional
-
 import numpy as np
 from stable_baselines3.common.callbacks import BaseCallback
 
