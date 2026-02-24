@@ -10,7 +10,6 @@ Action space: Discrete(5) matching BaseAgent ACTION_PRICE_MULTIPLIERS.
 
 from __future__ import annotations
 
-import functools
 from typing import Optional
 
 import gymnasium
@@ -65,6 +64,12 @@ class HousingMarketEnv(ParallelEnv):
     # Price bounds (same as BaseAgent defaults)
     self._price_floor: float = 500.0
     self._price_ceiling: float = 5000.0
+
+    # Cached spaces (avoids lru_cache on instance methods which prevents GC)
+    self._obs_space = gymnasium.spaces.Box(
+      low=0.0, high=1.0, shape=(5,), dtype=np.float32
+    )
+    self._action_space = gymnasium.spaces.Discrete(5)
 
     # Step counter for episode truncation
     self._step_count: int = 0
@@ -209,9 +214,6 @@ class HousingMarketEnv(ParallelEnv):
 
     return observations, rewards, terminated, truncated, infos
 
-  # REVIEW(memory): @lru_cache on instance methods prevents GC of the instance — the cache
-  # holds a strong ref to `self`. Use a class-level cache or cache the space on __init__.
-  @functools.lru_cache(maxsize=None)
   def observation_space(self, agent: str) -> gymnasium.spaces.Box:
     """
     Per-agent observation space: 5-dimensional normalized features.
@@ -219,18 +221,15 @@ class HousingMarketEnv(ParallelEnv):
     Dims: [my_occupancy, my_avg_rent_norm, my_expiry_risk,
            market_mean_price_norm, market_vacancy]
     """
-    return gymnasium.spaces.Box(
-      low=0.0, high=1.0, shape=(5,), dtype=np.float32
-    )
+    return self._obs_space
 
-  @functools.lru_cache(maxsize=None)
   def action_space(self, agent: str) -> gymnasium.spaces.Discrete:
     """
     Per-agent action space: 5 discrete price adjustments.
 
     0=Panic Cut(-5%), 1=Small Cut(-1%), 2=Hold, 3=Small Hike(+1%), 4=Aggressive Hike(+5%)
     """
-    return gymnasium.spaces.Discrete(5)
+    return self._action_space
 
   def _compute_costs(self, agent_idx: int) -> float:
     """
