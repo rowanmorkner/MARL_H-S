@@ -22,8 +22,10 @@ _PROJECT_ROOT = Path(__file__).parent.parent
 _DEFAULT_DB_PATH = _PROJECT_ROOT / "data" / "marl.duckdb"
 
 _SCHEMA_SQL = """
+CREATE SEQUENCE IF NOT EXISTS runs_run_id_seq START 1;
+
 CREATE TABLE IF NOT EXISTS runs (
-    run_id        INTEGER PRIMARY KEY,
+    run_id        INTEGER DEFAULT nextval('runs_run_id_seq') PRIMARY KEY,
     run_name      TEXT NOT NULL,
     run_number    INTEGER NOT NULL,
     agent_type    TEXT,
@@ -147,25 +149,20 @@ def create_run(
     """Insert a new run record and return its run_id."""
     params = config_to_dict(config)
 
-    # Get next run_id
-    # REVIEW(bug): TOCTOU race — two concurrent inserts can read the same MAX(run_id) and collide.
-    # Use AUTOINCREMENT / SEQUENCE, or INSERT ... RETURNING, or a write lock.
-    result = conn.execute("SELECT COALESCE(MAX(run_id), 0) + 1 FROM runs").fetchone()
-    run_id = result[0]
-
-    conn.execute(
+    result = conn.execute(
         """
         INSERT INTO runs (
-            run_id, run_name, run_number, agent_type, episodes,
+            run_name, run_number, agent_type, episodes,
             num_landlords, num_tenants, num_steps, initial_rent, avg_income,
             marginal_cost, moving_cost, affordability_ratio, logit_temperature,
             lease_term, excess_supply, price_sensitivity, outside_option_quality,
             outside_option_cost, incumbency_bonus, soft_affordability_threshold,
             burden_steepness, brand_pref_weight, quality_baseline, seed
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        RETURNING run_id
         """,
         [
-            run_id, run_name, run_number, agent_type, episodes,
+            run_name, run_number, agent_type, episodes,
             params["num_landlords"], params["num_tenants"], params["num_steps"],
             params["initial_rent"], params["avg_income"], params["marginal_cost"],
             params["moving_cost"], params["affordability_ratio"],
@@ -177,7 +174,7 @@ def create_run(
             params["quality_baseline"], params["seed"],
         ],
     )
-    return run_id
+    return result.fetchone()[0]
 
 
 def insert_market_rows(
