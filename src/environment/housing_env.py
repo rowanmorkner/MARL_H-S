@@ -177,7 +177,7 @@ class HousingMarketEnv(ParallelEnv):
       * self._config.num_tenants
       / self._config.num_landlords
     )
-   # expected cost = marginal cost * num of units per landlord  # REVIEW(typo): was "nub"
+    # expected cost = marginal cost * num of units per landlord  # REVIEW(typo): was "nub"
 
 
     expected_cost = self._config.marginal_cost * self._config.units_per_landlord
