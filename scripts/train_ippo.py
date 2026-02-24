@@ -64,6 +64,10 @@ def main():
         "--tensorboard", type=Path, default=None, metavar="DIR",
         help="Enable TensorBoard logging with economic telemetry to DIR",
     )
+    parser.add_argument(
+        "--num-envs", type=int, default=1,
+        help="Number of parallel env copies for rollout collection (default: 1)",
+    )
 
     # --- Shared simulation flags (from config.py) ---
     add_simulation_args(parser)
@@ -110,6 +114,7 @@ def main():
     print(f"  Total timesteps: {total_timesteps:,}")
     print(f"  Learning rate: {train_config.learning_rate}")
     print(f"  Batch size: {train_config.batch_size}")
+    print(f"  Parallel envs: {args.num_envs}")
     print(f"  Save dir: {args.save_dir}")
     if args.tensorboard:
         print(f"  TensorBoard: {args.tensorboard}")
@@ -122,6 +127,7 @@ def main():
         save_dir=args.save_dir,
         verbose=1,
         tensorboard_dir=args.tensorboard,
+        num_vec_envs=args.num_envs,
     )
 
     print(f"\nModel saved to {results['model_path']}")

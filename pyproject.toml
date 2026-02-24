@@ -19,6 +19,7 @@ dependencies = [
     "supersuit>=3.9.0",
     "tensorboard>=2.14.0",
     "setuptools>=68.0,<71",
+    "duckdb>=1.4.4",
 ]
 
 [project.optional-dependencies]

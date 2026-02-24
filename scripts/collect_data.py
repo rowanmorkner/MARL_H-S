@@ -1,25 +1,21 @@
 #!/usr/bin/env python3
 """
-Data Collection Script - Export full simulation state to CSV.
+Data Collection Script - Run simulation and store results in DuckDB.
 
 Outputs (per run):
+  data/marl.duckdb            - All simulation data (runs, market_history, tenant_history, summary_stats)
   data/<run-name>/run_N/
-    tenant_history.csv   - Full tenant matrix at every timestep
-    market_history.csv   - Per-landlord metrics per timestep
-    summary_stats.txt    - Aggregate statistics
-    plots/               - Analysis PNGs
+    summary_stats.txt          - Human-readable summary
+    plots/                     - Analysis PNGs (price trajectories, occupancy, tenant mobility)
 
 Usage:
-    python scripts/collect_data.py                       # OccupancyRuleAgent → data/occ/run_1/
-    python scripts/collect_data.py --model ippo_7        # RLAgent → data/ippo_7/run_1/
-    python scripts/collect_data.py --model random        # RandomAgent → data/random/run_1/
-    python scripts/collect_data.py --model occ           # OccupancyRuleAgent → data/occ/run_1/
+    python scripts/collect_data.py                       # OccupancyRuleAgent
+    python scripts/collect_data.py --model ippo_7        # RLAgent
+    python scripts/collect_data.py --model random        # RandomAgent
 """
 
 import argparse
-import csv
 import re
-from dataclasses import dataclass
 from pathlib import Path
 from typing import List
 
@@ -35,13 +31,17 @@ from src.physics.constants import (
     INCOME, CURRENT_RENT, LANDLORD_ID, LEASE_TIMER, BRAND_PREF, COMMUTE_COST
 )
 from src.agents import OccupancyRuleAgent, RandomAgent, RLAgent, BaseAgent
-from src.analysis.report import generate_report
+from src.db import get_db, init_schema, create_run, insert_market_rows, insert_tenant_rows, insert_summary_stats
+from src.analysis.report import generate_report_from_db
 
 # Shorthand aliases for --model flag
 _AGENT_ALIASES = {
     "occ": "OccupancyRuleAgent",
     "random": "RandomAgent",
 }
+
+
+from dataclasses import dataclass
 
 
 @dataclass
@@ -56,10 +56,10 @@ def _resolve_model(model_arg: str) -> ResolvedModel:
     """Resolve a --model shorthand into agent type, model path, and run name.
 
     Accepts:
-      - "occ"      → OccupancyRuleAgent, no model, run_name="occ"
-      - "random"   → RandomAgent, no model, run_name="random"
-      - "ippo_7"   → RLAgent, models/ippo_7/ippo_model.zip, run_name="ippo_7"
-      - Full path  → RLAgent, that path, run_name inferred from path
+      - "occ"      -> OccupancyRuleAgent, no model, run_name="occ"
+      - "random"   -> RandomAgent, no model, run_name="random"
+      - "ippo_7"   -> RLAgent, models/ippo_7/ippo_model.zip, run_name="ippo_7"
+      - Full path  -> RLAgent, that path, run_name inferred from path
     """
     # Check shorthand aliases first
     if model_arg in _AGENT_ALIASES:
@@ -86,7 +86,7 @@ def _resolve_model(model_arg: str) -> ResolvedModel:
     # Treat as a direct path to a model .zip
     model_path = Path(model_arg)
     if model_path.exists() and model_path.suffix == ".zip":
-        # Infer run name from parent directory (e.g. models/my_model/file.zip → my_model)
+        # Infer run name from parent directory (e.g. models/my_model/file.zip -> my_model)
         run_name = model_path.parent.name or "rl"
         return ResolvedModel(
             agent_type="RLAgent",
@@ -100,10 +100,10 @@ def _resolve_model(model_arg: str) -> ResolvedModel:
     )
 
 
-def _next_run_dir(run_name: str) -> Path:
-    """Find the next sequential run directory (data/<run_name>/run_1, run_2, ...).
+def _next_run_number(run_name: str) -> int:
+    """Find the next sequential run number for a given run_name.
 
-    Scans existing run_N directories and returns run_{max+1}.
+    Scans existing run_N directories and returns max+1.
     """
     base = _DATA_DIR / run_name
     max_index = 0
@@ -112,18 +112,24 @@ def _next_run_dir(run_name: str) -> Path:
             match = re.fullmatch(r"run_(\d+)", entry.name)
             if match:
                 max_index = max(max_index, int(match.group(1)))
-    return base / f"run_{max_index + 1}"
+    return max_index + 1
+
+
+# Flush tenant/market buffers every N timesteps
+_FLUSH_INTERVAL = 10
 
 
 def run_simulation_with_logging(
     agents: List[BaseAgent],
     engine: PhysicsEngine,
     num_steps: int,
-    tenant_writer: csv.writer,
-    market_writer: csv.writer,
+    conn,
+    run_id: int,
 ) -> None:
-    """Run simulation and write state to CSV at each timestep."""
+    """Run simulation and batch-insert rows into DuckDB."""
     num_tenants = engine.num_tenants
+    market_buf: list[tuple] = []
+    tenant_buf: list[tuple] = []
 
     for step in range(num_steps):
         # Get current prices from agents
@@ -135,37 +141,43 @@ def run_simulation_with_logging(
         result = engine.step(current_prices)
         market_vacancy = result.vacancies / num_tenants
 
-        # Write tenant state to CSV
+        # Buffer tenant rows
         tenants = engine.tenants
         for tenant_id in range(num_tenants):
-            tenant_writer.writerow([
+            tenant_buf.append((
                 step,
                 tenant_id,
-                tenants[tenant_id, INCOME],
-                tenants[tenant_id, CURRENT_RENT],
+                float(tenants[tenant_id, INCOME]),
+                float(tenants[tenant_id, CURRENT_RENT]),
                 int(tenants[tenant_id, LANDLORD_ID]),
                 int(tenants[tenant_id, LEASE_TIMER]),
-                tenants[tenant_id, BRAND_PREF],
-                tenants[tenant_id, COMMUTE_COST],
-            ])
+                float(tenants[tenant_id, BRAND_PREF]),
+                float(tenants[tenant_id, COMMUTE_COST]),
+            ))
 
-        # Write market state to CSV
+        # Buffer market rows
         for landlord_id, agent in enumerate(agents):
-            market_writer.writerow([
+            market_buf.append((
                 step,
                 landlord_id,
-                agent.get_price(),
-                result.occupancy[landlord_id],
-                result.revenue[landlord_id],
-                result.moves,
-                result.vacancies,
-                market_vacancy,
-            ])
+                float(agent.get_price()),
+                float(result.occupancy[landlord_id]),
+                float(result.revenue[landlord_id]),
+                int(result.moves),
+                int(result.vacancies),
+                float(market_vacancy),
+            ))
+
+        # Flush buffers periodically
+        if (step + 1) % _FLUSH_INTERVAL == 0:
+            insert_market_rows(conn, run_id, market_buf)
+            insert_tenant_rows(conn, run_id, tenant_buf)
+            market_buf.clear()
+            tenant_buf.clear()
 
         # Agents decide next action
         market_mean_price = float(np.mean(current_prices))
         for i, agent in enumerate(agents):
-            # Provide extra state to RLAgent before act()
             if isinstance(agent, RLAgent):
                 my_tenant_count = result.occupancy[i] * num_tenants
                 expiring = engine.get_expiring_leases(i)
@@ -182,6 +194,12 @@ def run_simulation_with_logging(
         # Progress indicator
         if (step + 1) % 12 == 0:
             print(f"  Step {step + 1}/{num_steps} (Year {(step + 1) // 12})")
+
+    # Flush remaining rows
+    if market_buf:
+        insert_market_rows(conn, run_id, market_buf)
+    if tenant_buf:
+        insert_tenant_rows(conn, run_id, tenant_buf)
 
 
 def _create_agents(
@@ -218,7 +236,7 @@ def _create_agents(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Collect simulation data to CSV")
+    parser = argparse.ArgumentParser(description="Run simulation and store results in DuckDB")
 
     # --- Collection-specific flags ---
     parser.add_argument(
@@ -247,16 +265,14 @@ def main():
     config.agent_type = resolved.agent_type
     config.rl_model_path = resolved.model_path
 
-    # Auto-increment run directory
-    run_dir = _next_run_dir(resolved.run_name)
+    # Auto-increment run number and create output directory (for plots)
+    run_number = _next_run_number(resolved.run_name)
+    run_dir = _DATA_DIR / resolved.run_name / f"run_{run_number}"
+    plots_dir = run_dir / "plots"
     run_dir.mkdir(parents=True, exist_ok=True)
 
-    tenant_csv_path = run_dir / "tenant_history.csv"
-    market_csv_path = run_dir / "market_history.csv"
-    plots_dir = run_dir / "plots"
-
     print("=" * 60)
-    print("DATA COLLECTION: Full Simulation State Export")
+    print("DATA COLLECTION: Simulation -> DuckDB")
     print("=" * 60)
     print(f"\nRun: {run_dir.relative_to(_PROJECT_ROOT)}")
     print(f"\nParameters:")
@@ -272,10 +288,16 @@ def main():
     if resolved.model_path:
         print(f"  Model path: {resolved.model_path}")
 
+    # Open DuckDB connection and create run record
+    conn = get_db()
+    init_schema(conn)
+    run_id = create_run(conn, resolved.run_name, run_number, config, resolved.agent_type)
+    print(f"  DB run_id: {run_id}")
+
     # Initialize physics engine
     engine = PhysicsEngine(config)
 
-    # Randomize starting prices ±10% to create immediate price dispersion
+    # Randomize starting prices +/-10% to create immediate price dispersion
     rng = np.random.default_rng(config.seed)
     initial_prices = config.initial_rent * rng.uniform(0.90, 1.10, config.num_landlords)
 
@@ -285,57 +307,40 @@ def main():
     print(f"\nAgent types: {[type(a).__name__ for a in agents]}")
     print("\nRunning simulation...")
 
-    # Open CSV files and write headers
-    with open(tenant_csv_path, "w", newline="") as tenant_file, \
-         open(market_csv_path, "w", newline="") as market_file:
+    run_simulation_with_logging(
+        agents=agents,
+        engine=engine,
+        num_steps=config.num_steps,
+        conn=conn,
+        run_id=run_id,
+    )
 
-        tenant_writer = csv.writer(tenant_file)
-        market_writer = csv.writer(market_file)
-
-        tenant_writer.writerow([
-            "timestep", "tenant_id", "income", "current_rent",
-            "landlord_id", "lease_timer", "brand_pref", "commute_cost",
-        ])
-        market_writer.writerow([
-            "timestep", "landlord_id", "price", "occupancy",
-            "revenue", "moves", "vacancies", "market_vacancy_rate",
-        ])
-
-        run_simulation_with_logging(
-            agents=agents,
-            engine=engine,
-            num_steps=config.num_steps,
-            tenant_writer=tenant_writer,
-            market_writer=market_writer,
-        )
-
-    # Report file sizes
-    tenant_size = tenant_csv_path.stat().st_size / (1024 * 1024)
-    market_size = market_csv_path.stat().st_size / (1024 * 1024)
+    # Row counts
+    n_market = config.num_landlords * config.num_steps
+    n_tenant = config.num_tenants * config.num_steps
 
     print("\n" + "=" * 60)
     print("DATA COLLECTION COMPLETE")
     print("=" * 60)
     run_rel = run_dir.relative_to(_PROJECT_ROOT)
-    print(f"\n{run_rel}/")
-    print(f"  tenant_history.csv: {tenant_size:.2f} MB "
-          f"({config.num_tenants * config.num_steps:,} rows)")
-    print(f"  market_history.csv: {market_size:.2f} MB "
-          f"({config.num_landlords * config.num_steps:,} rows)")
+    print(f"\n  DB: data/marl.duckdb (run_id={run_id})")
+    print(f"  market_history: {n_market:,} rows")
+    print(f"  tenant_history: {n_tenant:,} rows")
 
     # Generate analysis plots + summary stats unless --no-analyze
     if not args.no_analyze:
         print("\nGenerating analysis...")
-        generate_report(
-            tenant_csv=tenant_csv_path,
-            market_csv=market_csv_path,
+        generate_report_from_db(
+            conn=conn,
+            run_id=run_id,
             output_dir=run_dir,
-            plots_dir=plots_dir,
             config=config,
         )
-        n_plots = len(list(plots_dir.glob("*.png")))
+        n_plots = len(list(plots_dir.glob("*.png"))) if plots_dir.exists() else 0
         print(f"  summary_stats.txt")
         print(f"  plots/: {n_plots} plots")
+
+    conn.close()
 
 
 if __name__ == "__main__":

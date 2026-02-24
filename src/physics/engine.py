@@ -95,6 +95,9 @@ class PhysicsEngine:
         # Max shoppers is all tenants; we slice as needed.
         # +1 column for the outside option (exit market / homelessness)
         self._shopper_mask = np.zeros(self.num_tenants, dtype=np.bool_)
+        # REVIEW(perf): _utility_buffer and _prob_buffer are allocated but never used —
+        # _compute_utilities() and _logit_choice() allocate fresh arrays each call.
+        # Either use these buffers (slice to num_shoppers) or remove them to save memory.
         self._utility_buffer = np.zeros((self.num_tenants, self.num_landlords + 1), dtype=np.float32)
         self._prob_buffer = np.zeros((self.num_tenants, self.num_landlords + 1), dtype=np.float32)
 
@@ -122,6 +125,8 @@ class PhysicsEngine:
         affordable_indices = np.where(can_afford)[0]
         self.rng.shuffle(affordable_indices)
 
+        # REVIEW(perf): Python loop over affordable_indices is O(N*L) — vectorize with
+        # np.repeat + shuffle for capacity-aware assignment without per-tenant iteration.
         # Assign tenants round-robin across landlords, respecting capacity
         cap = self._units_per_landlord
         counts = np.zeros(self.num_landlords, dtype=np.int32)
@@ -134,7 +139,7 @@ class PhysicsEngine:
             tenants[idx, LANDLORD_ID] = float(ll)
             counts[ll] += 1
 
-        cannot_afford = ~can_afford
+        cannot_afford = ~can_afford  # REVIEW(zen): Unused variable — "If the implementation is hard to explain, it's a bad idea."
         housed = tenants[:, LANDLORD_ID] >= 0
 
         # Set rents: housed tenants pay initial price, others pay nothing
@@ -229,6 +234,9 @@ class PhysicsEngine:
         # =================================================================
         occupancy, revenue, vacancies = self._compute_metrics(street_prices)
 
+        # REVIEW(bug): StepResult.tenants aliases the mutable self.tenants array.
+        # Callers modifying the returned tenants will corrupt engine state.
+        # Consider returning self.tenants.copy() or documenting the aliasing contract.
         return StepResult(
             tenants=self.tenants,
             occupancy=occupancy,
@@ -275,6 +283,7 @@ class PhysicsEngine:
         brand_prefs = shoppers[:, BRAND_PREF]
         commute_costs = shoppers[:, COMMUTE_COST]
 
+        # REVIEW(zen): Magic number 12000.0 — extract as INCOME_SCALE_DIVISOR constant.
         # Income scaling factor (higher income = less price sensitive)
         income_scale = incomes / 12000.0  # ~5.4 for median $65k income
 
@@ -302,7 +311,7 @@ class PhysicsEngine:
         # Switching cost: amortized financial cost + commute disutility
         switching_cost = (
             beta * self._switching_cost_base / (self._lease_term_months * income_scale[:, np.newaxis])
-            + commute_costs[:, np.newaxis] * 0.5
+            + commute_costs[:, np.newaxis] * 0.5  # REVIEW(zen): Magic number 0.5 — extract as COMMUTE_DISUTILITY_WEIGHT constant.
         )
 
         # Base utility for moving to any landlord
@@ -387,6 +396,8 @@ class PhysicsEngine:
         utilities_scaled = utilities / self._logit_temperature
         max_util = np.max(utilities_scaled, axis=1, keepdims=True)
 
+        # REVIEW(bug): np.isinf catches both +inf and -inf. Only -inf is expected here
+        # (unaffordable options). Use np.isneginf(max_util) to be explicit.
         # Handle all-inf edge case for softmax calculation
         max_util = np.where(np.isinf(max_util), 0, max_util)
 
@@ -400,6 +411,9 @@ class PhysicsEngine:
         sum_exp = np.where(sum_exp == 0, 1, sum_exp)  # avoid div-by-zero
         probs = exp_util / sum_exp
 
+        # REVIEW(bug): float32 cumsum can accumulate rounding error — if cumprobs[-1] < random_val,
+        # argmax returns 0 (all False → first index). This silently assigns tenants to landlord 0.
+        # Fix: force cumprobs[:, -1] = 1.0, or use float64 for cumsum, or use rng.choice.
         # Sample from categorical distribution (vectorized cumsum trick)
         cumprobs = np.cumsum(probs, axis=1)
         random_vals = self.rng.uniform(0, 1, num_shoppers).astype(np.float32)
@@ -431,7 +445,7 @@ class PhysicsEngine:
         Returns:
             Number of tenants who moved (changed landlord)
         """
-        current_landlords = shoppers[:, LANDLORD_ID].astype(np.int32)
+        current_landlords = shoppers[:, LANDLORD_ID].astype(np.int32)  # REVIEW(perf): This int32 cast on LANDLORD_ID is done 3x per step (here, _compute_utilities, _compute_metrics). Cache once.
 
         # Separate homeless from housed tenants
         is_homeless = choices == -1
@@ -492,6 +506,9 @@ class PhysicsEngine:
         if not np.any(over_mask):
             return
 
+        # REVIEW(perf): Nested Python loops below (for ll / for tenant_idx) violate the
+        # "zero Python loops in hot paths" design principle. Consider vectorized overflow:
+        # sort excess tenants by income, broadcast capacity check, assign in bulk.
         # Build set of shoppers for fast lookup
         shopper_set = set(shopper_indices.tolist())
 
