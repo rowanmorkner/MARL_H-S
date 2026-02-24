@@ -60,6 +60,8 @@ class HousingMarketEnv(ParallelEnv):
       dtype=np.float32,
     )
 
+    # REVIEW(zen): Magic numbers 500.0/5000.0 duplicated from BaseAgent — import from base.py
+    # or define shared constants to avoid drift between env and agent bounds.
     # Price bounds (same as BaseAgent defaults)
     self._price_floor: float = 500.0
     self._price_ceiling: float = 5000.0
@@ -88,12 +90,16 @@ class HousingMarketEnv(ParallelEnv):
       Tuple of (observations, infos) dicts keyed by agent name.
     """
     # Set seed on config if provided
+    # REVIEW(bug): Mutating shared config.seed affects all envs sharing this config object.
+    # Pass seed to engine.reset() instead of mutating the config.
     if seed is not None:
       self._config.seed = seed
 
     # Active agents for this episode
     self.agents = list(self.possible_agents)
 
+    # REVIEW(perf): Constructing a new PhysicsEngine every reset() is expensive — engine has
+    # its own reset() method. Consider self._engine.reset(seed=seed) after first creation.
     # Fresh physics engine with new tenant draws
     self._engine = PhysicsEngine(config=self._config)
 
@@ -141,6 +147,10 @@ class HousingMarketEnv(ParallelEnv):
       (observations, rewards, terminated, truncated, infos)
     """
     # 1. Apply price multipliers (same logic as BaseAgent.apply_action)
+    # REVIEW(perf): Python loop with per-scalar np.clip — vectorize with:
+    #   action_arr = np.array([actions[a] for a in self.agents])
+    #   mults = np.array([ACTION_PRICE_MULTIPLIERS[a] for a in action_arr])
+    #   self._prices = np.clip(self._prices * mults, self._price_floor, self._price_ceiling)
     for i, agent in enumerate(self.agents):
       action = actions[agent]
       multiplier = ACTION_PRICE_MULTIPLIERS[action]
@@ -161,12 +171,13 @@ class HousingMarketEnv(ParallelEnv):
     # Normalization constant: expected profit when renting at initial_rent
     # to an even share of tenants, minus carrying cost on all units.
 
+    # REVIEW(perf): reward_norm is constant (depends only on config) — compute once in __init__.
     expected_revenue = (
       self._config.initial_rent
-      * self._config.num_tenants 
+      * self._config.num_tenants
       / self._config.num_landlords
     )
-   # expected cost = marginal cost * nub of units per landlord
+    # expected cost = marginal cost * num of units per landlord  # REVIEW(typo): was "nub"
 
 
     expected_cost = self._config.marginal_cost * self._config.units_per_landlord
@@ -198,6 +209,8 @@ class HousingMarketEnv(ParallelEnv):
 
     return observations, rewards, terminated, truncated, infos
 
+  # REVIEW(memory): @lru_cache on instance methods prevents GC of the instance — the cache
+  # holds a strong ref to `self`. Use a class-level cache or cache the space on __init__.
   @functools.lru_cache(maxsize=None)
   def observation_space(self, agent: str) -> gymnasium.spaces.Box:
     """
@@ -230,6 +243,8 @@ class HousingMarketEnv(ParallelEnv):
     Returns:
       Total cost in dollars for this month.
     """
+    # REVIEW(zen): agent_idx is unused — cost is constant across all agents.
+    # Consider caching result in __init__ instead of calling units_per_landlord (ceil()) each time.
     return self._config.marginal_cost * self._config.units_per_landlord
 
   def _compute_revenue(self, agent_idx: int) -> float:
@@ -271,6 +286,7 @@ class HousingMarketEnv(ParallelEnv):
     # Add 1 to denominator to avoid division by zero
     my_expiry_risk = expiring / (my_tenant_count + 1.0)
 
+    # REVIEW(perf): np.mean(self._prices) is identical for all agents — compute once outside loop.
     # Dim 3: market_mean_price_norm — mean of all prices / ceiling
     market_mean_norm = float(np.mean(self._prices)) / self._price_ceiling
 
