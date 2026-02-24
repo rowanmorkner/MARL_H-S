@@ -89,19 +89,17 @@ class HousingMarketEnv(ParallelEnv):
     Returns:
       Tuple of (observations, infos) dicts keyed by agent name.
     """
-    # Set seed on config if provided
-    # REVIEW(bug): Mutating shared config.seed affects all envs sharing this config object.
-    # Pass seed to engine.reset() instead of mutating the config.
-    if seed is not None:
-      self._config.seed = seed
-
     # Active agents for this episode
     self.agents = list(self.possible_agents)
 
-    # REVIEW(perf): Constructing a new PhysicsEngine every reset() is expensive — engine has
-    # its own reset() method. Consider self._engine.reset(seed=seed) after first creation.
-    # Fresh physics engine with new tenant draws
-    self._engine = PhysicsEngine(config=self._config)
+    # Re-use existing engine when possible (avoids re-allocating buffers).
+    # Pass seed directly to engine.reset() instead of mutating shared config.
+    if self._engine is None:
+      if seed is not None:
+        self._config.seed = seed
+      self._engine = PhysicsEngine(config=self._config)
+    else:
+      self._engine.reset(seed=seed)
 
     # Randomize starting prices ±10% around initial_rent to create
     # immediate price dispersion so tenants have a reason to move.

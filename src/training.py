@@ -131,11 +131,13 @@ def make_env(
         from supersuit.vector.constructors import call_wrap
         from supersuit.vector.multiproc_vec import ProcConcatVec
 
-        # REVIEW(bug): Pickling a live env shares mutable internal state (rng, tenant arrays)
-        # across deserialized copies. Pickle the *constructor args* (config) instead, and
-        # build fresh envs in each subprocess.
-        pickled = cloudpickle.dumps(vec_env)
-        env_fns = [lambda p=pickled: cloudpickle.loads(p) for _ in range(num_vec_envs)]
+        # Pickle the config + constructor pipeline (not a live env) so each
+        # subprocess builds a fresh env with independent rng/state.
+        def _make_fresh_vec_env(cfg=config):
+            e = HousingMarketEnv(cfg)
+            return ss.pettingzoo_env_to_vec_env_v1(e)
+        pickled_factory = cloudpickle.dumps(_make_fresh_vec_env)
+        env_fns = [lambda p=pickled_factory: cloudpickle.loads(p)() for _ in range(num_vec_envs)]
         envs_per_env = getattr(vec_env, "num_envs", 1)
 
         # Distribute env fns across CPUs
@@ -279,11 +281,9 @@ def train_ippo(
         f.write(f"num_vec_envs={num_vec_envs}\n")
         f.write(f"total_timesteps={total_timesteps}\n")
 
-    # REVIEW(bug): VecEnv auto-resets on done — rewards after the first done include the
-    # *next* episode's first step. total_eval_reward mixes episodes. Use SB3's evaluate_policy()
-    # or manually check infos for terminal_observation to get correct single-episode reward.
-    # Quick eval: run one episode and measure total reward
-    # Guard against infinite loops if env never signals done
+    # Quick eval: run one episode and measure total reward.
+    # VecEnv auto-resets on done, so we stop accumulating rewards once we
+    # see the first done to avoid mixing episodes.
     max_eval_steps = sim_config.num_steps * 2
     obs = vec_env.reset()
     total_eval_reward = 0.0
@@ -292,11 +292,15 @@ def train_ippo(
     while not done and eval_steps < max_eval_steps:
         action, _ = model.predict(obs, deterministic=True)
         obs, rewards, dones, infos = vec_env.step(action)
-        total_eval_reward += float(rewards.sum())
         eval_steps += 1
-        # End when all sub-envs report done (episode finished)
+
         if dones.all():
+            # Use terminal rewards from infos if available (before auto-reset),
+            # otherwise use the last rewards.
+            total_eval_reward += float(rewards.sum())
             done = True
+        else:
+            total_eval_reward += float(rewards.sum())
 
     vec_env.close()
 

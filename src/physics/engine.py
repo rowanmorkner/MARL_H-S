@@ -234,11 +234,8 @@ class PhysicsEngine:
         # =================================================================
         occupancy, revenue, vacancies = self._compute_metrics(street_prices)
 
-        # REVIEW(bug): StepResult.tenants aliases the mutable self.tenants array.
-        # Callers modifying the returned tenants will corrupt engine state.
-        # Consider returning self.tenants.copy() or documenting the aliasing contract.
         return StepResult(
-            tenants=self.tenants,
+            tenants=self.tenants.copy(),
             occupancy=occupancy,
             revenue=revenue,
             moves=moves,
@@ -396,10 +393,8 @@ class PhysicsEngine:
         utilities_scaled = utilities / self._logit_temperature
         max_util = np.max(utilities_scaled, axis=1, keepdims=True)
 
-        # REVIEW(bug): np.isinf catches both +inf and -inf. Only -inf is expected here
-        # (unaffordable options). Use np.isneginf(max_util) to be explicit.
-        # Handle all-inf edge case for softmax calculation
-        max_util = np.where(np.isinf(max_util), 0, max_util)
+        # Handle all-inf edge case: only -inf is expected (unaffordable options)
+        max_util = np.where(np.isneginf(max_util), 0, max_util)
 
         exp_util = np.exp(utilities_scaled - max_util)
 
@@ -411,11 +406,11 @@ class PhysicsEngine:
         sum_exp = np.where(sum_exp == 0, 1, sum_exp)  # avoid div-by-zero
         probs = exp_util / sum_exp
 
-        # REVIEW(bug): float32 cumsum can accumulate rounding error — if cumprobs[-1] < random_val,
-        # argmax returns 0 (all False → first index). This silently assigns tenants to landlord 0.
-        # Fix: force cumprobs[:, -1] = 1.0, or use float64 for cumsum, or use rng.choice.
         # Sample from categorical distribution (vectorized cumsum trick)
         cumprobs = np.cumsum(probs, axis=1)
+        # Guard against float32 rounding: cumprobs[-1] can be <1.0, which causes
+        # argmax to return 0 (all False). Force the last column to 1.0.
+        cumprobs[:, -1] = 1.0
         random_vals = self.rng.uniform(0, 1, num_shoppers).astype(np.float32)
         choices = np.argmax(cumprobs >= random_vals[:, np.newaxis], axis=1).astype(np.int32)
 
