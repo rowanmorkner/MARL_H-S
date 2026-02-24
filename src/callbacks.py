@@ -119,8 +119,13 @@ class EconTelemetryCallback(BaseCallback):
 
         # Collusion index: 0 = competitive (marginal cost), 1 = monopoly (ceiling)
         price_range = self._price_ceiling - self._marginal_cost  # REVIEW(bug): ZeroDivisionError if price_ceiling == marginal_cost.
-        collusion_index = (mean_price - self._marginal_cost) / price_range
-        collusion_index = float(np.clip(collusion_index, 0.0, 1.0))
+        if price_range <= 0:
+            # Degenerate case: no spread between marginal cost and price ceiling.
+            # Treat as perfectly competitive for telemetry purposes.
+            collusion_index = 0.0
+        else:
+            collusion_index = (mean_price - self._marginal_cost) / price_range
+            collusion_index = float(np.clip(collusion_index, 0.0, 1.0))
 
         # Occupancy and vacancy from last engine step
         last_result = env._last_result
