@@ -30,13 +30,8 @@ class RLAgent(BaseAgent):
   """
 
   # Override __slots__ — need extra attrs beyond BaseAgent
-  # REVIEW(bug): _price_ceiling is already declared in BaseAgent.__slots__. Re-declaring it
-  # here creates a SEPARATE slot descriptor that shadows the parent's. The redundant
-  # self._price_ceiling = price_ceiling assignment in __init__ writes to the child's slot
-  # while BaseAgent.__init__ writes to the parent's slot — reads may hit the wrong one.
-  # Remove _price_ceiling from this __slots__ tuple.
   __slots__ = (
-    "_model", "_num_tenants", "_num_landlords", "_price_ceiling",
+    "_model", "_num_tenants", "_num_landlords",
     "_last_expiry_risk", "_last_market_mean_price", "_deterministic",
   )
 
@@ -67,7 +62,6 @@ class RLAgent(BaseAgent):
     self._model = PPO.load(model_path, device="cpu")
     self._num_tenants = num_tenants
     self._num_landlords = num_landlords
-    self._price_ceiling = price_ceiling
     self._deterministic = deterministic
     # REVIEW(zen): Temporal coupling — set_market_state() MUST be called before act() each step,
     # but nothing enforces this. Stale defaults silently produce wrong observations.

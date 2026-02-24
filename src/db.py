@@ -103,11 +103,21 @@ def get_db(path: Optional[Path] = None) -> duckdb.DuckDBPyConnection:
 
 
 def init_schema(conn: duckdb.DuckDBPyConnection) -> None:
-    """Create all tables if they don't exist."""
+    """Create all tables and sequences if they don't exist."""
     for statement in _SCHEMA_SQL.strip().split(";"):
         statement = statement.strip()
         if statement:
             conn.execute(statement)
+
+    # Sequence for atomic run_id generation (avoids TOCTOU race).
+    conn.execute("CREATE SEQUENCE IF NOT EXISTS seq_run_id START 1")
+    # Advance sequence past any existing run_ids (handles pre-existing databases).
+    max_id = conn.execute("SELECT COALESCE(MAX(run_id), 0) FROM runs").fetchone()[0]
+    if max_id > 0:
+        # Drain the sequence up to max_id so next value is max_id + 1
+        current = conn.execute("SELECT nextval('seq_run_id')").fetchone()[0]
+        while current <= max_id:
+            current = conn.execute("SELECT nextval('seq_run_id')").fetchone()[0]
 
 
 def config_to_dict(config: SimulationConfig) -> dict:
@@ -144,14 +154,15 @@ def create_run(
     agent_type: str,
     episodes: Optional[int] = None,
 ) -> int:
-    """Insert a new run record and return its run_id."""
+    """Insert a new run record and return its run_id.
+
+    Uses a DuckDB sequence to generate unique run_ids atomically,
+    avoiding TOCTOU races with concurrent inserts.
+    """
     params = config_to_dict(config)
 
-    # Get next run_id
-    # REVIEW(bug): TOCTOU race — two concurrent inserts can read the same MAX(run_id) and collide.
-    # Use AUTOINCREMENT / SEQUENCE, or INSERT ... RETURNING, or a write lock.
-    result = conn.execute("SELECT COALESCE(MAX(run_id), 0) + 1 FROM runs").fetchone()
-    run_id = result[0]
+    # Atomically get next run_id from sequence (created by init_schema)
+    run_id = conn.execute("SELECT nextval('seq_run_id')").fetchone()[0]
 
     conn.execute(
         """
