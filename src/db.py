@@ -235,6 +235,20 @@ def insert_summary_stats(
     stats_dict: dict,
 ) -> None:
     """Insert summary stats for a run."""
+    required_keys = [
+        "mean_markup",
+        "final_hhi",
+        "avg_price_correlation",
+        "homeless_count",
+        "homeless_rate",
+        "mean_rent_burden",
+        "pct_cost_burdened_30",
+        "convergence_step",
+        "total_moves",
+    ]
+    missing = [k for k in required_keys if k not in stats_dict]
+    if missing:
+        raise KeyError(f"insert_summary_stats: missing required keys: {missing}")
     conn.execute(
         """
         INSERT INTO summary_stats (
@@ -245,14 +259,14 @@ def insert_summary_stats(
         """,
         [
             run_id,
-            stats_dict.get("mean_markup"),  # REVIEW(zen): dict.get() silently returns None for missing keys — use stats_dict["key"] to fail fast on bad data.
-            stats_dict.get("final_hhi"),
-            stats_dict.get("avg_price_correlation"),
-            stats_dict.get("homeless_count"),
-            stats_dict.get("homeless_rate"),
-            stats_dict.get("mean_rent_burden"),
-            stats_dict.get("pct_cost_burdened_30"),
-            stats_dict.get("convergence_step"),
-            stats_dict.get("total_moves"),
+            stats_dict["mean_markup"],
+            stats_dict["final_hhi"],
+            stats_dict["avg_price_correlation"],
+            stats_dict["homeless_count"],
+            stats_dict["homeless_rate"],
+            stats_dict["mean_rent_burden"],
+            stats_dict["pct_cost_burdened_30"],
+            stats_dict["convergence_step"],
+            stats_dict["total_moves"],
         ],
     )
