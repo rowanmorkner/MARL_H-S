@@ -66,6 +66,9 @@ class SB3VecEnvAdapter(VecEnv):
     def env_is_wrapped(self, wrapper_class, indices=None):
         return [False] * self.num_envs
 
+    # REVIEW(zen): "Errors should never pass silently." env_method, set_attr, and seed all
+    # silently return dummy values or no-op. SB3 may call these expecting real behavior.
+    # At minimum, log a warning so debugging isn't a mystery.
     def env_method(self, method_name, *method_args, indices=None, **method_kwargs):
         """Proxy method calls to the underlying env (limited support)."""
         return [None] * self.num_envs
@@ -128,6 +131,9 @@ def make_env(
         from supersuit.vector.constructors import call_wrap
         from supersuit.vector.multiproc_vec import ProcConcatVec
 
+        # REVIEW(bug): Pickling a live env shares mutable internal state (rng, tenant arrays)
+        # across deserialized copies. Pickle the *constructor args* (config) instead, and
+        # build fresh envs in each subprocess.
         pickled = cloudpickle.dumps(vec_env)
         env_fns = [lambda p=pickled: cloudpickle.loads(p) for _ in range(num_vec_envs)]
         envs_per_env = getattr(vec_env, "num_envs", 1)
@@ -255,6 +261,8 @@ def train_ippo(
     model_path = save_dir / "ippo_model"
     model.save(str(model_path))
 
+    # REVIEW(zen): Custom text format is not machine-readable. Use JSON or dataclasses.asdict()
+    # for easy reload. Current format requires manual parsing to reproduce a run.
     # Save config for reproducibility
     config_path = save_dir / "config.txt"
     with open(config_path, "w") as f:
@@ -271,6 +279,9 @@ def train_ippo(
         f.write(f"num_vec_envs={num_vec_envs}\n")
         f.write(f"total_timesteps={total_timesteps}\n")
 
+    # REVIEW(bug): VecEnv auto-resets on done — rewards after the first done include the
+    # *next* episode's first step. total_eval_reward mixes episodes. Use SB3's evaluate_policy()
+    # or manually check infos for terminal_observation to get correct single-episode reward.
     # Quick eval: run one episode and measure total reward
     # Guard against infinite loops if env never signals done
     max_eval_steps = sim_config.num_steps * 2

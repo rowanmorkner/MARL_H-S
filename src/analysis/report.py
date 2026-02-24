@@ -1,14 +1,19 @@
 """
-Report orchestrator: loads simulation CSVs, generates all plots, and saves outputs.
+Report orchestrator: generates plots and summary stats from simulation data.
+
+Supports two modes:
+  1. generate_report_from_db() — queries DuckDB (primary path)
+  2. generate_report()         — reads CSVs (legacy, used by ingest_data.py)
 
 Usage:
-    from src.analysis.report import generate_report
-    generate_report(tenant_csv, market_csv, output_dir, config=config)
+    from src.analysis.report import generate_report_from_db
+    generate_report_from_db(conn, run_id, output_dir, config)
 """
 
 from pathlib import Path
 from typing import Optional
 
+import duckdb
 import matplotlib
 matplotlib.use("Agg")
 
@@ -86,6 +91,9 @@ def generate_report(
     affordability_ratio = config.affordability_ratio
     target_occupancy = config.target_occupancy
 
+    # REVIEW(memory): All 13 figures are created eagerly before any are saved/closed.
+    # At ~5-20MB per figure, this holds ~65-260MB in memory simultaneously.
+    # Generate-save-close one at a time, or use a generator pattern.
     # --- Generate all plots ---
     # Each entry: (filename, figure_function_call)
     plot_specs = [
@@ -150,3 +158,73 @@ def _write_summary(stats: dict, path: Path) -> None:
     ]
 
     path.write_text("\n".join(lines) + "\n")
+
+
+def generate_report_from_db(
+    conn: duckdb.DuckDBPyConnection,
+    run_id: int,
+    output_dir: Path,
+    config: Optional[SimulationConfig] = None,
+) -> Path:
+    """
+    Generate plots and summary stats by querying DuckDB.
+
+    Produces 3 plots (price trajectories, occupancy, tenant mobility)
+    plus summary_stats.txt.
+
+    Args:
+        conn: Open DuckDB connection.
+        run_id: The run_id to query.
+        output_dir: Directory to save summary_stats.txt and plots/.
+        config: SimulationConfig for economic parameters.
+
+    Returns:
+        Path to the output directory.
+    """
+    if config is None:
+        config = SimulationConfig()
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    plots_dir = output_dir / "plots"
+    plots_dir.mkdir(parents=True, exist_ok=True)
+
+    marginal_cost = config.marginal_cost
+    target_occupancy = config.target_occupancy
+    affordability_ratio = config.affordability_ratio
+
+    # Query data from DuckDB into DataFrames
+    # REVIEW(zen): No validation that query returns rows — empty results silently produce
+    # broken plots and NaN stats. Add: if market_df.empty: raise ValueError(...)
+    market_df = conn.execute(
+        "SELECT timestep, landlord_id, price, occupancy, revenue, moves, vacancies, market_vacancy_rate "
+        "FROM market_history WHERE run_id = ? ORDER BY timestep, landlord_id",
+        [run_id],
+    ).df()
+
+    tenant_df = conn.execute(
+        "SELECT timestep, tenant_id, income, current_rent, landlord_id, lease_timer, brand_pref, commute_cost "
+        "FROM tenant_history WHERE run_id = ? ORDER BY timestep, tenant_id",
+        [run_id],
+    ).df()
+
+    # Generate 3 plots
+    plot_specs = [
+        ("01_price_trajectories", plots.plot_price_trajectories(market_df, marginal_cost)),
+        ("02_occupancy_trajectories", plots.plot_occupancy_trajectories(market_df, target_occupancy)),
+        ("12_tenant_mobility", plots.plot_tenant_mobility(market_df)),
+    ]
+
+    for filename, fig in plot_specs:
+        fig.savefig(plots_dir / f"{filename}.png", dpi=150, bbox_inches="tight")
+        plt.close(fig)
+
+    # Summary stats
+    stats = metrics.summary_stats(tenant_df, market_df, marginal_cost, affordability_ratio)
+    _write_summary(stats, output_dir / "summary_stats.txt")
+
+    # Also insert into DB
+    from ..db import insert_summary_stats
+    insert_summary_stats(conn, run_id, stats)
+
+    return output_dir

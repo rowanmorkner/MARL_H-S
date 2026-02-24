@@ -38,7 +38,7 @@ def compute_markup(market_df: pd.DataFrame, marginal_cost: float) -> pd.DataFram
         DataFrame with columns: timestep, landlord_id, markup.
     """
     result = market_df[["timestep", "landlord_id"]].copy()
-    result["markup"] = market_df["price"] / marginal_cost
+    result["markup"] = market_df["price"] / marginal_cost  # REVIEW(bug): No guard against marginal_cost=0 → ZeroDivisionError.
     return result
 
 
@@ -65,6 +65,7 @@ def compute_rent_burden_over_time(tenant_df: pd.DataFrame) -> pd.DataFrame:
         DataFrame with columns: timestep, mean, median, q25, q75.
     """
     housed = tenant_df[tenant_df["landlord_id"] >= 0].copy()
+    # REVIEW(bug): Zero-income tenants produce inf/NaN burden — add .replace(0, np.nan) like compute_rent_burden does.
     housed["burden"] = housed["current_rent"] / (housed["income"] / 12.0)
 
     stats = housed.groupby("timestep")["burden"].agg(
@@ -137,6 +138,8 @@ def compute_homeless_count(tenant_df: pd.DataFrame) -> pd.Series:
     return homeless.groupby("timestep").size()
 
 
+# REVIEW(zen): Default affordability_ratio=0.40 doesn't match SimulationConfig default of 0.50.
+# This inconsistency affects consumer surplus and summary_stats calculations.
 def compute_consumer_surplus(tenant_df: pd.DataFrame, affordability_ratio: float = 0.40) -> pd.DataFrame:
     """
     Consumer surplus proxy: affordability headroom for housed tenants.
@@ -196,7 +199,7 @@ def summary_stats(
     # Rent burden
     housed = final_tenants[final_tenants["landlord_id"] >= 0]
     if len(housed) > 0:
-        burden = housed["current_rent"] / (housed["income"] / 12.0)
+        burden = housed["current_rent"] / (housed["income"] / 12.0)  # REVIEW(bug): Same zero-income issue as compute_rent_burden_over_time — add .replace(0, np.nan).
         mean_burden = float(burden.mean())
         pct_burdened = float((burden > 0.30).mean())
     else:
@@ -207,6 +210,8 @@ def summary_stats(
     conv_step = compute_convergence_step(market_df)
 
     # Total moves
+    # REVIEW(zen): .first() assumes "moves" is uniform across all landlords per timestep.
+    # If it's per-landlord, this undercounts. Verify semantics or use .max() / .sum().
     total_moves = int(market_df.groupby("timestep")["moves"].first().sum())
 
     return {

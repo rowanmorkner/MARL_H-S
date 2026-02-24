@@ -98,8 +98,8 @@ Open `http://localhost:6006` in your browser. Metrics update live during trainin
 
 ## Running Simulations
 
-Output structure: `data/<model>/run_N/` containing CSVs, `summary_stats.txt`,
-and a `plots/` subdirectory. Run number auto-increments per experiment group.
+All simulation data is stored in `data/marl.duckdb`. Plots and `summary_stats.txt`
+are still saved to `data/<model>/run_N/` for quick reference. No intermediate CSVs.
 
 ### Quick (all defaults, rule-based agent)
 
@@ -154,7 +154,49 @@ uv run python scripts/collect_data.py \
 |------|---------|-------------|
 | `--model`       | `occ` | Model shorthand: `occ`, `random`, `ippo_N`, or path to `.zip` |
 | `--stochastic`  | *(disabled)* | Enable stochastic (sampling) inference for RLAgent |
-| `--no-analyze`  | *(disabled)* | Skip generating plots; only save CSVs |
+| `--no-analyze`  | *(disabled)* | Skip generating plots; only insert data into DB |
 
 All [shared simulation parameters](#shared-simulation-parameters) are also
 available (landlords, tenants, steps, income, rent, logit params, etc.).
+
+
+## DuckDB Data Layer
+
+All simulation results live in `data/marl.duckdb`. The database has 4 tables:
+
+| Table | Granularity | Description |
+|-------|-------------|-------------|
+| `runs` | One row per simulation run | All config params, agent type, timestamps |
+| `market_history` | Per-landlord per-timestep | Prices, occupancy, revenue, moves |
+| `tenant_history` | Per-tenant per-timestep | Income, rent, landlord assignment, lease state |
+| `summary_stats` | One row per run | HHI, markup, homeless rate, convergence step |
+
+### Querying
+
+```bash
+# Quick row count
+python -c "import duckdb; c=duckdb.connect('data/marl.duckdb'); print(c.sql('SELECT count(*) FROM runs').fetchone())"
+
+# Cross-sweep analysis
+python -c "
+import duckdb
+c = duckdb.connect('data/marl.duckdb')
+print(c.sql('''
+    SELECT num_landlords, initial_rent, avg(hhi) as avg_hhi
+    FROM runs JOIN summary_stats USING(run_id)
+    GROUP BY 1, 2
+    ORDER BY 1, 2
+''').df())
+"
+```
+
+### Migrating Existing CSV Data
+
+If you have existing CSV data from before the DuckDB migration:
+
+```bash
+uv run python scripts/ingest_data.py
+```
+
+This walks all `data/<sweep_name>/run_N/` directories, parses sweep params from
+directory names, and loads CSVs into DuckDB. Idempotent (skips runs already in DB).
