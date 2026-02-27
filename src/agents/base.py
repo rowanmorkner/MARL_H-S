@@ -13,6 +13,8 @@ from numpy.random import Generator
 
 
 # Action space: 5 discrete price adjustments
+# REVIEW(zen): dict[int, float] with sequential 0-4 keys — use a tuple for O(1) indexing
+# and immutability: ACTION_PRICE_MULTIPLIERS = (0.95, 0.99, 1.00, 1.01, 1.05)
 ACTION_PRICE_MULTIPLIERS: dict[int, float] = {
     0: 0.95,   # Panic Cut: -5%
     1: 0.99,   # Small Cut: -1%
@@ -72,9 +74,11 @@ class BaseAgent(ABC):
 
         multiplier = ACTION_PRICE_MULTIPLIERS[action]
         new_price = self._price * multiplier
-        self._price = np.clip(new_price, self._price_floor, self._price_ceiling)
+        self._price = np.clip(new_price, self._price_floor, self._price_ceiling)  # REVIEW(perf): np.clip on a scalar — use max(min(...)) for ~10x faster.
         return self._price
 
+    # REVIEW(zen): "Errors should never pass silently." reset() with no args is a silent no-op.
+    # Consider requiring initial_price or resetting to the constructor's initial_price.
     def reset(self, initial_price: Optional[float] = None) -> None:
         """Reset the agent to initial state."""
         if initial_price is not None:
@@ -134,6 +138,9 @@ class OccupancyRuleAgent(BaseAgent):
         self._num_landlords = num_landlords
 
     def act(self, occupancy: float, revenue: float, market_vacancy: float) -> int:
+        # REVIEW(logic): target_share divides market-wide occupancy by num_landlords, but
+        # act() receives per-landlord occupancy (0-1 utilization). If target_occupancy=0.93
+        # and num_landlords=5, target_share=0.186, but occupancy is ~0.9. Scale mismatch?
         # Expected share: target market occupancy divided equally among landlords
         target_share = self._target_occupancy / self._num_landlords
         deviation = occupancy - target_share

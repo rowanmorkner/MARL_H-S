@@ -10,31 +10,30 @@ uv run python scripts/train_ippo.py
 
 ```bash
 uv run python scripts/train_ippo.py \
-  --episodes 500 \
+  --episodes 1000 \
   --lr 3e-4 \
   --batch-size 64 \
-  --save-dir models/ippo_1 \
   --tensorboard tb_logs \
   --num-landlords 5 \
-  --num-tenants 1000 \
-  --num-steps 120 \
+  --num-tenants 6942 \
+  --num-steps 1200 \
   --seed 42 \
-  --avg-income 65000 \
-  --initial-rent 1000 \
-  --marginal-cost 350 \
-  --moving-cost 1500 \
-  --affordability-ratio 0.50 \
-  --logit-temperature 1.0 \
-  --quality-baseline 5.0 \
+  --avg-income 92000 \
+  --initial-rent 720 \
+  --marginal-cost 360 \
+  --moving-cost 2000 \
+  --affordability-ratio 0.35 \
+  --logit-temperature 2.0 \
   --lease-term 12 \
-  --excess-supply 0.05 \
+  --excess-supply 0.10 \
   --price-sensitivity 0.05 \
   --outside-option-quality -2.0 \
   --outside-option-cost 800 \
   --incumbency-bonus 0.3 \
   --soft-affordability-threshold 0.30 \
   --burden-steepness 50.0 \
-  --brand-pref-weight 0.5
+  --brand-pref-weight 0.5 \
+  --num-envs 8
 ```
 
 ### CLI Options
@@ -99,8 +98,8 @@ Open `http://localhost:6006` in your browser. Metrics update live during trainin
 
 ## Running Simulations
 
-Output structure: `data/<model>/run_N/` containing CSVs, `summary_stats.txt`,
-and a `plots/` subdirectory. Run number auto-increments per experiment group.
+All simulation data is stored in `data/marl.duckdb`. Plots and `summary_stats.txt`
+are still saved to `data/<model>/run_N/` for quick reference. No intermediate CSVs.
 
 ### Quick (all defaults, rule-based agent)
 
@@ -163,7 +162,49 @@ uv run python scripts/collect_data.py \
 |------|---------|-------------|
 | `--model`       | `occ` | Model shorthand: `occ`, `random`, `ippo_N`, or path to `.zip` |
 | `--stochastic`  | *(disabled)* | Enable stochastic (sampling) inference for RLAgent |
-| `--no-analyze`  | *(disabled)* | Skip generating plots; only save CSVs |
+| `--no-analyze`  | *(disabled)* | Skip generating plots; only insert data into DB |
 
 All [shared simulation parameters](#shared-simulation-parameters) are also
 available (landlords, tenants, steps, income, rent, logit params, etc.).
+
+
+## DuckDB Data Layer
+
+All simulation results live in `data/marl.duckdb`. The database has 4 tables:
+
+| Table | Granularity | Description |
+|-------|-------------|-------------|
+| `runs` | One row per simulation run | All config params, agent type, timestamps |
+| `market_history` | Per-landlord per-timestep | Prices, occupancy, revenue, moves |
+| `tenant_history` | Per-tenant per-timestep | Income, rent, landlord assignment, lease state |
+| `summary_stats` | One row per run | HHI, markup, homeless rate, convergence step |
+
+### Querying
+
+```bash
+# Quick row count
+python -c "import duckdb; c=duckdb.connect('data/marl.duckdb'); print(c.sql('SELECT count(*) FROM runs').fetchone())"
+
+# Cross-sweep analysis
+python -c "
+import duckdb
+c = duckdb.connect('data/marl.duckdb')
+print(c.sql('''
+    SELECT num_landlords, initial_rent, avg(hhi) as avg_hhi
+    FROM runs JOIN summary_stats USING(run_id)
+    GROUP BY 1, 2
+    ORDER BY 1, 2
+''').df())
+"
+```
+
+### Migrating Existing CSV Data
+
+If you have existing CSV data from before the DuckDB migration:
+
+```bash
+uv run python scripts/ingest_data.py
+```
+
+This walks all `data/<sweep_name>/run_N/` directories, parses sweep params from
+directory names, and loads CSVs into DuckDB. Idempotent (skips runs already in DB).

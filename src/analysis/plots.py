@@ -55,6 +55,7 @@ def _plot_per_landlord_or_aggregate(
     n_landlords = len(landlords)
 
     if n_landlords <= _INDIVIDUAL_THRESHOLD:
+        # REVIEW(perf): Per-landlord boolean mask is O(N*L) — use groupby() for single-pass iteration.
         # Individual lines with legend
         for lid in landlords:
             subset = market_df[market_df["landlord_id"] == lid]
@@ -145,6 +146,8 @@ def plot_homeless_over_time(tenant_df: pd.DataFrame) -> plt.Figure:
     return fig
 
 
+# REVIEW(zen): Default affordability_ratio=0.40 doesn't match SimulationConfig default of 0.50.
+# Same mismatch in plot_consumer_surplus. Pass config values explicitly to avoid drift.
 def plot_income_distribution(
     tenant_df: pd.DataFrame, initial_rent: float = 1000.0, affordability_ratio: float = 0.40,
 ) -> plt.Figure:
@@ -252,6 +255,8 @@ def plot_markup_over_time(
 
     fig, ax = plt.subplots(figsize=(10, 5))
 
+    # REVIEW(perf): Unnecessary DataFrame copy — markup_df already has timestep and landlord_id
+    # columns from compute_markup. Just pass markup_df directly.
     # Use the same adaptive helper with a temp DataFrame
     temp = market_df[["timestep", "landlord_id"]].copy()
     temp["markup"] = markup_df["markup"]

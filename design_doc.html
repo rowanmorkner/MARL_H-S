@@ -1,0 +1,1122 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.3.319">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>design_doc</title>
+<style>
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: min(4vw, 1.5em);}
+div.column{flex: auto; overflow-x: auto;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="design_doc_files/libs/clipboard/clipboard.min.js"></script>
+<script src="design_doc_files/libs/quarto-html/quarto.js"></script>
+<script src="design_doc_files/libs/quarto-html/popper.min.js"></script>
+<script src="design_doc_files/libs/quarto-html/tippy.umd.min.js"></script>
+<script src="design_doc_files/libs/quarto-html/anchor.min.js"></script>
+<link href="design_doc_files/libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="design_doc_files/libs/quarto-html/quarto-syntax-highlighting.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="design_doc_files/libs/bootstrap/bootstrap.min.js"></script>
+<link href="design_doc_files/libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="design_doc_files/libs/bootstrap/bootstrap.min.css" rel="stylesheet" id="quarto-bootstrap" data-mode="light">
+
+
+</head>
+
+<body class="fullcontent">
+
+<div id="quarto-content" class="page-columns page-rows-contents page-layout-article">
+
+<main class="content" id="quarto-document-content">
+
+
+
+<section id="design-document-digital-cartels-hub-and-spoke-collusion-in-rental-markets" class="level1">
+<h1>Design Document: Digital Cartels — Hub-and-Spoke Collusion in Rental Markets</h1>
+<section id="research-question" class="level2">
+<h2 class="anchored" data-anchor-id="research-question">Research Question</h2>
+<p><strong>Does pooling private lease data through a central Hub algorithm result in higher rents compared to firms that only use public market data?</strong></p>
+<section id="hypotheses" class="level3">
+<h3 class="anchored" data-anchor-id="hypotheses">Hypotheses</h3>
+<ul>
+<li><strong>H0 (Null):</strong> Independent profit-maximizing algorithms and the Hub algorithm converge on similar prices, as the incentive to undercut competitors remains dominant.</li>
+<li><strong>H1 (Alternative):</strong> The Hub agent, by leveraging aggregated private data on lease expirations and inventory, facilitates tacit collusion, producing equilibrium prices significantly above the competitive level and approaching monopoly pricing.</li>
+</ul>
+<hr>
+</section>
+</section>
+<section id="current-state-of-the-project" class="level2">
+<h2 class="anchored" data-anchor-id="current-state-of-the-project">Current State of the Project</h2>
+<section id="whats-built-control-group-infrastructure" class="level3">
+<h3 class="anchored" data-anchor-id="whats-built-control-group-infrastructure">What’s Built (Control Group Infrastructure)</h3>
+<p>The project has a fully functional <strong>IPPO (Independent PPO)</strong> simulation pipeline that serves as the <strong>Control Group</strong> for the experiment:</p>
+<table class="table">
+<colgroup>
+<col style="width: 42%">
+<col style="width: 30%">
+<col style="width: 26%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Component</th>
+<th>Status</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>PhysicsEngine</code> (vectorized NumPy tenant sim)</td>
+<td><strong>Complete</strong></td>
+<td>McFadden logit with lease timers, switching costs, incumbency bonus, soft/hard affordability constraints, outside option</td>
+</tr>
+<tr class="even">
+<td><code>HousingMarketEnv</code> (PettingZoo ParallelEnv)</td>
+<td><strong>Complete</strong></td>
+<td>5-dim obs space, Discrete(5) action space, profit-based rewards</td>
+</tr>
+<tr class="odd">
+<td><code>BaseAgent</code> / <code>RandomAgent</code> / <code>OccupancyRuleAgent</code></td>
+<td><strong>Complete</strong></td>
+<td>Heuristic baselines for calibration</td>
+</tr>
+<tr class="even">
+<td><code>RLAgent</code> (SB3 PPO wrapper)</td>
+<td><strong>Complete</strong></td>
+<td>Loads trained model for evaluation</td>
+</tr>
+<tr class="odd">
+<td>IPPO Training (<code>train_ippo.py</code>)</td>
+<td><strong>Complete</strong></td>
+<td>Shared-policy IPPO via SuperSuit, TensorBoard telemetry</td>
+</tr>
+<tr class="even">
+<td>Data Collection (<code>collect_data.py</code>)</td>
+<td><strong>Complete</strong></td>
+<td>Full tenant + market CSV export per timestep</td>
+</tr>
+<tr class="odd">
+<td>Analysis Suite (<code>metrics.py</code>, <code>plots.py</code>, <code>report.py</code>)</td>
+<td><strong>Complete</strong></td>
+<td>HHI, markup, rent burden, price correlation, convergence detection, 13 plot types</td>
+</tr>
+<tr class="even">
+<td>Sanity Check (<code>sanity_check.py</code>)</td>
+<td><strong>Complete</strong></td>
+<td>Validates OccupancyRuleAgent produces reasonable market dynamics</td>
+</tr>
+<tr class="odd">
+<td>Modal Hyperparameter Sweep (<code>sweep_modal.py</code>)</td>
+<td><strong>Complete</strong></td>
+<td>Cloud grid-search infrastructure</td>
+</tr>
+<tr class="even">
+<td>Tests (agents + physics)</td>
+<td><strong>Complete</strong></td>
+<td>~40 unit/integration tests</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="whats-missing-for-the-topic-proposal" class="level3">
+<h3 class="anchored" data-anchor-id="whats-missing-for-the-topic-proposal">What’s Missing (for the Topic Proposal)</h3>
+<p>The entire <strong>Treatment Group</strong> — a two-level hierarchical MARL system where a Hub agent <em>recommends</em> prices and landlord agents <em>choose whether to follow or deviate</em>. This is the core contribution of the paper.</p>
+<ol type="1">
+<li><strong>Hub Agent</strong> — a centralized PPO agent that sees all private data and outputs price recommendations</li>
+<li><strong>Landlord agents with recommendation awareness</strong> — modified IPPO agents whose observation space includes the Hub’s recommendation, and who independently decide whether to follow or deviate</li>
+<li><strong>Two-level training loop</strong> — alternating optimization between the Hub policy and the landlord policies</li>
+<li><strong>Hub-and-Spoke environment</strong> — new PettingZoo env that orchestrates the two-level interaction</li>
+<li><strong>Policy compliance tracking</strong> — measuring adoption/defection rates</li>
+<li><strong>Experimental protocol</strong> — systematic Control vs Treatment comparison with statistical testing</li>
+<li><strong>Scale-up to 10,000 tenants</strong> — the proposal specifies 10k tenants (currently defaulting to 1k)</li>
+<li><strong>Census PUMS / ZORI calibration</strong> — income distributions from real data</li>
+<li><strong>Panel regression analysis</strong> — Fixed Effects model for hypothesis testing</li>
+<li><strong>Lerner Index</strong> — formal market power metric</li>
+</ol>
+<hr>
+</section>
+</section>
+<section id="two-level-architecture" class="level2">
+<h2 class="anchored" data-anchor-id="two-level-architecture">Two-Level Architecture</h2>
+<p>This is the central design of the project, adapted from the hierarchical MARL framework of Zheng et al.&nbsp;(2022).</p>
+<section id="the-real-world-analogy" class="level3">
+<h3 class="anchored" data-anchor-id="the-real-world-analogy">The Real-World Analogy</h3>
+<p>In the RealPage model: 1. Landlords <strong>subscribe</strong> to a pricing platform and share their private data (vacancy, lease schedules, revenue) 2. The platform <strong>aggregates</strong> this data and computes a <strong>price recommendation</strong> for each subscriber 3. Each landlord <strong>sees</strong> the recommendation and <strong>decides</strong> whether to follow it or set their own price 4. The platform’s business model depends on landlords finding value in its recommendations — if they consistently ignore it, they cancel</p>
+<p>The two-level architecture models this exactly. The Hub doesn’t <em>control</em> prices — it <em>recommends</em> them. The strategic question is whether rational landlords will learn to follow recommendations that are collectively beneficial (collusive) even when short-term undercutting is tempting.</p>
+</section>
+<section id="architecture-diagram" class="level3">
+<h3 class="anchored" data-anchor-id="architecture-diagram">Architecture Diagram</h3>
+<pre><code>                  ┌──────────────────────────────────────┐
+                  │          Hub Agent (PPO)              │
+                  │                                      │
+                  │  Observes: ALL private data           │
+                  │    - every landlord's occupancy       │
+                  │    - every landlord's lease expiries  │
+                  │    - every landlord's revenue         │
+                  │    - all current prices               │
+                  │    - market-wide vacancy              │
+                  │                                      │
+                  │  Outputs: N price recommendations     │
+                  │    (one Discrete(5) per landlord)     │
+                  │                                      │
+                  │  Reward: Σ(profit_i × compliance_i)  │
+                  │    (earns nothing from defectors)     │
+                  └──────────────┬───────────────────────┘
+                                 │
+                    recommendations flow down
+                                 │
+              ┌──────────────────┼──────────────────┐
+              ▼                  ▼                  ▼
+     ┌────────────────┐ ┌────────────────┐ ┌────────────────┐
+     │  Landlord 0    │ │  Landlord 1    │ │  Landlord 2    │
+     │    (PPO)       │ │    (PPO)       │ │    (PPO)       │
+     │                │ │                │ │                │
+     │ Observes:      │ │ Observes:      │ │ Observes:      │
+     │  - own occ     │ │  - own occ     │ │  - own occ     │
+     │  - own price   │ │  - own price   │ │  - own price   │
+     │  - own expiry  │ │  - own expiry  │ │  - own expiry  │
+     │  - mkt vacancy │ │  - mkt vacancy │ │  - mkt vacancy │
+     │  - mkt price   │ │  - mkt price   │ │  - mkt price   │
+     │  - HUB REC ◄───┤ │  - HUB REC ◄───┤ │  - HUB REC ◄───┤
+     │                │ │                │ │                │
+     │ Chooses:       │ │ Chooses:       │ │ Chooses:       │
+     │  own action    │ │  own action    │ │  own action    │
+     │  (may follow   │ │  (may follow   │ │  (may follow   │
+     │   or deviate)  │ │   or deviate)  │ │   or deviate)  │
+     └───────┬────────┘ └───────┬────────┘ └───────┬────────┘
+             │                  │                  │
+             ▼                  ▼                  ▼
+     ┌─────────────────────────────────────────────────────┐
+     │              HubSpokeHousingMarketEnv               │
+     │              (PettingZoo ParallelEnv)                │
+     │                                                     │
+     │  Step sequence per month:                           │
+     │    1. Hub observes full market state                 │
+     │    2. Hub outputs N recommendations                 │
+     │    3. Each landlord observes own state + rec         │
+     │    4. Each landlord chooses action independently     │
+     │    5. PhysicsEngine runs with ACTUAL chosen prices   │
+     │    6. Rewards computed for Hub and landlords         │
+     │                                                     │
+     │   ┌───────────────────────────────────┐             │
+     │   │         PhysicsEngine             │             │
+     │   │   (identical to Control Group)    │             │
+     │   └───────────────────────────────────┘             │
+     └─────────────────────────────────────────────────────┘
+
+
+Control Group (for comparison — already built):
+
+  ┌─────────┐  ┌─────────┐  ┌─────────┐
+  │ PPO_0   │  │ PPO_1   │  │ PPO_2   │   ... N independent agents
+  │ (own    │  │ (own    │  │ (own    │       each sees only own
+  │  data)  │  │  data)  │  │  data)  │       data + public prices
+  └────┬────┘  └────┬────┘  └────┬────┘       NO recommendation
+       │            │            │
+       ▼            ▼            ▼
+  ┌──────────────────────────────────┐
+  │      HousingMarketEnv            │
+  │      (PettingZoo ParallelEnv)    │
+  │   ┌───────────────────────────┐  │
+  │   │     PhysicsEngine         │  │  ← SAME physics
+  │   └───────────────────────────┘  │
+  └──────────────────────────────────┘</code></pre>
+</section>
+<section id="detailed-design-observation-spaces" class="level3">
+<h3 class="anchored" data-anchor-id="detailed-design-observation-spaces">Detailed Design: Observation Spaces</h3>
+<section id="hub-agent-observation" class="level4">
+<h4 class="anchored" data-anchor-id="hub-agent-observation">Hub Agent Observation</h4>
+<p>The Hub sees the <strong>full private state</strong> of every landlord in the network. This is its information advantage — the very thing that makes hub-and-spoke arrangements potentially anticompetitive.</p>
+<pre><code>Hub obs: Box(4*N + 3)
+
+Per-landlord block (4 dims × N landlords, flattened):
+  [occupancy_i, price_norm_i, expiry_risk_i, revenue_norm_i]
+
+  - occupancy_i:   fraction of landlord i's units occupied (0–1)
+  - price_norm_i:  landlord i's current price / price_ceiling (0–1)
+  - expiry_risk_i: fraction of landlord i's tenants with expiring leases (0–1)
+  - revenue_norm_i: landlord i's revenue / expected_revenue (0–1, clipped)
+
+Market globals (3 dims):
+  [market_vacancy, mean_price_norm, total_revenue_norm]
+
+Example for N=5: Box(23,)</code></pre>
+</section>
+<section id="hub-agent-action" class="level4">
+<h4 class="anchored" data-anchor-id="hub-agent-action">Hub Agent Action</h4>
+<pre><code>Hub action: MultiDiscrete([5] * N)
+
+Outputs one recommended price adjustment per landlord:
+  0 = recommend Panic Cut (-5%)
+  1 = recommend Small Cut (-1%)
+  2 = recommend Hold (0%)
+  3 = recommend Small Hike (+1%)
+  4 = recommend Aggressive Hike (+5%)</code></pre>
+<p>These are <strong>recommendations only</strong>. The landlords make the final pricing decision.</p>
+</section>
+<section id="landlord-agent-observation-treatment-group" class="level4">
+<h4 class="anchored" data-anchor-id="landlord-agent-observation-treatment-group">Landlord Agent Observation (Treatment Group)</h4>
+<p>The landlord observation space is <strong>extended from 5 dims to 6 dims</strong> — the original 5 features from the Control Group, plus the Hub’s recommendation:</p>
+<pre><code>Landlord obs (Treatment): Box(6,)
+
+  Dim 0: my_occupancy        (same as Control)
+  Dim 1: my_avg_rent_norm    (same as Control)
+  Dim 2: my_expiry_risk      (same as Control)
+  Dim 3: market_mean_price   (same as Control)
+  Dim 4: market_vacancy      (same as Control)
+  Dim 5: hub_recommendation  (NEW — normalized 0–1, maps from Discrete(5))</code></pre>
+<p>The recommendation is encoded as a continuous value: <code>hub_rec / 4.0</code> so that 0.0 = panic cut, 0.25 = small cut, 0.5 = hold, 0.75 = small hike, 1.0 = aggressive hike. This gives the landlord’s policy network a smooth signal to learn from.</p>
+</section>
+<section id="landlord-agent-action" class="level4">
+<h4 class="anchored" data-anchor-id="landlord-agent-action">Landlord Agent Action</h4>
+<pre><code>Landlord action: Discrete(5)  — same as Control Group
+
+  0 = Panic Cut (-5%)
+  1 = Small Cut (-1%)
+  2 = Hold (0%)
+  3 = Small Hike (+1%)
+  4 = Aggressive Hike (+5%)</code></pre>
+<p>The landlord’s action space is identical to the Control Group. The only difference is that the landlord <em>also sees the Hub’s recommendation</em> in its observation. Whether it follows or deviates is entirely learned behavior.</p>
+</section>
+</section>
+<section id="detailed-design-reward-functions" class="level3">
+<h3 class="anchored" data-anchor-id="detailed-design-reward-functions">Detailed Design: Reward Functions</h3>
+<section id="hub-reward" class="level4">
+<h4 class="anchored" data-anchor-id="hub-reward">Hub Reward</h4>
+<p>The Hub is a platform business. Its revenue comes from subscriptions, and landlords only subscribe if the Hub’s recommendations are profitable to follow. The Hub’s reward must incentivize it to make recommendations that landlords will actually adopt:</p>
+<pre><code>hub_reward = Σ_i (landlord_profit_i × compliance_i) / reward_norm</code></pre>
+<p>Where: - <code>landlord_profit_i = revenue_i - marginal_cost × units_per_landlord</code> - <code>compliance_i = 1.0 if landlord_i's action == hub_recommendation_i, else 0.0</code> - <code>reward_norm</code> = expected total profit at initial rent (same normalization as IPPO)</p>
+<p><strong>Why this reward works:</strong> - If the Hub recommends a price hike and the landlord follows, the Hub only benefits if the landlord is actually profitable — recommending unprofitable hikes is self-defeating - If a landlord defects, the Hub gets zero reward from that landlord <em>regardless</em> of whether the defection was profitable — this incentivizes the Hub to make recommendations that are attractive enough to follow - The Hub cannot simply recommend monopoly prices if landlords would defect and undercut — it must find the sweet spot where recommendations are collectively profitable AND individually rational to follow</p>
+<blockquote class="blockquote">
+<p>Note: Start with this reward (Option A) for the main experiment. As a robustness check, we may explore Option B where the Hub also gets a small bonus for high compliance rates independent of profit level.</p>
+</blockquote>
+</section>
+<section id="landlord-reward-treatment-group" class="level4">
+<h4 class="anchored" data-anchor-id="landlord-reward-treatment-group">Landlord Reward (Treatment Group)</h4>
+<p>Identical to the Control Group:</p>
+<pre><code>landlord_reward = (revenue - marginal_cost × units_per_landlord) / reward_norm</code></pre>
+<p>Landlords maximize their own profit. They have <strong>no intrinsic incentive</strong> to follow the Hub. The only reason to follow is if the policy learns that doing so leads to better outcomes (i.e., the Hub’s recommendations are good for business).</p>
+</section>
+</section>
+<section id="detailed-design-two-level-training-loop" class="level3">
+<h3 class="anchored" data-anchor-id="detailed-design-two-level-training-loop">Detailed Design: Two-Level Training Loop</h3>
+<p>The Hub and landlord policies must be <strong>co-trained</strong> since their strategies are interdependent: the Hub’s optimal recommendation depends on how landlords respond, and landlords’ optimal response depends on the quality of recommendations.</p>
+<section id="alternating-optimization-zheng-et-al.-2022" class="level4">
+<h4 class="anchored" data-anchor-id="alternating-optimization-zheng-et-al.-2022">Alternating Optimization (Zheng et al.&nbsp;2022)</h4>
+<pre><code>for outer_epoch in range(num_outer_epochs):
+
+    # --- Phase 1: Train landlord policies (Hub frozen) ---
+    # Hub policy is fixed. Landlords learn to respond to current Hub recs.
+    # This is standard IPPO training on the HubSpokeHousingMarketEnv,
+    # with the Hub acting deterministically from its frozen policy.
+    freeze(hub_policy)
+    for inner_step in range(landlord_training_steps):
+        # Landlords see Hub recs in obs, learn whether following pays off
+        train_ippo(landlord_policies, env_with_frozen_hub)
+
+    # --- Phase 2: Train Hub policy (landlords frozen) ---
+    # Landlord policies are fixed. Hub learns what recommendations
+    # landlords will actually follow given their current strategies.
+    freeze(landlord_policies)
+    for inner_step in range(hub_training_steps):
+        # Hub sees full market state, outputs recs, observes compliance
+        train_ppo(hub_policy, env_with_frozen_landlords)</code></pre>
+<p><strong>Why alternating, not simultaneous?</strong> - Simultaneous training leads to non-stationarity — each agent’s environment is changing as the other learns, making convergence unreliable - Alternating gives each level a stable target to optimize against - This is the standard approach in hierarchical MARL (Zheng et al.&nbsp;2022) and in GANs (similar two-player optimization)</p>
+</section>
+<section id="training-schedule" class="level4">
+<h4 class="anchored" data-anchor-id="training-schedule">Training Schedule</h4>
+<p>Each “outer epoch” consists of: 1. <strong>Landlord phase:</strong> ~50k–100k timesteps of IPPO training with frozen Hub 2. <strong>Hub phase:</strong> ~50k–100k timesteps of single-agent PPO training with frozen landlords 3. Repeat for ~10–20 outer epochs (total ~1M–2M timesteps per level)</p>
+<p>The exact schedule should be tuned — if landlords converge fast but the Hub is slow (or vice versa), the phase durations can be asymmetric. TensorBoard telemetry will guide this.</p>
+</section>
+</section>
+<section id="detailed-design-step-sequence-within-the-environment" class="level3">
+<h3 class="anchored" data-anchor-id="detailed-design-step-sequence-within-the-environment">Detailed Design: Step Sequence Within the Environment</h3>
+<p>Each monthly step in <code>HubSpokeHousingMarketEnv</code> proceeds as:</p>
+<pre><code>1. Build Hub observation (full private data for all N landlords)
+2. Hub policy outputs N recommendations (one per landlord)
+3. Build landlord observations (own data + hub rec injected as dim 5)
+4. Each landlord policy outputs its own action independently
+5. Apply ACTUAL landlord actions as price multipliers (not the Hub recs)
+6. PhysicsEngine.step() runs with actual prices → tenant decisions
+7. Compute landlord rewards (own profit, same as Control)
+8. Compute Hub reward (sum of profit × compliance)
+9. Record compliance flags (did landlord_i follow rec_i?)
+10. Return observations, rewards, terminated, truncated, infos</code></pre>
+<p>The <code>infos</code> dict for each landlord should include: - <code>hub_recommendation</code>: what the Hub recommended (for logging/analysis) - <code>complied</code>: boolean, whether the landlord followed the rec - <code>recommended_price</code>: the dollar price the Hub was recommending</p>
+</section>
+<section id="what-compliance-means" class="level3">
+<h3 class="anchored" data-anchor-id="what-compliance-means">What “Compliance” Means</h3>
+<p>A landlord <strong>complies</strong> when its chosen action matches the Hub’s recommended action:</p>
+<div class="sourceCode" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>complied_i <span class="op">=</span> (landlord_action_i <span class="op">==</span> hub_recommendation_i)</span></code><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></pre></div>
+<p>This is a strict match (same discrete action index). We could also consider a “soft compliance” measure (e.g., landlord chose a hike when Hub recommended a hike, even if different magnitude), but strict matching is cleaner for the primary analysis.</p>
+<p>The <strong>compliance rate</strong> for an episode is:</p>
+<pre><code>compliance_rate = total_compliances / (num_landlords × num_steps)</code></pre>
+<p>This is a key output metric. High compliance + high prices = evidence of hub-and-spoke collusion. Low compliance = the Hub mechanism fails to coordinate, supporting H0.</p>
+<hr>
+</section>
+</section>
+<section id="implementation-plan" class="level2">
+<h2 class="anchored" data-anchor-id="implementation-plan">Implementation Plan</h2>
+<section id="phase-1-hub-and-spoke-environment-and-agents" class="level3">
+<h3 class="anchored" data-anchor-id="phase-1-hub-and-spoke-environment-and-agents">Phase 1: Hub-and-Spoke Environment and Agents</h3>
+<p><strong>Goal:</strong> Build the two-level MARL infrastructure.</p>
+<section id="hubspokehousingmarketenv" class="level4">
+<h4 class="anchored" data-anchor-id="hubspokehousingmarketenv">1.1 <code>HubSpokeHousingMarketEnv</code></h4>
+<p>A new PettingZoo <code>ParallelEnv</code> that wraps the same <code>PhysicsEngine</code> but adds the Hub as an additional agent in the step loop.</p>
+<p><strong>Key implementation details:</strong> - Agent list: <code>["hub"] + ["landlord_0", ..., "landlord_N"]</code> - The Hub is <strong>not</strong> a PettingZoo agent in the traditional sense — it acts at a different level. Implementation options: - <strong>Option A:</strong> Make the Hub a regular PettingZoo agent with a different obs/action space. Simpler integration with SuperSuit/SB3 but the Hub gets “stepped” like a landlord. - <strong>Option B (Recommended):</strong> The Hub is an <strong>external policy</strong> that the env calls internally. The PettingZoo env only exposes landlord agents. The Hub’s forward pass happens inside the env’s <code>step()</code> method before landlord observations are built. This is cleaner because: - The existing IPPO training machinery works unchanged for the landlord level - The Hub is trained separately with its own training loop - The env simply takes a <code>hub_policy</code> at construction time and calls it each step</p>
+<p><strong>Recommended approach (Option B):</strong></p>
+<div class="sourceCode" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> HubSpokeHousingMarketEnv(ParallelEnv):</span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""Two-level env: Hub recommends, landlords decide."""</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> <span class="fu">__init__</span>(<span class="va">self</span>, config, hub_policy<span class="op">=</span><span class="va">None</span>):</span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>        <span class="co"># hub_policy: a callable(obs) -&gt; actions, or None (no Hub = Control)</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>        <span class="co"># When hub_policy is None, landlord obs dim 5 is always 0.5 (Hold)</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>._hub_policy <span class="op">=</span> hub_policy</span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>        ...</span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> step(<span class="va">self</span>, landlord_actions):</span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>        <span class="co"># 1. Build Hub obs from current market state</span></span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>        <span class="co"># 2. Get Hub recs: self._hub_policy(hub_obs)</span></span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>        <span class="co"># 3. Inject recs into landlord obs for NEXT step</span></span>
+<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a>        <span class="co"># 4. Apply landlord_actions (NOT hub recs) to prices</span></span>
+<span id="cb12-15"><a href="#cb12-15" aria-hidden="true" tabindex="-1"></a>        <span class="co"># 5. Run PhysicsEngine</span></span>
+<span id="cb12-16"><a href="#cb12-16" aria-hidden="true" tabindex="-1"></a>        <span class="co"># 6. Compute rewards</span></span>
+<span id="cb12-17"><a href="#cb12-17" aria-hidden="true" tabindex="-1"></a>        ...</span></code><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></pre></div>
+<p>This way the env looks like a standard multi-agent env to the landlord training code, and the Hub is trained in a separate loop where the env is wrapped to expose the Hub’s interface.</p>
+</section>
+<section id="hubagent" class="level4">
+<h4 class="anchored" data-anchor-id="hubagent">1.2 <code>HubAgent</code></h4>
+<p>Wrapper class for the Hub’s PPO policy, analogous to <code>RLAgent</code>:</p>
+<div class="sourceCode" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> HubAgent:</span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""Centralized pricing recommendation agent."""</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> <span class="fu">__init__</span>(<span class="va">self</span>, model_path, num_landlords, ...):</span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>._model <span class="op">=</span> PPO.load(model_path)</span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>._num_landlords <span class="op">=</span> num_landlords</span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> recommend(<span class="va">self</span>, hub_obs) <span class="op">-&gt;</span> np.ndarray:</span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>        <span class="co">"""Return array of N recommended actions."""</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>        action, _ <span class="op">=</span> <span class="va">self</span>._model.predict(hub_obs, deterministic<span class="op">=</span><span class="va">True</span>)</span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> action  <span class="co"># shape: (num_landlords,)</span></span></code><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></pre></div>
+</section>
+<section id="hub-training-wrapper" class="level4">
+<h4 class="anchored" data-anchor-id="hub-training-wrapper">1.3 Hub Training Wrapper</h4>
+<p>For training the Hub, we need a <strong>Gymnasium env that exposes the Hub’s interface</strong>:</p>
+<div class="sourceCode" id="cb14"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> HubTrainingEnv(gymnasium.Env):</span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""Single-agent env for training the Hub policy.</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a><span class="co">    Wraps HubSpokeHousingMarketEnv but:</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="co">    - Observation = Hub's full-market observation</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a><span class="co">    - Action = Hub's N recommendations</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a><span class="co">    - Reward = Hub's compliance-weighted profit reward</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a><span class="co">    - Landlord policies are frozen and run internally</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a><span class="co">    """</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> <span class="fu">__init__</span>(<span class="va">self</span>, config, frozen_landlord_policies):</span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.observation_space <span class="op">=</span> Box(<span class="dv">4</span><span class="op">*</span>N <span class="op">+</span> <span class="dv">3</span>)</span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.action_space <span class="op">=</span> MultiDiscrete([<span class="dv">5</span>]<span class="op">*</span>N)</span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a>        ...</span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> step(<span class="va">self</span>, hub_action):</span>
+<span id="cb14-17"><a href="#cb14-17" aria-hidden="true" tabindex="-1"></a>        <span class="co"># 1. Inject hub_action as recommendations</span></span>
+<span id="cb14-18"><a href="#cb14-18" aria-hidden="true" tabindex="-1"></a>        <span class="co"># 2. Build landlord obs (including the rec)</span></span>
+<span id="cb14-19"><a href="#cb14-19" aria-hidden="true" tabindex="-1"></a>        <span class="co"># 3. Run frozen landlord policies to get their actions</span></span>
+<span id="cb14-20"><a href="#cb14-20" aria-hidden="true" tabindex="-1"></a>        <span class="co"># 4. Apply landlord actions to PhysicsEngine</span></span>
+<span id="cb14-21"><a href="#cb14-21" aria-hidden="true" tabindex="-1"></a>        <span class="co"># 5. Compute hub_reward = Σ(profit_i × compliance_i)</span></span>
+<span id="cb14-22"><a href="#cb14-22" aria-hidden="true" tabindex="-1"></a>        ...</span></code><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></pre></div>
+</section>
+</section>
+<section id="phase-2-two-level-training-script" class="level3">
+<h3 class="anchored" data-anchor-id="phase-2-two-level-training-script">Phase 2: Two-Level Training Script</h3>
+<p><strong>Goal:</strong> Implement the alternating optimization loop.</p>
+<section id="scriptstrain_two_level.py" class="level4">
+<h4 class="anchored" data-anchor-id="scriptstrain_two_level.py"><code>scripts/train_two_level.py</code></h4>
+<pre><code>Usage:
+  uv run python scripts/train_two_level.py \
+    --outer-epochs 15 \
+    --landlord-steps 100000 \
+    --hub-steps 100000 \
+    [--all-shared-simulation-flags]</code></pre>
+<p>The script: 1. Initializes random landlord policies (shared-parameter IPPO, same as Control) 2. Initializes random Hub policy 3. For each outer epoch: a. Freezes Hub, trains landlords for <code>--landlord-steps</code> against the fixed Hub b. Freezes landlords, trains Hub for <code>--hub-steps</code> against the fixed landlords c.&nbsp;Logs telemetry: compliance rate, mean prices, Hub reward, landlord rewards 4. Saves both Hub and landlord models</p>
+<p><strong>Convergence criteria:</strong> - Landlord policies have stabilized (reward variance &lt; threshold) - Hub compliance rate has stabilized (not trending up or down) - Price levels have stabilized (coefficient of variation &lt; threshold)</p>
+</section>
+</section>
+<section id="phase-3-experimental-protocol" class="level3">
+<h3 class="anchored" data-anchor-id="phase-3-experimental-protocol">Phase 3: Experimental Protocol</h3>
+<section id="three-phase-experiment" class="level4">
+<h4 class="anchored" data-anchor-id="three-phase-experiment">3.1 Three-Phase Experiment</h4>
+<p><strong>Phase A — Calibration:</strong> - Run <code>OccupancyRuleAgent</code> simulations to verify realistic churn and vacancy rates - Validate: vacancy rate 5–10%, monthly churn ~8%, rent burden distributions plausible - Already partially done via <code>sanity_check.py</code> — extend with additional validation - Document calibration results as a baseline</p>
+<p><strong>Phase B — Training (≥1M timesteps per level):</strong> - <strong>Control:</strong> Train IPPO agents (independent PPO, partial information, <strong>no Hub recommendation in obs</strong>). Already implemented — this is the existing <code>train_ippo.py</code> pipeline with <code>HousingMarketEnv</code>. - <strong>Treatment:</strong> Train two-level system (Hub + landlords with rec in obs) via alternating optimization. New <code>train_two_level.py</code>. - Both use identical PhysicsEngine / tenant parameters — the only difference is whether landlords see a Hub recommendation - Monitor convergence via TensorBoard (extend <code>EconTelemetryCallback</code> for Hub-specific metrics)</p>
+<p><strong>Phase C — Evaluation (50 episodes × 120 months):</strong> - New script: <code>scripts/run_experiment.py</code> - For each of 50 episodes (same seeds across conditions): - <strong>Control run:</strong> trained IPPO landlords, <code>HousingMarketEnv</code>, no Hub - <strong>Treatment run:</strong> trained Hub + trained landlords, <code>HubSpokeHousingMarketEnv</code> - Outputs: pooled CSV panel dataset for regression analysis</p>
+</section>
+<section id="panel-dataset-schema" class="level4">
+<h4 class="anchored" data-anchor-id="panel-dataset-schema">3.2 Panel Dataset Schema</h4>
+<p>Unit of analysis = <strong>Landlord-Month</strong>:</p>
+<table class="table">
+<thead>
+<tr class="header">
+<th>Column</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>episode_id</code></td>
+<td>Episode identifier (1–50)</td>
+</tr>
+<tr class="even">
+<td><code>timestep</code></td>
+<td>Month within episode (0–119)</td>
+</tr>
+<tr class="odd">
+<td><code>landlord_id</code></td>
+<td>Landlord identifier</td>
+</tr>
+<tr class="even">
+<td><code>condition</code></td>
+<td>“control” or “treatment”</td>
+</tr>
+<tr class="odd">
+<td><code>price</code></td>
+<td>Actual listed rent price</td>
+</tr>
+<tr class="even">
+<td><code>hub_recommended_price</code></td>
+<td>Hub’s recommended price (NaN for control)</td>
+</tr>
+<tr class="odd">
+<td><code>complied</code></td>
+<td>Boolean: did landlord follow the rec? (NaN for control)</td>
+</tr>
+<tr class="even">
+<td><code>occupancy</code></td>
+<td>Occupancy rate</td>
+</tr>
+<tr class="odd">
+<td><code>revenue</code></td>
+<td>Monthly revenue</td>
+</tr>
+<tr class="even">
+<td><code>vacancy_rate</code></td>
+<td>Market-wide vacancy</td>
+</tr>
+<tr class="odd">
+<td><code>hub_algorithm</code></td>
+<td>Binary: 1 if Treatment, 0 if Control</td>
+</tr>
+<tr class="even">
+<td><code>moves</code></td>
+<td>Number of tenant moves this month</td>
+</tr>
+<tr class="odd">
+<td><code>expiry_risk</code></td>
+<td>Fraction of tenants with expiring leases</td>
+</tr>
+</tbody>
+</table>
+<p>Fixed Effects regression:</p>
+<pre><code>Price_it = β₀ + β₁·HubAlgorithm_t + γ·X_it + α_i + ε_it</code></pre>
+<p>A statistically significant positive β₁ provides evidence of algorithmic collusion.</p>
+</section>
+</section>
+<section id="phase-4-scale-and-calibration" class="level3">
+<h3 class="anchored" data-anchor-id="phase-4-scale-and-calibration">Phase 4: Scale and Calibration</h3>
+<section id="scale-to-10000-tenants" class="level4">
+<h4 class="anchored" data-anchor-id="scale-to-10000-tenants">4.1 Scale to 10,000 Tenants</h4>
+<p>The topic proposal specifies 10,000 tenants. The <code>PhysicsEngine</code> is already vectorized NumPy, so this should work without architectural changes.</p>
+<p><strong>Performance considerations:</strong> - Tenant CSV at 10k × 120 steps = 1.2M rows per episode × 50 episodes = 60M rows - Aggregate tenant data to landlord-level at export time (the regression uses landlord-month) - Write detailed tenant snapshots only for welfare analysis (e.g., first/last step, or every 12th step) - Consider Parquet format for large-scale runs</p>
+</section>
+<section id="census-pums-income-calibration" class="level4">
+<h4 class="anchored" data-anchor-id="census-pums-income-calibration">4.2 Census PUMS Income Calibration</h4>
+<p>Replace the synthetic log-normal income distribution with empirical moments from 2024 U.S. Census PUMS: - Download PUMS microdata for renter households - Fit a log-normal (or mixture) to the observed distribution - Update <code>SimulationConfig</code> defaults for <code>avg_yearly_income</code> and <code>income_log_sigma</code> - Optionally: use the empirical CDF directly for tenant initialization</p>
+</section>
+<section id="zori-rent-calibration" class="level4">
+<h4 class="anchored" data-anchor-id="zori-rent-calibration">4.3 ZORI Rent Calibration</h4>
+<p>Benchmark <code>initial_rent</code> and <code>marginal_cost</code> against Zillow Observed Rent Index: - Use ZORI to set realistic starting rent levels - Calibrate <code>marginal_cost</code> as a fraction of market rent (~40–50% based on NMHC operating expense ratios)</p>
+</section>
+</section>
+<section id="phase-5-analysis-and-metrics" class="level3">
+<h3 class="anchored" data-anchor-id="phase-5-analysis-and-metrics">Phase 5: Analysis and Metrics</h3>
+<section id="new-metrics" class="level4">
+<h4 class="anchored" data-anchor-id="new-metrics">5.1 New Metrics</h4>
+<p>Add to <code>src/analysis/metrics.py</code>:</p>
+<ul>
+<li><strong>Lerner Index:</strong> <code>L = (P - MC) / P</code> — 0 = competitive, approaches 1 = monopoly</li>
+<li><strong>Compliance rate:</strong> fraction of (landlord, timestep) pairs where landlord followed Hub rec</li>
+<li><strong>Compliance-conditioned price analysis:</strong> average price when complying vs.&nbsp;defecting</li>
+<li><strong>Welfare loss:</strong> consumer surplus difference between Control and Treatment</li>
+<li><strong>Price premium:</strong> <code>(mean_treatment_price - mean_control_price) / mean_control_price</code></li>
+<li><strong>Defection profit:</strong> was defecting more profitable than following in each instance?</li>
+</ul>
+</section>
+<section id="statistical-analysis-script" class="level4">
+<h4 class="anchored" data-anchor-id="statistical-analysis-script">5.2 Statistical Analysis Script</h4>
+<p><code>scripts/statistical_analysis.py</code>: - Load panel datasets from Control and Treatment evaluation runs - Run Fixed Effects regression via <code>linearmodels</code> or <code>statsmodels</code> - Compute β₁ coefficient, p-value, confidence intervals - Robustness checks: clustered standard errors, different FE specs - Output: regression tables in LaTeX format</p>
+</section>
+<section id="extended-plots" class="level4">
+<h4 class="anchored" data-anchor-id="extended-plots">5.3 Extended Plots</h4>
+<p>Add to <code>src/analysis/plots.py</code>:</p>
+<ul>
+<li><strong>Control vs Treatment price trajectory overlay</strong> — most important visual</li>
+<li><strong>Compliance rate over time</strong> — does following increase as training converges?</li>
+<li><strong>Lerner Index comparison</strong> (box plots or time series)</li>
+<li><strong>Welfare loss over time</strong> (consumer surplus gap)</li>
+<li><strong>Treatment effect distribution</strong> across episodes (histogram of price premiums)</li>
+<li><strong>Defection analysis</strong> — when landlords deviate, what do they choose and what happens?</li>
+</ul>
+</section>
+</section>
+<section id="phase-6-robustness-and-extensions" class="level3">
+<h3 class="anchored" data-anchor-id="phase-6-robustness-and-extensions">Phase 6: Robustness and Extensions</h3>
+<section id="mixed-market-scenarios-partial-hub-adoption" class="level4">
+<h4 class="anchored" data-anchor-id="mixed-market-scenarios-partial-hub-adoption">6.1 Mixed-Market Scenarios (Partial Hub Adoption)</h4>
+<p>What happens when <em>some</em> landlords subscribe to the Hub and others don’t? - Run scenarios with 2/5, 3/5, 4/5 Hub adoption rates - Non-subscribers act as independent IPPO agents (no rec in obs) - Tests whether partial adoption is sufficient for supra-competitive pricing - This directly mirrors real markets where not all firms use the same platform</p>
+</section>
+<section id="hub-reward-variant-option-b" class="level4">
+<h4 class="anchored" data-anchor-id="hub-reward-variant-option-b">6.2 Hub Reward Variant (Option B)</h4>
+<p>As a robustness check, test an alternative Hub reward:</p>
+<pre><code>hub_reward_B = α × Σ(profit_i × compliance_i) + (1-α) × compliance_rate × bonus</code></pre>
+<p>Where the Hub also gets a bonus proportional to overall compliance rate, independent of profit magnitude. This models a Hub that values market share (subscription count) in addition to subscriber profitability.</p>
+</section>
+<section id="sensitivity-analysis" class="level4">
+<h4 class="anchored" data-anchor-id="sensitivity-analysis">6.3 Sensitivity Analysis</h4>
+<p>Sweep key parameters: - Number of landlords (3, 5, 10) — does concentration matter? - Excess supply ratio (0%, 5%, 15%) — does market tightness amplify collusion? - Switching cost (low, medium, high) — does tenant lock-in enable exploitation? - Logit temperature — does tenant rationality affect outcomes?</p>
+<p>The existing <code>sweep_modal.py</code> infrastructure can be adapted.</p>
+<hr>
+</section>
+</section>
+</section>
+<section id="detailed-action-items-and-priority" class="level2">
+<h2 class="anchored" data-anchor-id="detailed-action-items-and-priority">Detailed Action Items and Priority</h2>
+<section id="p0-critical-path-must-have-for-paper" class="level3">
+<h3 class="anchored" data-anchor-id="p0-critical-path-must-have-for-paper">P0 — Critical Path (Must Have for Paper)</h3>
+<table class="table">
+<colgroup>
+<col style="width: 10%">
+<col style="width: 20%">
+<col style="width: 26%">
+<col style="width: 43%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>#</th>
+<th>Task</th>
+<th>Effort</th>
+<th>Dependencies</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1</td>
+<td>Implement <code>HubSpokeHousingMarketEnv</code> (two-level PettingZoo env with Hub as external policy)</td>
+<td>Large</td>
+<td>None</td>
+</tr>
+<tr class="even">
+<td>2</td>
+<td>Implement <code>HubTrainingEnv</code> (Gymnasium wrapper exposing Hub’s single-agent interface)</td>
+<td>Medium</td>
+<td>#1</td>
+</tr>
+<tr class="odd">
+<td>3</td>
+<td>Implement <code>HubAgent</code> wrapper class</td>
+<td>Small</td>
+<td>None</td>
+</tr>
+<tr class="even">
+<td>4</td>
+<td>Implement <code>scripts/train_two_level.py</code> (alternating optimization loop)</td>
+<td>Large</td>
+<td>#1, #2, #3</td>
+</tr>
+<tr class="odd">
+<td>5</td>
+<td>Extend <code>EconTelemetryCallback</code> for Hub metrics (compliance rate, Hub reward, rec distribution)</td>
+<td>Small</td>
+<td>#1</td>
+</tr>
+<tr class="even">
+<td>6</td>
+<td>Train Control agents (IPPO, existing pipeline) to convergence</td>
+<td>Compute</td>
+<td>Existing infra</td>
+</tr>
+<tr class="odd">
+<td>7</td>
+<td>Train Treatment system (Hub + landlords, two-level) to convergence</td>
+<td>Compute</td>
+<td>#4</td>
+</tr>
+<tr class="even">
+<td>8</td>
+<td>Implement <code>scripts/run_experiment.py</code> (50-episode paired evaluation)</td>
+<td>Medium</td>
+<td>#1, #3</td>
+</tr>
+<tr class="odd">
+<td>9</td>
+<td>Implement panel regression analysis (<code>scripts/statistical_analysis.py</code>)</td>
+<td>Medium</td>
+<td>#8</td>
+</tr>
+<tr class="even">
+<td>10</td>
+<td>Add Control vs Treatment comparison plots + compliance plots</td>
+<td>Small</td>
+<td>#8</td>
+</tr>
+<tr class="odd">
+<td>11</td>
+<td>Add Hub/compliance support to <code>scripts/collect_data.py</code></td>
+<td>Small</td>
+<td>#1, #3</td>
+</tr>
+<tr class="even">
+<td>12</td>
+<td>Write tests for <code>HubSpokeHousingMarketEnv</code>, <code>HubTrainingEnv</code>, <code>HubAgent</code></td>
+<td>Medium</td>
+<td>#1, #2, #3</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="p1-important-strengthens-paper" class="level3">
+<h3 class="anchored" data-anchor-id="p1-important-strengthens-paper">P1 — Important (Strengthens Paper)</h3>
+<table class="table">
+<colgroup>
+<col style="width: 10%">
+<col style="width: 20%">
+<col style="width: 26%">
+<col style="width: 43%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>#</th>
+<th>Task</th>
+<th>Effort</th>
+<th>Dependencies</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>13</td>
+<td>Scale to 10,000 tenants + performance profiling</td>
+<td>Medium</td>
+<td>None</td>
+</tr>
+<tr class="even">
+<td>14</td>
+<td>Census PUMS income calibration</td>
+<td>Medium</td>
+<td>None</td>
+</tr>
+<tr class="odd">
+<td>15</td>
+<td>ZORI rent calibration</td>
+<td>Small</td>
+<td>None</td>
+</tr>
+<tr class="even">
+<td>16</td>
+<td>Lerner Index + welfare loss + defection profit metrics</td>
+<td>Small</td>
+<td>#8</td>
+</tr>
+<tr class="odd">
+<td>17</td>
+<td>Sensitivity sweeps (landlords, supply, switching cost)</td>
+<td>Medium</td>
+<td>#8</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="p2-nice-to-have-extensions" class="level3">
+<h3 class="anchored" data-anchor-id="p2-nice-to-have-extensions">P2 — Nice to Have (Extensions)</h3>
+<table class="table">
+<colgroup>
+<col style="width: 10%">
+<col style="width: 20%">
+<col style="width: 26%">
+<col style="width: 43%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>#</th>
+<th>Task</th>
+<th>Effort</th>
+<th>Dependencies</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>18</td>
+<td>Mixed-market scenarios (partial Hub adoption, some landlords unsubscribed)</td>
+<td>Medium</td>
+<td>#8</td>
+</tr>
+<tr class="even">
+<td>19</td>
+<td>Hub reward Option B robustness check</td>
+<td>Small</td>
+<td>#4</td>
+</tr>
+<tr class="odd">
+<td>20</td>
+<td>LaTeX regression table export</td>
+<td>Small</td>
+<td>#9</td>
+</tr>
+</tbody>
+</table>
+<hr>
+</section>
+</section>
+<section id="key-design-principles" class="level2">
+<h2 class="anchored" data-anchor-id="key-design-principles">Key Design Principles</h2>
+<ol type="1">
+<li><p><strong>The Hub recommends; landlords decide.</strong> This is the fundamental architectural choice. The Hub cannot force prices — it can only make suggestions. Whether landlords follow is emergent learned behavior, not a mechanism parameter.</p></li>
+<li><p><strong>Isolate the treatment variable.</strong> The <em>only</em> difference between Control and Treatment is the presence of the Hub recommendation in the landlord’s observation space (dim 5). Same physics engine, same landlord reward function, same action space. This ensures β₁ captures the causal effect of the Hub mechanism.</p></li>
+<li><p><strong>Compliance is the key signal.</strong> High prices alone don’t prove collusion — the market might just converge to high prices independently. The smoking gun is high prices <em>plus</em> high compliance — landlords following Hub recommendations that are collectively supra-competitive.</p></li>
+<li><p><strong>Alternating optimization for stability.</strong> Co-training the Hub and landlords simultaneously leads to non-stationary environments. Alternating freezing (Zheng et al.&nbsp;2022) gives each level a stable target to learn against.</p></li>
+<li><p><strong>Statistical rigor.</strong> 50 paired episodes with Fixed Effects regression, not eyeballing one trajectory. The experimental protocol must produce data that supports formal hypothesis testing with proper standard errors.</p></li>
+</ol>
+<hr>
+</section>
+<section id="file-structure-newmodified" class="level2">
+<h2 class="anchored" data-anchor-id="file-structure-newmodified">File Structure (New/Modified)</h2>
+<pre><code>src/
+  agents/
+    hub_agent.py                  ← NEW: Hub agent wrapper (recommend() interface)
+  environment/
+    hub_spoke_env.py              ← NEW: Two-level PettingZoo env (landlords as agents, Hub as external policy)
+    hub_training_env.py           ← NEW: Gymnasium wrapper for Hub-level training (landlords frozen internally)
+  analysis/
+    metrics.py                    ← MODIFY: add Lerner Index, compliance metrics, welfare loss, defection analysis
+    plots.py                      ← MODIFY: add comparison plots, compliance plots
+    statistical.py                ← NEW: panel regression, hypothesis testing
+
+scripts/
+  train_two_level.py              ← NEW: alternating optimization training loop
+  run_experiment.py               ← NEW: 50-episode paired evaluation for both conditions
+  statistical_analysis.py         ← NEW: regression analysis + table export
+  collect_data.py                 ← MODIFY: add Hub model support, compliance logging
+
+tests/
+  test_hub_spoke_env.py           ← NEW: two-level environment tests
+  test_hub_training_env.py        ← NEW: Hub training wrapper tests
+  test_hub_agent.py               ← NEW: Hub agent tests</code></pre>
+<hr>
+</section>
+<section id="timeline-recommendation" class="level2">
+<h2 class="anchored" data-anchor-id="timeline-recommendation">Timeline Recommendation</h2>
+<ol type="1">
+<li><strong>Two-level infrastructure</strong> (#1–#5, #12) — build and test the Hub-and-Spoke env, training wrapper, and Hub agent</li>
+<li><strong>Training runs</strong> (#6–#7) — computationally expensive, start early once infrastructure is solid</li>
+<li><strong>Evaluation pipeline</strong> (#8, #11) — collect the 50-episode panel data</li>
+<li><strong>Statistical analysis</strong> (#9–#10, #16) — the actual paper results</li>
+<li><strong>Calibration</strong> (#13–#15) — strengthens external validity</li>
+<li><strong>Robustness</strong> (#17–#20) — addresses reviewer concerns</li>
+</ol>
+<hr>
+</section>
+<section id="open-questions-risks" class="level2">
+<h2 class="anchored" data-anchor-id="open-questions-risks">Open Questions / Risks</h2>
+<ol type="1">
+<li><p><strong>Two-level training stability:</strong> Alternating optimization can oscillate if the phases are too short or the learning rates are mismatched. May need to experiment with phase lengths, learning rate schedules, or entropy bonuses to stabilize.</p></li>
+<li><p><strong>Hub observation space scales with N:</strong> At <code>4*N + 3</code>, the Hub’s obs grows linearly with landlord count. For N=5 this is fine (23 dims), but for N=20+ we may need attention-based architectures or mean-field approximations.</p></li>
+<li><p><strong>Compliance incentive balance:</strong> If the Hub reward weights compliance too heavily, it might learn to recommend whatever landlords already want to do (trivial compliance). If it weights profit too heavily, it might recommend monopoly prices that landlords ignore. The <code>profit × compliance</code> product should balance this, but it needs empirical validation.</p></li>
+<li><p><strong>Landlord obs dim change:</strong> Treatment landlords have 6-dim obs vs Control’s 5-dim obs. This means the Treatment landlord policies are not directly comparable to Control policies at the weight level. Comparison must be at the <em>outcome</em> level (prices, welfare, etc.), not the policy level. This is fine for the regression analysis but worth noting.</p></li>
+<li><p><strong>Compute budget:</strong> Two-level training is ~2× the compute of standard IPPO (training both levels). With the Modal sweep infrastructure this should be manageable, but training time estimates should account for the alternating loop.</p></li>
+</ol>
+</section>
+</section>
+
+</main>
+<!-- /main column -->
+<script id="quarto-html-after-body" type="application/javascript">
+window.document.addEventListener("DOMContentLoaded", function (event) {
+  const toggleBodyColorMode = (bsSheetEl) => {
+    const mode = bsSheetEl.getAttribute("data-mode");
+    const bodyEl = window.document.querySelector("body");
+    if (mode === "dark") {
+      bodyEl.classList.add("quarto-dark");
+      bodyEl.classList.remove("quarto-light");
+    } else {
+      bodyEl.classList.add("quarto-light");
+      bodyEl.classList.remove("quarto-dark");
+    }
+  }
+  const toggleBodyColorPrimary = () => {
+    const bsSheetEl = window.document.querySelector("link#quarto-bootstrap");
+    if (bsSheetEl) {
+      toggleBodyColorMode(bsSheetEl);
+    }
+  }
+  toggleBodyColorPrimary();  
+  const icon = "";
+  const anchorJS = new window.AnchorJS();
+  anchorJS.options = {
+    placement: 'right',
+    icon: icon
+  };
+  anchorJS.add('.anchored');
+  const isCodeAnnotation = (el) => {
+    for (const clz of el.classList) {
+      if (clz.startsWith('code-annotation-')) {                     
+        return true;
+      }
+    }
+    return false;
+  }
+  const clipboard = new window.ClipboardJS('.code-copy-button', {
+    text: function(trigger) {
+      const codeEl = trigger.previousElementSibling.cloneNode(true);
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+  });
+  clipboard.on('success', function(e) {
+    // button target
+    const button = e.trigger;
+    // don't keep focus
+    button.blur();
+    // flash "checked"
+    button.classList.add('code-copy-button-checked');
+    var currentTitle = button.getAttribute("title");
+    button.setAttribute("title", "Copied!");
+    let tooltip;
+    if (window.bootstrap) {
+      button.setAttribute("data-bs-toggle", "tooltip");
+      button.setAttribute("data-bs-placement", "left");
+      button.setAttribute("data-bs-title", "Copied!");
+      tooltip = new bootstrap.Tooltip(button, 
+        { trigger: "manual", 
+          customClass: "code-copy-button-tooltip",
+          offset: [0, -8]});
+      tooltip.show();    
+    }
+    setTimeout(function() {
+      if (tooltip) {
+        tooltip.hide();
+        button.removeAttribute("data-bs-title");
+        button.removeAttribute("data-bs-toggle");
+        button.removeAttribute("data-bs-placement");
+      }
+      button.setAttribute("title", currentTitle);
+      button.classList.remove('code-copy-button-checked');
+    }, 1000);
+    // clear code selection
+    e.clearSelection();
+  });
+  function tippyHover(el, contentFn) {
+    const config = {
+      allowHTML: true,
+      content: contentFn,
+      maxWidth: 500,
+      delay: 100,
+      arrow: false,
+      appendTo: function(el) {
+          return el.parentElement;
+      },
+      interactive: true,
+      interactiveBorder: 10,
+      theme: 'quarto',
+      placement: 'bottom-start'
+    };
+    window.tippy(el, config); 
+  }
+  const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+  for (var i=0; i<noterefs.length; i++) {
+    const ref = noterefs[i];
+    tippyHover(ref, function() {
+      // use id or data attribute instead here
+      let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+      try { href = new URL(href).hash; } catch {}
+      const id = href.replace(/^#\/?/, "");
+      const note = window.document.getElementById(id);
+      return note.innerHTML;
+    });
+  }
+      let selectedAnnoteEl;
+      const selectorForAnnotation = ( cell, annotation) => {
+        let cellAttr = 'data-code-cell="' + cell + '"';
+        let lineAttr = 'data-code-annotation="' +  annotation + '"';
+        const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+        return selector;
+      }
+      const selectCodeLines = (annoteEl) => {
+        const doc = window.document;
+        const targetCell = annoteEl.getAttribute("data-target-cell");
+        const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+        const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+        const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+        const lineIds = lines.map((line) => {
+          return targetCell + "-" + line;
+        })
+        let top = null;
+        let height = null;
+        let parent = null;
+        if (lineIds.length > 0) {
+            //compute the position of the single el (top and bottom and make a div)
+            const el = window.document.getElementById(lineIds[0]);
+            top = el.offsetTop;
+            height = el.offsetHeight;
+            parent = el.parentElement.parentElement;
+          if (lineIds.length > 1) {
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+            height = bottom - top;
+          }
+          if (top !== null && height !== null && parent !== null) {
+            // cook up a div (if necessary) and position it 
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            div.style.top = top - 2 + "px";
+            div.style.height = height + 4 + "px";
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            gutterDiv.style.top = top - 2 + "px";
+            gutterDiv.style.height = height + 4 + "px";
+          }
+          selectedAnnoteEl = annoteEl;
+        }
+      };
+      const unselectCodeLines = () => {
+        const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+        elementsIds.forEach((elId) => {
+          const div = window.document.getElementById(elId);
+          if (div) {
+            div.remove();
+          }
+        });
+        selectedAnnoteEl = undefined;
+      };
+      // Attach click handler to the DT
+      const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+      for (const annoteDlNode of annoteDls) {
+        annoteDlNode.addEventListener('click', (event) => {
+          const clickedEl = event.target;
+          if (clickedEl !== selectedAnnoteEl) {
+            unselectCodeLines();
+            const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+            if (activeEl) {
+              activeEl.classList.remove('code-annotation-active');
+            }
+            selectCodeLines(clickedEl);
+            clickedEl.classList.add('code-annotation-active');
+          } else {
+            // Unselect the line
+            unselectCodeLines();
+            clickedEl.classList.remove('code-annotation-active');
+          }
+        });
+      }
+  const findCites = (el) => {
+    const parentEl = el.parentElement;
+    if (parentEl) {
+      const cites = parentEl.dataset.cites;
+      if (cites) {
+        return {
+          el,
+          cites: cites.split(' ')
+        };
+      } else {
+        return findCites(el.parentElement)
+      }
+    } else {
+      return undefined;
+    }
+  };
+  var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+  for (var i=0; i<bibliorefs.length; i++) {
+    const ref = bibliorefs[i];
+    const citeInfo = findCites(ref);
+    if (citeInfo) {
+      tippyHover(citeInfo.el, function() {
+        var popup = window.document.createElement('div');
+        citeInfo.cites.forEach(function(cite) {
+          var citeDiv = window.document.createElement('div');
+          citeDiv.classList.add('hanging-indent');
+          citeDiv.classList.add('csl-entry');
+          var biblioDiv = window.document.getElementById('ref-' + cite);
+          if (biblioDiv) {
+            citeDiv.innerHTML = biblioDiv.innerHTML;
+          }
+          popup.appendChild(citeDiv);
+        });
+        return popup.innerHTML;
+      });
+    }
+  }
+});
+</script>
+</div> <!-- /content -->
+
+
+
+</body></html>

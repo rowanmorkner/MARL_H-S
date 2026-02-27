@@ -9,6 +9,8 @@ to provide extra observation data that isn't part of the base act() signature.
 from __future__ import annotations
 
 import numpy as np
+# REVIEW(perf): Module-level import forces PyTorch to load on any `from src.agents import ...`.
+# Move to __init__ body or use lazy import to avoid ~2s startup penalty for non-RL code paths.
 from stable_baselines3 import PPO
 
 from .base import BaseAgent
@@ -29,7 +31,7 @@ class RLAgent(BaseAgent):
 
   # Override __slots__ — need extra attrs beyond BaseAgent
   __slots__ = (
-    "_model", "_num_tenants", "_num_landlords", "_price_ceiling",
+    "_model", "_num_tenants", "_num_landlords",
     "_last_expiry_risk", "_last_market_mean_price", "_deterministic",
   )
 
@@ -57,11 +59,13 @@ class RLAgent(BaseAgent):
                      from the policy distribution (keeps exploration).
     """
     super().__init__(landlord_id, initial_price, price_ceiling=price_ceiling)
-    self._model = PPO.load(model_path)
+    self._model = PPO.load(model_path, device="cpu")
     self._num_tenants = num_tenants
     self._num_landlords = num_landlords
-    self._price_ceiling = price_ceiling
     self._deterministic = deterministic
+    # REVIEW(zen): Temporal coupling — set_market_state() MUST be called before act() each step,
+    # but nothing enforces this. Stale defaults silently produce wrong observations.
+    # Consider requiring these as act() parameters or using a sentinel to detect stale state.
     # These are set externally before act() via set_market_state()
     self._last_expiry_risk: float = 0.0
     self._last_market_mean_price: float = initial_price
@@ -104,7 +108,7 @@ class RLAgent(BaseAgent):
     Returns:
       Action index (0-4) representing price adjustment.
     """
-    fair_share = 1.0 / self._num_landlords
+    fair_share = 1.0 / self._num_landlords  # REVIEW(perf): Constant — cache in __init__. Also no guard for num_landlords=0.
 
     obs = np.array([
       occupancy / fair_share,                                # my_occupancy relative to fair share

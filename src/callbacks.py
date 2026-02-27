@@ -17,9 +17,7 @@ Usage:
 """
 
 from collections import deque
-from pathlib import Path
-from typing import Optional
-
+# REVIEW(zen): Path and Optional are imported but never used — remove dead imports.
 import numpy as np
 from stable_baselines3.common.callbacks import BaseCallback
 
@@ -99,6 +97,8 @@ class EconTelemetryCallback(BaseCallback):
 
         # Competitive baseline and monopoly proxy for collusion index
         self._marginal_cost = sim_config.marginal_cost
+        # REVIEW(zen): Accessing private attributes (_price_ceiling, _prices, _last_result)
+        # couples this callback tightly to HousingMarketEnv internals. Add public accessors.
         self._price_ceiling = self._housing_env._price_ceiling
 
         # Rolling window for reward smoothing (last 100 steps)
@@ -118,9 +118,14 @@ class EconTelemetryCallback(BaseCallback):
         price_std = float(np.std(prices))
 
         # Collusion index: 0 = competitive (marginal cost), 1 = monopoly (ceiling)
-        price_range = self._price_ceiling - self._marginal_cost
-        collusion_index = (mean_price - self._marginal_cost) / price_range
-        collusion_index = float(np.clip(collusion_index, 0.0, 1.0))
+        price_range = self._price_ceiling - self._marginal_cost  # REVIEW(bug): ZeroDivisionError if price_ceiling == marginal_cost.
+        if price_range <= 0:
+            # Degenerate case: no spread between marginal cost and price ceiling.
+            # Treat as perfectly competitive for telemetry purposes.
+            collusion_index = 0.0
+        else:
+            collusion_index = (mean_price - self._marginal_cost) / price_range
+            collusion_index = float(np.clip(collusion_index, 0.0, 1.0))
 
         # Occupancy and vacancy from last engine step
         last_result = env._last_result
@@ -157,6 +162,7 @@ class EconTelemetryCallback(BaseCallback):
         # Supply/demand
         self.logger.record("econ/market_vacancy_rate", vacancy_rate)
         self.logger.record("econ/mean_occupancy", mean_occupancy)
+        # REVIEW(zen): mean_utilization is identical to mean_occupancy — redundant metric. Remove one.
         # Utilization = same as occupancy (now tenants/units, not tenants/total)
         self.logger.record("econ/mean_utilization", mean_occupancy)
         self.logger.record("econ/mean_revenue", mean_revenue)

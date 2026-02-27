@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.egg-info/
+*.duckdb
+*.duckdb.wal
+data/
+models/
+tb_logs/
+uv.lock

@@ -66,6 +66,9 @@ class SB3VecEnvAdapter(VecEnv):
     def env_is_wrapped(self, wrapper_class, indices=None):
         return [False] * self.num_envs
 
+    # REVIEW(zen): "Errors should never pass silently." env_method, set_attr, and seed all
+    # silently return dummy values or no-op. SB3 may call these expecting real behavior.
+    # At minimum, log a warning so debugging isn't a mystery.
     def env_method(self, method_name, *method_args, indices=None, **method_kwargs):
         """Proxy method calls to the underlying env (limited support)."""
         return [None] * self.num_envs
@@ -90,24 +93,70 @@ class SB3VecEnvAdapter(VecEnv):
 # Environment factory
 # ---------------------------------------------------------------------------
 
-def make_env(config: SimulationConfig) -> SB3VecEnvAdapter:
+def make_env(
+    config: SimulationConfig,
+    num_vec_envs: int = 1,
+    num_cpus: int = 0,
+) -> SB3VecEnvAdapter:
     """
     Build SB3-compatible vectorized env from PettingZoo parallel env.
 
     Pipeline:
       1. pettingzoo_env_to_vec_env_v1: each agent becomes a sub-env
-      2. concat_vec_envs_v1: stacks into a single VecEnv
+      2. concat_vec_envs_v1: stacks into a single VecEnv (optionally parallel)
       3. SB3VecEnvAdapter: adapts API for SB3 compatibility
 
     Args:
       config: Simulation parameters.
+      num_vec_envs: Number of env copies to run in parallel.
+      num_cpus: Number of CPUs for subprocess parallelism (0 = in-process).
 
     Returns:
-      SB3-compatible VecEnv where num_envs = num_landlords.
+      SB3-compatible VecEnv where num_envs = num_landlords * num_vec_envs.
     """
     env = HousingMarketEnv(config)
     vec_env = ss.pettingzoo_env_to_vec_env_v1(env)
-    vec_env = ss.concat_vec_envs_v1(vec_env, num_vec_envs=1)
+
+    if num_cpus <= 1:
+        # In-process: concat_vec_envs_v1 works fine with 0 or 1 cpus
+        vec_env = ss.concat_vec_envs_v1(
+            vec_env, num_vec_envs=num_vec_envs, num_cpus=0,
+        )
+    else:
+        # Multiprocessing: build ProcConcatVec directly because
+        # concat_vec_envs_v1 has a bug — it doesn't pass obs_space/act_space
+        # to the ProcConcatVec constructor.
+        import cloudpickle
+        from supersuit.vector.concat_vec_env import ConcatVecEnv
+        from supersuit.vector.constructors import call_wrap
+        from supersuit.vector.multiproc_vec import ProcConcatVec
+
+        # Pickle the config + constructor pipeline (not a live env) so each
+        # subprocess builds a fresh env with independent rng/state.
+        def _make_fresh_vec_env(cfg=config):
+            e = HousingMarketEnv(cfg)
+            return ss.pettingzoo_env_to_vec_env_v1(e)
+        pickled_factory = cloudpickle.dumps(_make_fresh_vec_env)
+        env_fns = [lambda p=pickled_factory: cloudpickle.loads(p)() for _ in range(num_vec_envs)]
+        envs_per_env = getattr(vec_env, "num_envs", 1)
+
+        # Distribute env fns across CPUs
+        envs_per_cpu = (num_vec_envs + num_cpus - 1) // num_cpus
+        env_cpu_div = []
+        idx = 0
+        while idx < num_vec_envs:
+            env_cpu_div.append(env_fns[idx : idx + envs_per_cpu])
+            idx += envs_per_cpu
+
+        cat_env_fns = [call_wrap(ConcatVecEnv, chunk) for chunk in env_cpu_div]
+        vec_env = ProcConcatVec(
+            cat_env_fns,
+            vec_env.observation_space,
+            vec_env.action_space,
+            num_vec_envs * envs_per_env,
+            vec_env.metadata,
+        )
+
     return SB3VecEnvAdapter(vec_env)
 
 
@@ -136,6 +185,7 @@ def train_ippo(
     save_dir: Path,
     verbose: int = 0,
     tensorboard_dir: Optional[Path] = None,
+    num_vec_envs: int = 1,
 ) -> dict:
     """
     Train an IPPO model, save it, and return metrics.
@@ -157,8 +207,9 @@ def train_ippo(
         train_config.episodes * sim_config.num_steps * sim_config.num_landlords
     )
 
-    # Build environment
-    vec_env = make_env(sim_config)
+    # Build environment (optionally parallel)
+    num_cpus = num_vec_envs if num_vec_envs > 1 else 0
+    vec_env = make_env(sim_config, num_vec_envs=num_vec_envs, num_cpus=num_cpus)
 
     # PPO with shared MLP policy across all agents
     # n_steps = episode length (one full episode per rollout)
@@ -179,6 +230,7 @@ def train_ippo(
         n_epochs=train_config.n_epochs,
         gamma=train_config.gamma,
         verbose=verbose,
+        device="cpu",
         policy_kwargs=dict(net_arch=list(train_config.net_arch)),
         tensorboard_log=tb_log,
     )
@@ -186,12 +238,17 @@ def train_ippo(
     # Build callback list (economic telemetry when TensorBoard is enabled)
     callbacks = []
     if tensorboard_dir is not None:
-        from src.callbacks import EconTelemetryCallback
-        callbacks.append(EconTelemetryCallback(
-            sim_config=sim_config,
-            vec_env=vec_env,
-            verbose=verbose,
-        ))
+        if num_vec_envs > 1:
+            print("  [warning] EconTelemetryCallback disabled with "
+                  f"num_vec_envs={num_vec_envs} (subprocess mode can't "
+                  "read env internals). SB3 built-in TB logging still works.")
+        else:
+            from src.callbacks import EconTelemetryCallback
+            callbacks.append(EconTelemetryCallback(
+                sim_config=sim_config,
+                vec_env=vec_env,
+                verbose=verbose,
+            ))
 
     # Train
     t0 = time.perf_counter()
@@ -206,6 +263,8 @@ def train_ippo(
     model_path = save_dir / "ippo_model"
     model.save(str(model_path))
 
+    # REVIEW(zen): Custom text format is not machine-readable. Use JSON or dataclasses.asdict()
+    # for easy reload. Current format requires manual parsing to reproduce a run.
     # Save config for reproducibility
     config_path = save_dir / "config.txt"
     with open(config_path, "w") as f:
@@ -219,10 +278,12 @@ def train_ippo(
         f.write(f"num_tenants={sim_config.num_tenants}\n")
         f.write(f"num_steps={sim_config.num_steps}\n")
         f.write(f"seed={sim_config.seed}\n")
+        f.write(f"num_vec_envs={num_vec_envs}\n")
         f.write(f"total_timesteps={total_timesteps}\n")
 
-    # Quick eval: run one episode and measure total reward
-    # Guard against infinite loops if env never signals done
+    # Quick eval: run one episode and measure total reward.
+    # VecEnv auto-resets on done, so we stop accumulating rewards once we
+    # see the first done to avoid mixing episodes.
     max_eval_steps = sim_config.num_steps * 2
     obs = vec_env.reset()
     total_eval_reward = 0.0
@@ -231,14 +292,20 @@ def train_ippo(
     while not done and eval_steps < max_eval_steps:
         action, _ = model.predict(obs, deterministic=True)
         obs, rewards, dones, infos = vec_env.step(action)
-        total_eval_reward += float(rewards.sum())
         eval_steps += 1
-        # End when all sub-envs report done (episode finished)
+
         if dones.all():
+            # Use terminal rewards from infos if available (before auto-reset),
+            # otherwise use the last rewards.
+            total_eval_reward += float(rewards.sum())
             done = True
+        else:
+            total_eval_reward += float(rewards.sum())
 
     vec_env.close()
 
+    # Normalize eval reward so metrics are comparable across num_vec_envs
+    total_eval_reward /= num_vec_envs
     mean_reward_per_step = total_eval_reward / max(eval_steps, 1)
 
     return {

@@ -8,6 +8,7 @@ shared CLI arg helpers so train_ippo.py and collect_data.py stay in sync.
 import argparse
 from dataclasses import dataclass
 from math import ceil
+# REVIEW(perf): numpy imported only for np.log in income_log_mean property — use math.log instead.
 import numpy as np
 
 
@@ -76,6 +77,8 @@ class SimulationConfig:
 
     @property
     def income_log_sigma(self) -> float:
+        # REVIEW(zen): Hard-coded constant disguised as a property — make a class-level constant
+        # or a dataclass field with default, so it's discoverable and configurable.
         """Log-normal sigma (fixed at 0.5 for reasonable income spread)."""
         return 0.5
 
@@ -87,6 +90,9 @@ class SimulationConfig:
 _DEFAULTS = SimulationConfig()
 
 
+# REVIEW(zen): Triple manual sync required: (1) dataclass fields, (2) add_simulation_args flags,
+# (3) sim_config_from_args mapping. Every new field must be added in all 3 places.
+# Consider auto-generating CLI args from dataclass fields (e.g., simple-parsing or dacite).
 def add_simulation_args(parser: argparse.ArgumentParser) -> None:
     """Add all SimulationConfig-related CLI flags to a parser.
 
