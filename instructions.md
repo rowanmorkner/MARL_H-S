@@ -137,6 +137,14 @@ uv run python scripts/collect_data.py \
   --brand-pref-weight 0.5
 ```
 
+uv run python scripts/collect_data.py \
+  --num-landlords 5 \
+  --num-tenants 1000 \
+  --num-steps 120 \
+  --seed 42 \
+  --avg-income 65000 \
+  --initial-rent 2000 
+
 ### `--model` Shorthand
 
 | Value | Agent | Run name | Model path |
