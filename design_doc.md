@@ -295,9 +295,9 @@ for outer_epoch in range(num_outer_epochs):
 #### Training Schedule
 
 Each "outer epoch" consists of:
-1. **Landlord phase:** ~50k–100k timesteps of IPPO training with frozen Hub
-2. **Hub phase:** ~50k–100k timesteps of single-agent PPO training with frozen landlords
-3. Repeat for ~10–20 outer epochs (total ~1M–2M timesteps per level)
+1. **Landlord phase:** ~5k–10k timesteps of IPPO training with frozen Hub
+2. **Hub phase:** ~5k–10k timesteps of single-agent PPO training with frozen landlords
+3. Repeat for ~10–20 outer epochs (total ~500k–2m timesteps per level)
 
 The exact schedule should be tuned — if landlords converge fast but the Hub is slow (or vice versa), the phase durations can be asymmetric. TensorBoard telemetry will guide this.
 
