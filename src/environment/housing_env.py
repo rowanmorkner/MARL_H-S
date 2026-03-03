@@ -156,6 +156,7 @@ class HousingMarketEnv(ParallelEnv):
       self._prices[i] = np.clip(new_price, self._price_floor, self._price_ceiling)
 
     # 2. Run physics engine step
+    assert self._engine is not None, "call reset() before step()"
     self._last_result = self._engine.step(self._prices.copy())
     self._step_count += 1
 
@@ -171,7 +172,6 @@ class HousingMarketEnv(ParallelEnv):
 
     # REVIEW(perf): reward_norm is constant (depends only on config) — compute once in __init__.
 
-    # TODO_1: 
     expected_revenue = (
       self._config.initial_rent
       * self._config.num_tenants
@@ -257,6 +257,7 @@ class HousingMarketEnv(ParallelEnv):
     Returns:
       Total revenue in dollars for this month.
     """
+    assert self._last_result is not None, "call reset() before _compute_revenue()"
     return float(self._last_result.revenue[agent_idx])
 
   def _get_observation(self, agent_idx: int) -> NDArray[np.float32]:
@@ -269,6 +270,8 @@ class HousingMarketEnv(ParallelEnv):
     Returns:
       Float32 array of shape (5,) with values clipped to [0, 1].
     """
+    assert self._last_result is not None, "call reset() before _get_observation()"
+    assert self._engine is not None, "call reset() before _get_observation()"
     result = self._last_result
     num_tenants = self._config.num_tenants
     units = self._config.units_per_landlord

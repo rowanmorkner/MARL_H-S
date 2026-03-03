@@ -34,6 +34,8 @@ class SB3VecEnvAdapter(VecEnv):
 
     def __init__(self, vec_env):
         self._vec_env = vec_env
+        # Pre-declare _actions so Pylance doesn't flag it as possibly undefined
+        self._actions: np.ndarray = np.array([])
         num_envs = vec_env.num_envs
         observation_space = vec_env.observation_space
         action_space = vec_env.action_space
@@ -50,7 +52,7 @@ class SB3VecEnvAdapter(VecEnv):
         """Submit actions to the environment."""
         self._actions = actions
 
-    def step_wait(self):
+    def step_wait(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[dict]]:
         """Wait for step to complete and return (obs, rewards, dones, infos)."""
         result = self._vec_env.step(self._actions)
         # SuperSuit returns (obs, rewards, terminateds, truncateds, infos)
@@ -63,17 +65,17 @@ class SB3VecEnvAdapter(VecEnv):
     def close(self) -> None:
         self._vec_env.close()
 
-    def env_is_wrapped(self, wrapper_class, indices=None):
+    def env_is_wrapped(self, wrapper_class: type, indices: list[int] | None = None) -> list[bool]:
         return [False] * self.num_envs
 
     # REVIEW(zen): "Errors should never pass silently." env_method, set_attr, and seed all
     # silently return dummy values or no-op. SB3 may call these expecting real behavior.
     # At minimum, log a warning so debugging isn't a mystery.
-    def env_method(self, method_name, *method_args, indices=None, **method_kwargs):
+    def env_method(self, method_name: str, *method_args: object, indices: list[int] | None = None, **method_kwargs: object) -> list[None]:
         """Proxy method calls to the underlying env (limited support)."""
         return [None] * self.num_envs
 
-    def get_attr(self, attr_name, indices=None):
+    def get_attr(self, attr_name: str, indices: list[int] | None = None) -> list[object]:
         """Return attribute from underlying env for each sub-env."""
         # SB3 calls get_attr("render_mode") during __init__
         if attr_name == "render_mode":
