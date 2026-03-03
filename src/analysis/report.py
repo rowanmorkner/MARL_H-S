@@ -11,7 +11,7 @@ Usage:
 """
 
 from pathlib import Path
-from typing import Optional
+from typing import Optional, cast
 
 import duckdb
 import matplotlib
@@ -82,8 +82,9 @@ def generate_report(
     plots_dir.mkdir(parents=True, exist_ok=True)
 
     # Load data with explicit dtypes
-    tenant_df = pd.read_csv(tenant_csv, dtype=TENANT_DTYPES)
-    market_df = pd.read_csv(market_csv, dtype=MARKET_DTYPES)
+    # cast() needed because pandas DtypeArg stub doesn't accept dict[str, str]
+    tenant_df = pd.read_csv(tenant_csv, dtype=cast(dict, TENANT_DTYPES))
+    market_df = pd.read_csv(market_csv, dtype=cast(dict, MARKET_DTYPES))
 
     # Economic parameters from config
     marginal_cost = config.marginal_cost
