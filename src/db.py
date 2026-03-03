@@ -112,12 +112,18 @@ def init_schema(conn: duckdb.DuckDBPyConnection) -> None:
     # Sequence for atomic run_id generation (avoids TOCTOU race).
     conn.execute("CREATE SEQUENCE IF NOT EXISTS seq_run_id START 1")
     # Advance sequence past any existing run_ids (handles pre-existing databases).
-    max_id = conn.execute("SELECT COALESCE(MAX(run_id), 0) FROM runs").fetchone()[0]
+    row = conn.execute("SELECT COALESCE(MAX(run_id), 0) FROM runs").fetchone()
+    assert row is not None, "COALESCE query must return a row"
+    max_id = row[0]
     if max_id > 0:
         # Drain the sequence up to max_id so next value is max_id + 1
-        current = conn.execute("SELECT nextval('seq_run_id')").fetchone()[0]
+        row = conn.execute("SELECT nextval('seq_run_id')").fetchone()
+        assert row is not None, "nextval query must return a row"
+        current = row[0]
         while current <= max_id:
-            current = conn.execute("SELECT nextval('seq_run_id')").fetchone()[0]
+            row = conn.execute("SELECT nextval('seq_run_id')").fetchone()
+            assert row is not None, "nextval query must return a row"
+            current = row[0]
 
 
 def config_to_dict(config: SimulationConfig) -> dict:
@@ -162,7 +168,9 @@ def create_run(
     params = config_to_dict(config)
 
     # Atomically get next run_id from sequence (created by init_schema)
-    run_id = conn.execute("SELECT nextval('seq_run_id')").fetchone()[0]
+    row = conn.execute("SELECT nextval('seq_run_id')").fetchone()
+    assert row is not None, "nextval query must return a row"
+    run_id = row[0]
 
     conn.execute(
         """

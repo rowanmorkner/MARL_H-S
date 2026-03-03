@@ -10,7 +10,6 @@ Action space: Discrete(5) matching BaseAgent ACTION_PRICE_MULTIPLIERS.
 
 from __future__ import annotations
 
-import functools
 from typing import Optional
 
 import gymnasium
@@ -74,6 +73,14 @@ class HousingMarketEnv(ParallelEnv):
 
     # Cache last step result for observation construction
     self._last_result: Optional[StepResult] = None
+
+    # Pre-build spaces (one per agent, but all identical).
+    # Stored as instance attributes instead of @lru_cache to keep
+    # the method signatures compatible with ParallelEnv.
+    self._obs_space = gymnasium.spaces.Box(
+      low=0.0, high=1.0, shape=(5,), dtype=np.float32,
+    )
+    self._act_space = gymnasium.spaces.Discrete(5)
 
   def reset(
     self,
@@ -156,6 +163,7 @@ class HousingMarketEnv(ParallelEnv):
       self._prices[i] = np.clip(new_price, self._price_floor, self._price_ceiling)
 
     # 2. Run physics engine step
+    assert self._engine is not None, "call reset() before step()"
     self._last_result = self._engine.step(self._prices.copy())
     self._step_count += 1
 
@@ -171,7 +179,6 @@ class HousingMarketEnv(ParallelEnv):
 
     # REVIEW(perf): reward_norm is constant (depends only on config) — compute once in __init__.
 
-    # TODO_1: 
     expected_revenue = (
       self._config.initial_rent
       * self._config.num_tenants
@@ -209,9 +216,6 @@ class HousingMarketEnv(ParallelEnv):
 
     return observations, rewards, terminated, truncated, infos
 
-  # REVIEW(memory): @lru_cache on instance methods prevents GC of the instance — the cache
-  # holds a strong ref to `self`. Use a class-level cache or cache the space on __init__.
-  @functools.lru_cache(maxsize=None)
   def observation_space(self, agent: str) -> gymnasium.spaces.Box:
     """
     Per-agent observation space: 5-dimensional normalized features.
@@ -219,18 +223,15 @@ class HousingMarketEnv(ParallelEnv):
     Dims: [my_occupancy, my_avg_rent_norm, my_expiry_risk,
            market_mean_price_norm, market_vacancy]
     """
-    return gymnasium.spaces.Box(
-      low=0.0, high=1.0, shape=(5,), dtype=np.float32
-    )
+    return self._obs_space
 
-  @functools.lru_cache(maxsize=None)
   def action_space(self, agent: str) -> gymnasium.spaces.Discrete:
     """
     Per-agent action space: 5 discrete price adjustments.
 
     0=Panic Cut(-5%), 1=Small Cut(-1%), 2=Hold, 3=Small Hike(+1%), 4=Aggressive Hike(+5%)
     """
-    return gymnasium.spaces.Discrete(5)
+    return self._act_space
 
   def _compute_costs(self, agent_idx: int) -> float:
     """
@@ -257,6 +258,7 @@ class HousingMarketEnv(ParallelEnv):
     Returns:
       Total revenue in dollars for this month.
     """
+    assert self._last_result is not None, "call reset() before _compute_revenue()"
     return float(self._last_result.revenue[agent_idx])
 
   def _get_observation(self, agent_idx: int) -> NDArray[np.float32]:
@@ -269,6 +271,8 @@ class HousingMarketEnv(ParallelEnv):
     Returns:
       Float32 array of shape (5,) with values clipped to [0, 1].
     """
+    assert self._last_result is not None, "call reset() before _get_observation()"
+    assert self._engine is not None, "call reset() before _get_observation()"
     result = self._last_result
     num_tenants = self._config.num_tenants
     units = self._config.units_per_landlord

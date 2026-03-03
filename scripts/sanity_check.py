@@ -14,7 +14,8 @@ Usage:
 
 import sys
 from pathlib import Path
-from typing import List, Tuple
+from collections.abc import Sequence
+from typing import Tuple
 
 import numpy as np
 
@@ -41,7 +42,7 @@ MAX_PRICE: float = 5000.0
 
 
 def run_simulation(
-    agents: List[BaseAgent],
+    agents: Sequence[BaseAgent],
     engine: PhysicsEngine,
     num_steps: int,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

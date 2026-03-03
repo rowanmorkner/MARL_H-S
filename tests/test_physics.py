@@ -116,11 +116,13 @@ class TestStepMechanics:
         high_prices = np.array([1500, 1500, 10000, 1500, 1500], dtype=np.float32)
 
         engine1 = _engine(num_tenants=1000, num_landlords=5, seed=42)
-        for _ in range(24):
+        result1 = engine1.step(low_prices)
+        for _ in range(23):
             result1 = engine1.step(low_prices)
 
         engine2 = _engine(num_tenants=1000, num_landlords=5, seed=42)
-        for _ in range(24):
+        result2 = engine2.step(high_prices)
+        for _ in range(23):
             result2 = engine2.step(high_prices)
 
         assert result2.occupancy[2] < result1.occupancy[2]
