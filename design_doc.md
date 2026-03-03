@@ -359,8 +359,7 @@ A new PettingZoo `ParallelEnv` that wraps the same `PhysicsEngine` but adds the 
 **Key implementation details:**
 - Agent list: `["hub"] + ["landlord_0", ..., "landlord_N"]`
 - The Hub is **not** a PettingZoo agent in the traditional sense — it acts at a different level. Implementation options:
-  - **Option A:** Make the Hub a regular PettingZoo agent with a different obs/action space. Simpler integration with SuperSuit/SB3 but the Hub gets "stepped" like a landlord.
-  - **Option B (Recommended):** The Hub is an **external policy** that the env calls internally. The PettingZoo env only exposes landlord agents. The Hub's forward pass happens inside the env's `step()` method before landlord observations are built. This is cleaner because:
+  - **(Recommended):** The Hub is an **external policy** that the env calls internally. The PettingZoo env only exposes landlord agents. The Hub's forward pass happens inside the env's `step()` method before landlord observations are built. This is cleaner because:
     - The existing IPPO training machinery works unchanged for the landlord level
     - The Hub is trained separately with its own training loop
     - The env simply takes a `hub_policy` at construction time and calls it each step
