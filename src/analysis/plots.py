@@ -16,6 +16,8 @@ aggregate (mean + min/max band) for larger markets.
 import matplotlib
 matplotlib.use("Agg")  # Non-interactive backend for headless/thread use
 
+import matplotlib.axes
+import matplotlib.figure
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -40,7 +42,7 @@ _INDIVIDUAL_THRESHOLD = 10
 
 
 def _plot_per_landlord_or_aggregate(
-    ax: plt.Axes,
+    ax: matplotlib.axes.Axes,
     market_df: pd.DataFrame,
     y_col: str,
     y_label: str,
@@ -71,8 +73,8 @@ def _plot_per_landlord_or_aggregate(
         mean = grouped.mean()
         lo = grouped.min()
         hi = grouped.max()
-        ax.plot(mean.index, mean.values, color="navy", linewidth=1.5, label="Mean")
-        ax.fill_between(mean.index, lo.values, hi.values,
+        ax.plot(mean.index, mean.to_numpy(), color="navy", linewidth=1.5, label="Mean")
+        ax.fill_between(mean.index, lo.to_numpy(), hi.to_numpy(),
                         alpha=0.15, color="steelblue", label="Min-Max range")
         ax.legend(loc="best", fontsize=8)
 
@@ -85,7 +87,7 @@ def _plot_per_landlord_or_aggregate(
 
 def plot_price_trajectories(
     market_df: pd.DataFrame, marginal_cost: float = 350.0,
-) -> plt.Figure:
+) -> matplotlib.figure.Figure:
     """A1. Price per landlord over time with marginal cost reference."""
     fig, ax = plt.subplots(figsize=(10, 5))
 
@@ -106,7 +108,7 @@ def plot_price_trajectories(
 
 def plot_occupancy_trajectories(
     market_df: pd.DataFrame, target_occupancy: float = 0.93,
-) -> plt.Figure:
+) -> matplotlib.figure.Figure:
     """A2. Occupancy per landlord over time with target reference."""
     fig, ax = plt.subplots(figsize=(10, 5))
 
@@ -130,13 +132,13 @@ def plot_occupancy_trajectories(
     return fig
 
 
-def plot_homeless_over_time(tenant_df: pd.DataFrame) -> plt.Figure:
+def plot_homeless_over_time(tenant_df: pd.DataFrame) -> matplotlib.figure.Figure:
     """A3. Homeless population (landlord_id == -1) count per timestep."""
     fig, ax = plt.subplots(figsize=(10, 4))
 
     homeless = compute_homeless_count(tenant_df)
-    ax.plot(homeless.index, homeless.values, color="crimson", linewidth=1.5)
-    ax.fill_between(homeless.index, homeless.values, alpha=0.15, color="crimson")
+    ax.plot(homeless.index, homeless.to_numpy(), color="crimson", linewidth=1.5)
+    ax.fill_between(homeless.index, homeless.to_numpy(), alpha=0.15, color="crimson")
 
     ax.set_xlabel("Timestep (months)")
     ax.set_ylabel("Homeless tenants")
@@ -150,7 +152,7 @@ def plot_homeless_over_time(tenant_df: pd.DataFrame) -> plt.Figure:
 # Same mismatch in plot_consumer_surplus. Pass config values explicitly to avoid drift.
 def plot_income_distribution(
     tenant_df: pd.DataFrame, initial_rent: float = 1000.0, affordability_ratio: float = 0.40,
-) -> plt.Figure:
+) -> matplotlib.figure.Figure:
     """A4. Income distribution at timestep 0 with affordability threshold."""
     fig, ax = plt.subplots(figsize=(8, 5))
 
@@ -184,7 +186,7 @@ def plot_income_distribution(
 # Tier B: Collusion & Competition Detection
 # ---------------------------------------------------------------------------
 
-def plot_price_convergence(market_df: pd.DataFrame) -> plt.Figure:
+def plot_price_convergence(market_df: pd.DataFrame) -> matplotlib.figure.Figure:
     """B1. Price spread (max-min) and coefficient of variation over time."""
     spread_df = compute_price_spread(market_df)
 
@@ -210,7 +212,7 @@ def plot_price_convergence(market_df: pd.DataFrame) -> plt.Figure:
     return fig
 
 
-def plot_price_correlation_heatmap(market_df: pd.DataFrame) -> plt.Figure:
+def plot_price_correlation_heatmap(market_df: pd.DataFrame) -> matplotlib.figure.Figure:
     """B2. Pairwise Pearson correlation of landlord price series."""
     corr = compute_price_correlation(market_df)
     n_landlords = len(corr)
@@ -234,7 +236,7 @@ def plot_price_correlation_heatmap(market_df: pd.DataFrame) -> plt.Figure:
     return fig
 
 
-def plot_revenue_over_time(market_df: pd.DataFrame) -> plt.Figure:
+def plot_revenue_over_time(market_df: pd.DataFrame) -> matplotlib.figure.Figure:
     """B3. Revenue per landlord over time."""
     fig, ax = plt.subplots(figsize=(10, 5))
 
@@ -249,7 +251,7 @@ def plot_revenue_over_time(market_df: pd.DataFrame) -> plt.Figure:
 
 def plot_markup_over_time(
     market_df: pd.DataFrame, marginal_cost: float = 350.0,
-) -> plt.Figure:
+) -> matplotlib.figure.Figure:
     """B4. Price / marginal cost (markup) per landlord over time."""
     markup_df = compute_markup(market_df, marginal_cost)
 
@@ -273,12 +275,12 @@ def plot_markup_over_time(
     return fig
 
 
-def plot_hhi_over_time(market_df: pd.DataFrame) -> plt.Figure:
+def plot_hhi_over_time(market_df: pd.DataFrame) -> matplotlib.figure.Figure:
     """B5. Herfindahl-Hirschman Index over time with concentration thresholds."""
     hhi = compute_hhi(market_df)
 
     fig, ax = plt.subplots(figsize=(10, 4))
-    ax.plot(hhi.index, hhi.values, color="teal", linewidth=1.5)
+    ax.plot(hhi.index, hhi.to_numpy(), color="teal", linewidth=1.5)
 
     # Standard DOJ/FTC concentration thresholds
     ax.axhline(2500, color="red", linestyle="--", alpha=0.5, label="Highly concentrated (2500)")
@@ -297,7 +299,7 @@ def plot_hhi_over_time(market_df: pd.DataFrame) -> plt.Figure:
 # Tier C: Welfare & Distributional
 # ---------------------------------------------------------------------------
 
-def plot_rent_burden_distribution(tenant_df: pd.DataFrame) -> plt.Figure:
+def plot_rent_burden_distribution(tenant_df: pd.DataFrame) -> matplotlib.figure.Figure:
     """C1. Rent-to-income ratio distribution at the final timestep."""
     final_step = tenant_df["timestep"].max()
     final = tenant_df[tenant_df["timestep"] == final_step]
@@ -321,7 +323,7 @@ def plot_rent_burden_distribution(tenant_df: pd.DataFrame) -> plt.Figure:
     return fig
 
 
-def plot_rent_burden_over_time(tenant_df: pd.DataFrame) -> plt.Figure:
+def plot_rent_burden_over_time(tenant_df: pd.DataFrame) -> matplotlib.figure.Figure:
     """C2. Mean/median rent burden over time with IQR band."""
     stats = compute_rent_burden_over_time(tenant_df)
 
@@ -344,14 +346,14 @@ def plot_rent_burden_over_time(tenant_df: pd.DataFrame) -> plt.Figure:
     return fig
 
 
-def plot_tenant_mobility(market_df: pd.DataFrame) -> plt.Figure:
+def plot_tenant_mobility(market_df: pd.DataFrame) -> matplotlib.figure.Figure:
     """C3. Tenant moves (churn) per timestep."""
     # Moves is reported per landlord per step; get unique per timestep
     moves = market_df.groupby("timestep")["moves"].first()
 
     fig, ax = plt.subplots(figsize=(10, 4))
-    ax.plot(moves.index, moves.values, color="darkcyan", linewidth=1.5)
-    ax.fill_between(moves.index, moves.values, alpha=0.15, color="darkcyan")
+    ax.plot(moves.index, moves.to_numpy(), color="darkcyan", linewidth=1.5)
+    ax.fill_between(moves.index, moves.to_numpy(), alpha=0.15, color="darkcyan")
 
     ax.set_xlabel("Timestep (months)")
     ax.set_ylabel("Tenant moves")
@@ -363,7 +365,7 @@ def plot_tenant_mobility(market_df: pd.DataFrame) -> plt.Figure:
 
 def plot_consumer_surplus(
     tenant_df: pd.DataFrame, affordability_ratio: float = 0.40,
-) -> plt.Figure:
+) -> matplotlib.figure.Figure:
     """C4. Consumer surplus proxy (affordability headroom) over time."""
     surplus = compute_consumer_surplus(tenant_df, affordability_ratio)
 

@@ -5,15 +5,19 @@ Extracted from scripts/train_ippo.py so that training can be imported
 by other callers (e.g. Modal sweep, notebooks) without going through argparse.
 """
 
+from __future__ import annotations
+
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import numpy as np
 import supersuit as ss
 from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import VecEnv
+from stable_baselines3.common.vec_env.base_vec_env import VecEnvIndices
 
 from src.config import SimulationConfig
 from src.environment import HousingMarketEnv
@@ -65,17 +69,17 @@ class SB3VecEnvAdapter(VecEnv):
     def close(self) -> None:
         self._vec_env.close()
 
-    def env_is_wrapped(self, wrapper_class: type, indices: list[int] | None = None) -> list[bool]:
+    def env_is_wrapped(self, wrapper_class: type, indices: VecEnvIndices = None) -> list[bool]:
         return [False] * self.num_envs
 
     # REVIEW(zen): "Errors should never pass silently." env_method, set_attr, and seed all
     # silently return dummy values or no-op. SB3 may call these expecting real behavior.
     # At minimum, log a warning so debugging isn't a mystery.
-    def env_method(self, method_name: str, *method_args: object, indices: list[int] | None = None, **method_kwargs: object) -> list[None]:
+    def env_method(self, method_name: str, *method_args: Any, indices: VecEnvIndices = None, **method_kwargs: Any) -> list[Any]:
         """Proxy method calls to the underlying env (limited support)."""
         return [None] * self.num_envs
 
-    def get_attr(self, attr_name: str, indices: list[int] | None = None) -> list[object]:
+    def get_attr(self, attr_name: str, indices: VecEnvIndices = None) -> list[Any]:
         """Return attribute from underlying env for each sub-env."""
         # SB3 calls get_attr("render_mode") during __init__
         if attr_name == "render_mode":
@@ -86,9 +90,9 @@ class SB3VecEnvAdapter(VecEnv):
         """Set attribute on underlying env (no-op for most attrs)."""
         pass
 
-    def seed(self, seed: Optional[int] = None):
+    def seed(self, seed: Optional[int] = None) -> Sequence[int | None]:
         """Seed is handled by the underlying PettingZoo env config."""
-        pass
+        return [seed] * self.num_envs
 
 
 # ---------------------------------------------------------------------------
@@ -292,7 +296,7 @@ def train_ippo(
     eval_steps = 0
     done = False
     while not done and eval_steps < max_eval_steps:
-        action, _ = model.predict(obs, deterministic=True)
+        action, _ = model.predict(np.asarray(obs), deterministic=True)
         obs, rewards, dones, infos = vec_env.step(action)
         eval_steps += 1
 

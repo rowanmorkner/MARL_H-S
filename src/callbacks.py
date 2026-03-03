@@ -16,15 +16,21 @@ Usage:
     model.learn(total_timesteps=N, callback=callback)
 """
 
+from __future__ import annotations
+
 from collections import deque
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from stable_baselines3.common.callbacks import BaseCallback
 
 from src.config import SimulationConfig
 
+if TYPE_CHECKING:
+    from src.environment import HousingMarketEnv
 
-def _unwrap_housing_env(vec_env: object) -> "HousingMarketEnv | None":
+
+def _unwrap_housing_env(vec_env: Any) -> HousingMarketEnv | None:
     """
     Walk the SuperSuit/SB3 wrapper chain to find the HousingMarketEnv.
 
