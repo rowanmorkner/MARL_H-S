@@ -253,9 +253,12 @@ Alternate options for the Hub reward could include:
 Identical to the Control Group:
 
 
-#  TODO_1: NEED TO REVISE DOES NOT MATCH CURRENT IMPLEMENTATION 
 ```
-landlord_reward = (revenue - marginal_cost × units_per_landlord) / reward_norm
+profit = revenue_i - marginal_cost × units_per_landlord
+expected_revenue = initial_rent × num_tenants / num_landlords
+expected_cost = marginal_cost × units_per_landlord
+reward_norm = max(expected_revenue - expected_cost, 1.0)
+landlord_reward = profit / reward_norm
 ```
 
 Landlords maximize their own profit. They have **no intrinsic incentive** to follow the Hub. The only reason to follow is if the policy learns that doing so leads to better outcomes (i.e., the Hub's recommendations are good for business).

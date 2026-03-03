@@ -74,7 +74,7 @@ class BaseAgent(ABC):
 
         multiplier = ACTION_PRICE_MULTIPLIERS[action]
         new_price = self._price * multiplier
-        self._price = np.clip(new_price, self._price_floor, self._price_ceiling)  # REVIEW(perf): np.clip on a scalar — use max(min(...)) for ~10x faster.
+        self._price = float(np.clip(new_price, self._price_floor, self._price_ceiling))  # REVIEW(perf): np.clip on a scalar — use max(min(...)) for ~10x faster.
         return self._price
 
     # REVIEW(zen): "Errors should never pass silently." reset() with no args is a silent no-op.
@@ -103,7 +103,7 @@ class RandomAgent(BaseAgent):
         landlord_id: int,
         initial_price: float,
         seed: Optional[int] = None,
-        **kwargs,
+        **kwargs: float,
     ):
         super().__init__(landlord_id, initial_price, **kwargs)
         self._rng: Generator = np.random.default_rng(seed)
@@ -130,7 +130,7 @@ class OccupancyRuleAgent(BaseAgent):
         target_occupancy: float = 0.93,
         panic_threshold: float = 0.05,
         num_landlords: int = 5,
-        **kwargs,
+        **kwargs: float,
     ):
         super().__init__(landlord_id, initial_price, **kwargs)
         self._target_occupancy = target_occupancy

@@ -17,14 +17,14 @@ Usage:
 """
 
 from collections import deque
-# REVIEW(zen): Path and Optional are imported but never used — remove dead imports.
+
 import numpy as np
 from stable_baselines3.common.callbacks import BaseCallback
 
 from src.config import SimulationConfig
 
 
-def _unwrap_housing_env(vec_env):
+def _unwrap_housing_env(vec_env: object) -> "HousingMarketEnv | None":
     """
     Walk the SuperSuit/SB3 wrapper chain to find the HousingMarketEnv.
 
@@ -106,6 +106,7 @@ class EconTelemetryCallback(BaseCallback):
 
     def _on_step(self) -> bool:
         """Called after each env.step() inside the rollout collection."""
+        assert self._housing_env is not None  # guaranteed by __init__ RuntimeError guard
         env = self._housing_env
 
         # --- Extract economic state from the underlying env ---

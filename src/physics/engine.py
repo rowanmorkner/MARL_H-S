@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import numpy as np
 from numpy.typing import NDArray
-from typing import Tuple, NamedTuple
+from typing import NamedTuple
 
 from .constants import (
     INCOME, CURRENT_RENT, LANDLORD_ID, LEASE_TIMER, BRAND_PREF, COMMUTE_COST,
@@ -139,7 +139,6 @@ class PhysicsEngine:
             tenants[idx, LANDLORD_ID] = float(ll)
             counts[ll] += 1
 
-        cannot_afford = ~can_afford  # REVIEW(zen): Unused variable — "If the implementation is hard to explain, it's a bad idea."
         housed = tenants[:, LANDLORD_ID] >= 0
 
         # Set rents: housed tenants pay initial price, others pay nothing
@@ -553,7 +552,7 @@ class PhysicsEngine:
     def _compute_metrics(
         self,
         prices: NDArray[np.float32]
-    ) -> Tuple[NDArray[np.float32], NDArray[np.float32], int]:
+    ) -> tuple[NDArray[np.float32], NDArray[np.float32], int]:
         """
         Compute per-landlord metrics.
 
