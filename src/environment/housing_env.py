@@ -170,6 +170,8 @@ class HousingMarketEnv(ParallelEnv):
     # to an even share of tenants, minus carrying cost on all units.
 
     # REVIEW(perf): reward_norm is constant (depends only on config) — compute once in __init__.
+
+    # TODO_1: 
     expected_revenue = (
       self._config.initial_rent
       * self._config.num_tenants

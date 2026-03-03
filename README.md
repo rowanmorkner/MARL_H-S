@@ -5,6 +5,10 @@ market. Landlord agents learn pricing strategies via PPO while a population of
 heterogeneous tenants makes housing decisions through an economically grounded
 discrete-choice model.
 
+# regression 
+
+one regression with multiple dummies for which version of the model is being used. (which universe) 
+
 ## Quick Start
 
 ```bash

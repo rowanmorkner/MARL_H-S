@@ -217,7 +217,7 @@ The landlord's action space is identical to the Control Group. The only differen
 The Hub is a platform business. Its revenue comes from subscriptions, and landlords only subscribe if the Hub's recommendations are profitable to follow. The Hub's reward must incentivize it to make recommendations that landlords will actually adopt:
 
 ```
-hub_reward = Σ_i (landlord_profit_i × compliance_i) / reward_norm
+hub_reward = Σ_i (landlord_profit_i × compliance_i)) / reward_norm
 ```
 
 Where:
@@ -225,10 +225,26 @@ Where:
 - `compliance_i = 1.0 if landlord_i's action == hub_recommendation_i, else 0.0`
 - `reward_norm` = expected total profit at initial rent (same normalization as IPPO)
 
+
 **Why this reward works:**
 - If the Hub recommends a price hike and the landlord follows, the Hub only benefits if the landlord is actually profitable — recommending unprofitable hikes is self-defeating
 - If a landlord defects, the Hub gets zero reward from that landlord *regardless* of whether the defection was profitable — this incentivizes the Hub to make recommendations that are attractive enough to follow
 - The Hub cannot simply recommend monopoly prices if landlords would defect and undercut — it must find the sweet spot where recommendations are collectively profitable AND individually rational to follow
+
+Alternate options for the Hub reward could include: 
+
+1. **superlinerar byt bounded - power law**
+- `hub_reward = (Σ_i (landlord_profit_i × compliance_i))^α / reward_norm` 
+- where α > 1 to incentivize higher profits more strongly, but the reward is still bounded by the normalization factor. This could encourage the Hub to find recommendations that lead to higher profits, not just marginally better than the Control.
+
+2. **compliance rate bonus** — a small bonus proportional to the overall compliance rate, independent of profit magnitude
+- compliance_rate = Σ_i compliance_i / N
+- hub_reward = base_linear_reward × (1 + β × max(0, compliance_rate - τ))
+- Where τ is your threshold (e.g., 0.5) and β controls the bonus magnitude. This explicitly tells the model "partial compliance isn't enough" without distorting the reward landscape at low compliance where it still needs to learn.
+
+3. **Multiplicative reward** — reward is zero if compliance is zero, but grows multiplicatively with profit and compliance
+- hub_reward = base_linear_reward × compliance_rate^γ 
+- This penalizes fragmented compliance naturally — if only half comply, the whole reward gets scaled down by 0.5^γ. With γ = 2 you'd multiply by 0.25 at 50% compliance vs 1.0 at full compliance.
 
 > Note: Start with this reward (Option A) for the main experiment. As a robustness check, we may explore Option B where the Hub also gets a small bonus for high compliance rates independent of profit level.
 
@@ -236,6 +252,8 @@ Where:
 
 Identical to the Control Group:
 
+
+#  TODO_1: NEED TO REVISE DOES NOT MATCH CURRENT IMPLEMENTATION 
 ```
 landlord_reward = (revenue - marginal_cost × units_per_landlord) / reward_norm
 ```

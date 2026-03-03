@@ -3,6 +3,9 @@ __pycache__/
 *.egg-info/
 *.duckdb
 *.duckdb.wal
+*.DS_Store
+*.Rhistory
+*.Rproj.user/
 data/
 models/
 tb_logs/
