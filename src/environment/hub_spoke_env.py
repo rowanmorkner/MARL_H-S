@@ -1,0 +1,414 @@
+"""
+Hub-and-Spoke PettingZoo ParallelEnv wrapping the housing market PhysicsEngine.
+
+Extends HousingMarketEnv by adding a Hub policy that observes the full market
+state and outputs per-landlord recommendations. The Hub acts inside step() —
+it is NOT a PettingZoo agent. Only landlords are PettingZoo agents.
+
+Landlord observation space: Box(6,) — original 5 dims + hub recommendation.
+Hub observation space: Box(4*N + 3) — per-landlord private data + market globals.
+Hub action space: MultiDiscrete([5]*N) — one recommendation per landlord.
+"""
+
+from __future__ import annotations
+
+from typing import Callable, Optional
+
+import gymnasium
+import numpy as np
+from numpy.typing import NDArray
+from pettingzoo import ParallelEnv
+
+from ..config import SimulationConfig
+from ..physics.engine import PhysicsEngine, StepResult
+from ..agents.base import ACTION_PRICE_MULTIPLIERS
+
+
+class HubSpokeHousingMarketEnv(ParallelEnv):
+  """
+  Two-level MARL environment: Hub observes full state, recommends actions;
+  landlords observe own state + hub recommendation, choose own actions.
+
+  The Hub is an external policy called internally during step(). PettingZoo
+  agents are only the landlords. The Hub reward and compliance data are
+  exposed via infos dicts and instance attributes.
+  """
+
+  metadata = {"name": "hub_spoke_housing_v0", "render_modes": []}
+
+  def __init__(
+    self,
+    config: Optional[SimulationConfig] = None,
+    hub_policy: Optional[Callable[[NDArray[np.float32]], NDArray[np.int64]]] = None,
+    render_mode: Optional[str] = None,
+  ):
+    """
+    Initialize the Hub-and-Spoke environment.
+
+    Args:
+      config: Simulation parameters. Uses defaults if None.
+      hub_policy: Callable(hub_obs) -> hub_actions array of shape (N,).
+                  If None, landlords receive a default "Hold" recommendation (0.5).
+      render_mode: PettingZoo render mode (unused, no rendering).
+    """
+    self._config = config or SimulationConfig()
+    self._hub_policy = hub_policy
+    self.render_mode = render_mode
+
+    N = self._config.num_landlords
+
+    # Agent identifiers: only landlords are PettingZoo agents
+    self.possible_agents = [f"landlord_{i}" for i in range(N)]
+
+    # Internal price tracker per agent
+    self._prices: NDArray[np.float32] = np.full(
+      N, self._config.initial_rent, dtype=np.float32,
+    )
+
+    # Price bounds (same as BaseAgent defaults)
+    self._price_floor: float = 500.0
+    self._price_ceiling: float = 5000.0
+
+    # Step counter for episode truncation
+    self._step_count: int = 0
+
+    # Physics engine (created fresh on reset)
+    self._engine: Optional[PhysicsEngine] = None
+
+    # Cache last step result for observation construction
+    self._last_result: Optional[StepResult] = None
+
+    # Hub state: track last recommendations for compliance computation
+    # Default to "Hold" (action 2) before any hub has acted
+    self._last_hub_recommendations: NDArray[np.int64] = np.full(N, 2, dtype=np.int64)
+    self._last_hub_reward: float = 0.0
+
+    # Pre-compute reward normalization constant (constant per config)
+    expected_revenue = (
+      self._config.initial_rent * self._config.num_tenants / N
+    )
+    expected_cost = self._config.marginal_cost * self._config.units_per_landlord
+    self._reward_norm: float = max(expected_revenue - expected_cost, 1.0)
+
+    # Revenue normalization for hub observations
+    self._revenue_norm: float = max(expected_revenue, 1.0)
+
+    # Landlord obs: 6 dims (original 5 + hub recommendation normalized to [0,1])
+    self._obs_space = gymnasium.spaces.Box(
+      low=0.0, high=1.0, shape=(6,), dtype=np.float32,
+    )
+    self._act_space = gymnasium.spaces.Discrete(5)
+
+    # Hub spaces (exposed for external reference, not used by PettingZoo)
+    self.hub_observation_space = gymnasium.spaces.Box(
+      low=0.0, high=1.0, shape=(4 * N + 3,), dtype=np.float32,
+    )
+    self.hub_action_space = gymnasium.spaces.MultiDiscrete([5] * N)
+
+  def reset(
+    self,
+    seed: Optional[int] = None,
+    options: Optional[dict] = None,
+  ) -> tuple[dict[str, NDArray[np.float32]], dict[str, dict]]:
+    """
+    Reset the environment for a new episode.
+
+    Creates a fresh PhysicsEngine, randomizes starting prices, runs one
+    initial engine step, then queries the hub policy for initial
+    recommendations embedded in the first landlord observations.
+
+    Returns:
+      Tuple of (observations, infos) dicts keyed by agent name.
+    """
+    self.agents = list(self.possible_agents)
+    N = self._config.num_landlords
+
+    # Re-use existing engine when possible
+    if self._engine is None:
+      if seed is not None:
+        self._config.seed = seed
+      self._engine = PhysicsEngine(config=self._config)
+    else:
+      self._engine.reset(seed=seed)
+
+    # Randomize starting prices ±10% around initial_rent
+    rng = np.random.default_rng(seed)
+    noise = rng.uniform(0.90, 1.10, N)
+    self._prices[:] = self._config.initial_rent * noise
+    self._step_count = 0
+
+    # Run one engine step with initial prices to get baseline metrics
+    self._last_result = self._engine.step(self._prices.copy())
+
+    # Reset hub state
+    self._last_hub_recommendations = np.full(N, 2, dtype=np.int64)
+    self._last_hub_reward = 0.0
+
+    # If hub policy exists, query it for initial recommendations
+    if self._hub_policy is not None:
+      hub_obs = self._build_hub_observation()
+      hub_actions = self._hub_policy(hub_obs)
+      self._last_hub_recommendations = np.asarray(hub_actions, dtype=np.int64)
+
+    # Build initial observations with hub recommendations
+    observations = {
+      agent: self._get_observation(i)
+      for i, agent in enumerate(self.agents)
+    }
+    infos = {
+      agent: self._build_agent_info(i, action=2)  # No real action yet
+      for i, agent in enumerate(self.agents)
+    }
+
+    return observations, infos
+
+  def step(
+    self,
+    actions: dict[str, int],
+  ) -> tuple[
+    dict[str, NDArray[np.float32]],
+    dict[str, float],
+    dict[str, bool],
+    dict[str, bool],
+    dict[str, dict],
+  ]:
+    """
+    Execute one month of simulation with Hub-and-Spoke dynamics.
+
+    Step sequence (from design doc):
+      1. Compute compliance: did each landlord follow the hub's recommendation?
+      2. Apply actual landlord actions as price multipliers
+      3. PhysicsEngine.step() runs with actual prices
+      4. Compute landlord rewards (own profit, identical to Control)
+      5. Compute Hub reward (Σ profit_i × compliance_i / reward_norm)
+      6. Build Hub observation from new state
+      7. Hub policy outputs new recommendations for next period
+      8. Build landlord observations (own data + hub rec as dim 5)
+      9. Record compliance flags in infos dict
+      10. Return (obs, rewards, terminated, truncated, infos)
+
+    Args:
+      actions: Dict mapping agent name -> action index (0-4).
+
+    Returns:
+      (observations, rewards, terminated, truncated, infos)
+    """
+    N = self._config.num_landlords
+
+    # 1. Compute compliance: did landlord action match hub's recommendation?
+    compliance = np.zeros(N, dtype=bool)
+    action_array = np.zeros(N, dtype=np.int64)
+    for i, agent in enumerate(self.agents):
+      action_array[i] = actions[agent]
+      compliance[i] = (actions[agent] == self._last_hub_recommendations[i])
+
+    # 2. Apply actual landlord actions as price multipliers
+    for i, agent in enumerate(self.agents):
+      action = actions[agent]
+      multiplier = ACTION_PRICE_MULTIPLIERS[action]
+      new_price = self._prices[i] * multiplier
+      self._prices[i] = np.clip(new_price, self._price_floor, self._price_ceiling)
+
+    # 3. PhysicsEngine.step()
+    assert self._engine is not None, "call reset() before step()"
+    self._last_result = self._engine.step(self._prices.copy())
+    self._step_count += 1
+
+    # 4. Compute landlord rewards (own profit) and hub reward
+    observations = {}
+    rewards = {}
+    terminated = {}
+    truncated = {}
+    infos = {}
+
+    hub_reward_sum = 0.0
+    for i, agent in enumerate(self.agents):
+      profit = self._compute_revenue(i) - self._compute_costs()
+      rewards[agent] = float(profit / self._reward_norm)
+
+      # Accumulate hub reward: profit * compliance
+      if compliance[i]:
+        hub_reward_sum += profit
+
+      terminated[agent] = False
+      truncated[agent] = self._step_count >= self._config.num_steps
+
+    # 5. Compute Hub reward using configured variant
+    self._last_hub_reward = self._compute_hub_reward(
+      compliance, rewards, hub_reward_sum,
+    )
+
+    # 6-7. Build hub observation and get new recommendations
+    if self._hub_policy is not None:
+      hub_obs = self._build_hub_observation()
+      hub_actions = self._hub_policy(hub_obs)
+      self._last_hub_recommendations = np.asarray(hub_actions, dtype=np.int64)
+    else:
+      # No hub policy — default Hold recommendation
+      self._last_hub_recommendations = np.full(N, 2, dtype=np.int64)
+
+    # 8-9. Build landlord observations and infos with compliance data
+    for i, agent in enumerate(self.agents):
+      observations[agent] = self._get_observation(i)
+      infos[agent] = self._build_agent_info(i, action=int(action_array[i]))
+      infos[agent]["complied"] = bool(compliance[i])
+
+    # If episode is truncated, clear the agent list
+    if self._step_count >= self._config.num_steps:
+      self.agents = []
+
+    return observations, rewards, terminated, truncated, infos
+
+  # ---- Space accessors (PettingZoo interface) ----
+
+  def observation_space(self, agent: str) -> gymnasium.spaces.Box:
+    """
+    Per-agent observation space: 6-dimensional normalized features.
+
+    Dims: [my_occupancy, my_avg_rent_norm, my_expiry_risk,
+           market_mean_price_norm, market_vacancy, hub_recommendation_norm]
+    """
+    return self._obs_space
+
+  def action_space(self, agent: str) -> gymnasium.spaces.Discrete:
+    """Per-agent action space: 5 discrete price adjustments."""
+    return self._act_space
+
+  # ---- Internal helpers ----
+
+  def _get_observation(self, agent_idx: int) -> NDArray[np.float32]:
+    """
+    Build the 6-dim normalized observation vector for one landlord.
+
+    Dims 0-4 are identical to HousingMarketEnv. Dim 5 is the hub's
+    recommendation normalized to [0,1] (0→action 0, 1→action 4).
+    When hub_policy is None, dim 5 defaults to 0.5 (Hold).
+    """
+    assert self._last_result is not None, "call reset() before _get_observation()"
+    assert self._engine is not None, "call reset() before _get_observation()"
+    result = self._last_result
+    units = self._config.units_per_landlord
+
+    # Dim 0: my_occupancy
+    my_occupancy = float(result.occupancy[agent_idx])
+
+    # Dim 1: my_avg_rent_norm
+    my_rent_norm = self._prices[agent_idx] / self._price_ceiling
+
+    # Dim 2: my_expiry_risk
+    expiring = self._engine.get_expiring_leases(agent_idx)
+    my_tenant_count = result.occupancy[agent_idx] * units
+    my_expiry_risk = expiring / (my_tenant_count + 1.0)
+
+    # Dim 3: market_mean_price_norm (computed once, same for all agents)
+    market_mean_norm = float(np.mean(self._prices)) / self._price_ceiling
+
+    # Dim 4: market_vacancy
+    market_vacancy = result.vacancies / self._config.num_tenants
+
+    # Dim 5: hub recommendation normalized to [0, 1]
+    # Maps action 0→0.0, 1→0.25, 2→0.5, 3→0.75, 4→1.0
+    hub_rec_norm = self._last_hub_recommendations[agent_idx] / 4.0
+
+    obs = np.array(
+      [my_occupancy, my_rent_norm, my_expiry_risk,
+       market_mean_norm, market_vacancy, hub_rec_norm],
+      dtype=np.float32,
+    )
+    return np.clip(obs, 0.0, 1.0)
+
+  def _build_hub_observation(self) -> NDArray[np.float32]:
+    """
+    Build the Hub's observation vector: full private data for all landlords
+    plus market-wide globals.
+
+    Layout: [occ_0, price_0, expiry_0, rev_0, ..., occ_N, price_N, expiry_N, rev_N,
+             market_vacancy, mean_price_norm, total_revenue_norm]
+    """
+    assert self._last_result is not None
+    assert self._engine is not None
+    result = self._last_result
+    N = self._config.num_landlords
+    units = self._config.units_per_landlord
+
+    hub_obs = np.zeros(4 * N + 3, dtype=np.float32)
+
+    # Per-landlord features (4 dims each)
+    for i in range(N):
+      base = i * 4
+      hub_obs[base + 0] = result.occupancy[i]                          # occupancy_i
+      hub_obs[base + 1] = self._prices[i] / self._price_ceiling        # price_norm_i
+      expiring = self._engine.get_expiring_leases(i)
+      tenant_count = result.occupancy[i] * units
+      hub_obs[base + 2] = expiring / (tenant_count + 1.0)              # expiry_risk_i
+      hub_obs[base + 3] = result.revenue[i] / self._revenue_norm       # revenue_norm_i
+
+    # Market globals (3 dims)
+    hub_obs[4 * N + 0] = result.vacancies / self._config.num_tenants   # market_vacancy
+    hub_obs[4 * N + 1] = float(np.mean(self._prices)) / self._price_ceiling  # mean_price_norm
+    total_revenue = float(np.sum(result.revenue))
+    hub_obs[4 * N + 2] = total_revenue / (self._revenue_norm * N)      # total_revenue_norm
+
+    return np.clip(hub_obs, 0.0, 1.0)
+
+  def _compute_hub_reward(
+    self,
+    compliance: NDArray[np.bool_],
+    landlord_rewards: dict[str, float],
+    compliant_profit_sum: float,
+  ) -> float:
+    """
+    Compute the Hub's reward using the configured variant.
+
+    Variants:
+      - "linear": Σ(profit_i × compliance_i) / reward_norm
+      - "power_law": Σ(profit_i) × compliance_rate^alpha / reward_norm
+      - "compliance_bonus": linear + beta bonus when compliance_rate > threshold
+    """
+    variant = self._config.hub_reward_variant
+    compliance_rate = float(np.mean(compliance))
+
+    if variant == "linear":
+      return compliant_profit_sum / self._reward_norm
+
+    elif variant == "power_law":
+      # Total profit weighted by compliance rate raised to alpha
+      total_profit = sum(landlord_rewards.values()) * self._reward_norm
+      alpha = self._config.hub_reward_alpha
+      return total_profit * (compliance_rate ** alpha) / self._reward_norm
+
+    elif variant == "compliance_bonus":
+      # Linear base + bonus when compliance exceeds threshold
+      base = compliant_profit_sum / self._reward_norm
+      if compliance_rate > self._config.hub_compliance_threshold:
+        base += self._config.hub_compliance_beta * compliance_rate
+      return base
+
+    else:
+      raise ValueError(f"Unknown hub_reward_variant: {variant}")
+
+  def _compute_revenue(self, agent_idx: int) -> float:
+    """Total monthly revenue for a landlord from rent collection."""
+    assert self._last_result is not None, "call reset() before _compute_revenue()"
+    return float(self._last_result.revenue[agent_idx])
+
+  def _compute_costs(self) -> float:
+    """Total monthly cost for a landlord (same for all agents)."""
+    return self._config.marginal_cost * self._config.units_per_landlord
+
+  def _build_agent_info(self, agent_idx: int, action: int) -> dict:
+    """
+    Build the infos dict entry for one landlord.
+
+    Includes hub_recommendation, complied flag, and the dollar price
+    the hub recommendation maps to.
+    """
+    hub_rec = int(self._last_hub_recommendations[agent_idx])
+    recommended_price = float(
+      self._prices[agent_idx] * ACTION_PRICE_MULTIPLIERS[hub_rec]
+    )
+    return {
+      "hub_recommendation": hub_rec,
+      "complied": False,  # Overwritten in step(); True on reset initial
+      "recommended_price": recommended_price,
+    }
