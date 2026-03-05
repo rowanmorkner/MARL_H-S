@@ -214,6 +214,8 @@ The landlord's action space is identical to the Control Group. The only differen
 
 #### Hub Reward
 
+**Option A (Primary): Compliance-Weighted Profit**
+
 The Hub is a platform business. Its revenue comes from subscriptions, and landlords only subscribe if the Hub's recommendations are profitable to follow. The Hub's reward must incentivize it to make recommendations that landlords will actually adopt:
 
 ```
@@ -233,7 +235,7 @@ Where:
 
 Alternate options for the Hub reward could include: 
 
-1. **superlinerar byt bounded - power law**
+1. **superlinear but bounded - power law**
 - `hub_reward = (Σ_i (landlord_profit_i × compliance_i))^α / reward_norm` 
 - where α > 1 to incentivize higher profits more strongly, but the reward is still bounded by the normalization factor. This could encourage the Hub to find recommendations that lead to higher profits, not just marginally better than the Control.
 
@@ -246,7 +248,7 @@ Alternate options for the Hub reward could include:
 - hub_reward = base_linear_reward × compliance_rate^γ 
 - This penalizes fragmented compliance naturally — if only half comply, the whole reward gets scaled down by 0.5^γ. With γ = 2 you'd multiply by 0.25 at 50% compliance vs 1.0 at full compliance.
 
-> Note: Start with this reward (Option A) for the main experiment. As a robustness check, we may explore Option B where the Hub also gets a small bonus for high compliance rates independent of profit level.
+> Note: Start with this reward (Option A) for the main experiment. As a robustness check, we may explore other options
 
 #### Landlord Reward (Treatment Group)
 
