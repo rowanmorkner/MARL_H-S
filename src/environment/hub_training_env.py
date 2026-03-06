@@ -145,8 +145,6 @@ class HubTrainingEnv(gymnasium.Env):
     """
     self._current_hub_action = np.asarray(hub_action, dtype=np.int64)
 
-    # Get current landlord observations from the inner env
-    # (these already include the previous hub recommendations)
     inner_agents = self._inner_env.agents
     if not inner_agents:
       # Episode already ended — return terminal state
@@ -158,7 +156,14 @@ class HubTrainingEnv(gymnasium.Env):
         {"hub_reward": 0.0, "compliance_rate": 0.0},
       )
 
-    # Build landlord observations by re-reading from inner env's cached state
+    # Write the Hub's NEW recommendations into the inner env BEFORE
+    # building landlord observations. Without this, landlords would see
+    # the PREVIOUS step's recommendation (stale _last_hub_recommendations),
+    # and compliance would be measured against the wrong action — causing
+    # a one-step credit assignment mismatch in Hub PPO training.
+    self._inner_env._last_hub_recommendations = self._current_hub_action.copy()
+
+    # Build landlord observations (now embedding the CURRENT hub recs)
     landlord_obs = {}
     for i, agent in enumerate(inner_agents):
       landlord_obs[agent] = self._inner_env._get_observation(i)

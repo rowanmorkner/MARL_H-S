@@ -233,3 +233,73 @@ class TestEpisodeTermination:
 
     # Should have accumulated some reward over 10 steps
     assert total_reward != 0.0
+
+
+# ---------------------------------------------------------------------------
+# Test: Reward timing — Hub recs visible in the SAME step
+# ---------------------------------------------------------------------------
+
+class TestRewardTiming:
+  """Verify Hub recommendations are seen by landlords in the same step,
+  so compliance is measured against the CURRENT action, not the previous one."""
+
+  def test_compliance_reflects_current_hub_action(self):
+    """When landlords always Hold (action 2), sending Hold (all 2s) as hub
+    action should yield 100% compliance in that SAME step."""
+    N = 3
+    env = HubTrainingEnv(
+      config=_default_config(num_landlords=N, num_steps=12),
+      frozen_landlord_policies=_always_hold_policy,  # always action 2
+    )
+    env.reset(seed=42)
+
+    # Hub recommends Hold (action 2) — matches landlord policy exactly
+    hold_action = np.full(N, 2, dtype=np.int64)
+    _, _, _, _, info = env.step(hold_action)
+    assert info["compliance_rate"] == 1.0, (
+      "Landlords always Hold and Hub recommended Hold — compliance should be "
+      "1.0 in the SAME step, not delayed to the next step."
+    )
+
+  def test_noncompliance_reflects_current_hub_action(self):
+    """When landlords always Hold (action 2), sending Hike (all 4s) as hub
+    action should yield 0% compliance in that SAME step."""
+    N = 3
+    env = HubTrainingEnv(
+      config=_default_config(num_landlords=N, num_steps=12),
+      frozen_landlord_policies=_always_hold_policy,  # always action 2
+    )
+    env.reset(seed=42)
+
+    # Hub recommends Aggressive Hike (action 4) — doesn't match Hold
+    hike_action = np.full(N, 4, dtype=np.int64)
+    _, _, _, _, info = env.step(hike_action)
+    assert info["compliance_rate"] == 0.0, (
+      "Landlords always Hold but Hub recommended Hike — compliance should be "
+      "0.0 in the SAME step."
+    )
+
+  def test_compliance_changes_with_hub_action_not_lagged(self):
+    """Compliance should change IMMEDIATELY when hub action changes,
+    not be lagged by one step."""
+    N = 3
+    env = HubTrainingEnv(
+      config=_default_config(num_landlords=N, num_steps=12),
+      frozen_landlord_policies=_always_hold_policy,
+    )
+    env.reset(seed=42)
+
+    # Step 1: Hub recommends Hold → should be 100% compliance
+    hold_action = np.full(N, 2, dtype=np.int64)
+    _, _, _, _, info1 = env.step(hold_action)
+
+    # Step 2: Hub recommends Hike → should be 0% compliance IMMEDIATELY
+    hike_action = np.full(N, 4, dtype=np.int64)
+    _, _, _, _, info2 = env.step(hike_action)
+
+    # Step 3: Hub recommends Hold again → should be 100% IMMEDIATELY
+    _, _, _, _, info3 = env.step(hold_action)
+
+    assert info1["compliance_rate"] == 1.0, "Step 1: Hold/Hold should be 100%"
+    assert info2["compliance_rate"] == 0.0, "Step 2: Hike/Hold should be 0% (not lagged)"
+    assert info3["compliance_rate"] == 1.0, "Step 3: Hold/Hold should be 100% (not lagged)"
