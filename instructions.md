@@ -170,6 +170,103 @@ economic references.
 | `--brand-pref-weight`            | 0.5   | Weight on tenant brand_pref × landlord_quality interaction |
 
 
+### Landlord Count Sweep
+
+Trains both Control and Treatment at multiple landlord counts. Optionally runs paired evaluation after each N with `--collect`.
+
+#### Quick (train + evaluate)
+
+```bash
+uv run python scripts/sweep_landlords.py --landlords 2 5 10 15 20 --collect
+```
+
+#### Diagnostic (reduced training, fast evaluation)
+
+```bash
+uv run python scripts/sweep_landlords.py \
+  --landlords 2 5 10 15 20 \
+  --outer-epochs 5 \
+  --landlord-steps 25000 \
+  --hub-steps 25000 \
+  --collect \
+  --eval-episodes 5 \
+  --eval-steps 60
+```
+
+#### CLI Options (Sweep)
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--landlords`      | 2 5 10 20 | Landlord counts to sweep |
+| `--only`           | *(both)* | Run only `control` or `treatment` |
+| `--dry-run`        | *(disabled)* | Print commands without executing |
+| `--collect`        | *(disabled)* | Run paired evaluation after each N |
+| `--eval-episodes`  | 5 | Evaluation episodes when `--collect` is used |
+| `--eval-steps`     | 60 | Evaluation episode length (months) when `--collect` is used |
+| `--episodes`       | 500 | Control group training episodes |
+| `--outer-epochs`   | 15 | Treatment group outer epochs |
+| `--landlord-steps` | 100000 | Treatment landlord steps per epoch |
+| `--hub-steps`      | 100000 | Treatment hub steps per epoch |
+| `--num-envs`       | 4 | Parallel env copies |
+
+---
+
+### Diagnostic Evaluation
+
+Runs paired Control vs Treatment episodes with matched seeds, writing per-landlord-month panel data to DuckDB. Then generates a diagnostic report with Go/No-Go signals.
+
+#### Step 1: Run Paired Evaluation
+
+```bash
+uv run python scripts/run_experiment.py \
+  --control-model models/sweep_ll_5_control/ippo_model.zip \
+  --treatment-dir models/sweep_ll_5_treatment/ \
+  --episodes 5 \
+  --num-steps 60 \
+  --num-landlords 5
+```
+
+#### Step 2: Generate Diagnostic Report
+
+```bash
+uv run python scripts/diagnostic_report.py
+uv run python scripts/diagnostic_report.py --experiment-id diag_ll_5
+```
+
+#### CLI Options (run_experiment.py)
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--control-model`  | *(required)* | Path to Control (IPPO) model `.zip` file |
+| `--treatment-dir`  | *(required)* | Directory with `hub_model.zip` and `landlord_model.zip` |
+| `--episodes`       | 5 | Number of matched-seed episodes |
+| `--num-steps`      | 60 | Episode length in months |
+| `--experiment-id`  | `diag_ll_{N}` | Label for this experiment in the DB |
+| `--db-path`        | `data/marl.duckdb` | DuckDB file path |
+| `--base-seed`      | 1000 | Seeds are `base_seed + episode_id` |
+
+All [shared simulation parameters](#shared-simulation-parameters) are also available.
+
+#### CLI Options (diagnostic_report.py)
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--experiment-id`  | *(all)* | Filter to a specific experiment |
+| `--db-path`        | `data/marl.duckdb` | DuckDB file path |
+| `--marginal-cost`  | 350 | Marginal cost for Lerner Index calculation |
+
+#### Diagnostic Signals
+
+The report checks three Go/No-Go criteria per landlord count:
+
+| Signal | Threshold | Meaning |
+|--------|-----------|---------|
+| Compliance rate | > 0.3 and increasing | Landlords are learning to follow Hub recommendations |
+| Action entropy | > 1.0 | Hub is using diverse recommendations (not collapsed) |
+| Price premium | > 0 | Treatment prices exceed Control (Hub is coordinating) |
+
+---
+
 ## TensorBoard Monitoring
 
 Launch TensorBoard in a **separate terminal** (same directory):
@@ -255,7 +352,7 @@ available (landlords, tenants, steps, income, rent, logit params, etc.).
 
 ## DuckDB Data Layer
 
-All simulation results live in `data/marl.duckdb`. The database has 4 tables:
+All simulation results live in `data/marl.duckdb`. The database has 5 tables:
 
 | Table | Granularity | Description |
 |-------|-------------|-------------|
@@ -263,6 +360,7 @@ All simulation results live in `data/marl.duckdb`. The database has 4 tables:
 | `market_history` | Per-landlord per-timestep | Prices, occupancy, revenue, moves |
 | `tenant_history` | Per-tenant per-timestep | Income, rent, landlord assignment, lease state |
 | `summary_stats` | One row per run | HHI, markup, homeless rate, convergence step |
+| `experiment_panel` | Per-landlord per-timestep per-condition | Paired Control vs Treatment evaluation data |
 
 ### Querying
 

@@ -52,6 +52,31 @@ CREATE TABLE IF NOT EXISTS runs (
     UNIQUE(run_name, run_number)
 );
 
+-- Experiment panel: landlord-month granularity data from paired Control vs Treatment runs.
+-- Used by run_experiment.py (write) and diagnostic_report.py (read).
+CREATE TABLE IF NOT EXISTS experiment_panel (
+    experiment_id            TEXT,
+    episode_id               INTEGER,
+    timestep                 INTEGER,
+    landlord_id              INTEGER,
+    condition                TEXT,
+    price                    DOUBLE,
+    occupancy                DOUBLE,
+    revenue                  DOUBLE,
+    profit                   DOUBLE,
+    vacancy_rate             DOUBLE,
+    market_mean_price        DOUBLE,
+    moves                    INTEGER,
+    expiry_risk              DOUBLE,
+    hub_recommendation_action INTEGER,
+    hub_recommended_price    DOUBLE,
+    landlord_action          INTEGER,
+    complied                 BOOLEAN,
+    hub_reward               DOUBLE,
+    num_landlords            INTEGER,
+    seed                     INTEGER
+);
+
 -- REVIEW(perf): No indexes on market_history or tenant_history — queries filtering by
 -- run_id + timestep will full-scan. Add: CREATE INDEX idx_mh_run ON market_history(run_id, timestep);
 CREATE TABLE IF NOT EXISTS market_history (
@@ -245,6 +270,33 @@ def insert_tenant_rows(
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         full_rows,
+    )
+
+
+def insert_panel_rows(
+    conn: duckdb.DuckDBPyConnection,
+    rows: list[tuple],
+) -> None:
+    """Batch insert experiment panel rows.
+
+    Each row tuple must match the experiment_panel column order:
+      (experiment_id, episode_id, timestep, landlord_id, condition,
+       price, occupancy, revenue, profit, vacancy_rate, market_mean_price,
+       moves, expiry_risk, hub_recommendation_action, hub_recommended_price,
+       landlord_action, complied, hub_reward, num_landlords, seed)
+    """
+    if not rows:
+        return
+    conn.executemany(
+        """
+        INSERT INTO experiment_panel (
+            experiment_id, episode_id, timestep, landlord_id, condition,
+            price, occupancy, revenue, profit, vacancy_rate, market_mean_price,
+            moves, expiry_risk, hub_recommendation_action, hub_recommended_price,
+            landlord_action, complied, hub_reward, num_landlords, seed
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        rows,
     )
 
 
