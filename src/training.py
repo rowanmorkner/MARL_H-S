@@ -11,7 +11,8 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from collections.abc import Callable
+from typing import Any, Optional, Union
 
 import numpy as np
 import supersuit as ss
@@ -21,6 +22,116 @@ from stable_baselines3.common.vec_env.base_vec_env import VecEnvIndices
 
 from src.config import SimulationConfig
 from src.environment import HousingMarketEnv
+
+
+# ---------------------------------------------------------------------------
+# Freeze / thaw utilities for alternating optimization
+# ---------------------------------------------------------------------------
+
+def freeze_policy(model: PPO) -> PPO:
+    """
+    Freeze an SB3 PPO model in-place for use as a fixed policy.
+
+    Sets the policy to eval mode and disables gradient tracking on all
+    parameters to save memory. The model can still be used for inference
+    via model.predict(obs, deterministic=True).
+
+    SB3's predict() already wraps inference in torch.no_grad(), so no
+    additional context manager is needed at call sites.
+
+    Call thaw_policy() to re-enable training on the same model.
+
+    Args:
+        model: A trained (or partially trained) SB3 PPO model.
+
+    Returns:
+        The same model (mutated in-place), for chaining convenience.
+    """
+    model.policy.set_training_mode(False)
+    for param in model.policy.parameters():
+        param.requires_grad_(False)
+    return model
+
+
+def thaw_policy(model: PPO) -> PPO:
+    """
+    Thaw a previously frozen SB3 PPO model so it can be trained again.
+
+    Re-enables gradient tracking on all parameters and sets the policy
+    back to training mode. This is the inverse of freeze_policy().
+
+    Args:
+        model: A frozen SB3 PPO model.
+
+    Returns:
+        The same model (mutated in-place), for chaining convenience.
+    """
+    model.policy.set_training_mode(True)
+    for param in model.policy.parameters():
+        param.requires_grad_(True)
+    return model
+
+
+def create_frozen_hub_policy(
+    hub_model: PPO,
+    num_landlords: int,
+) -> Callable[[np.ndarray], np.ndarray]:
+    """
+    Create a frozen hub policy callable for HubSpokeHousingMarketEnv.
+
+    Returns a function matching the hub_policy signature:
+        (hub_obs: NDArray[float32]) -> NDArray[int64] of shape (num_landlords,)
+
+    The hub model is frozen in-place (eval mode, no gradients).
+
+    WARNING: The returned closure captures hub_model by reference. If the
+    model is later thawed and retrained (as in the alternating loop), the
+    closure's behavior will change. This is intentional for the two-level
+    loop but callers should be aware.
+
+    Args:
+        hub_model: Trained PPO model with MultiDiscrete([5]*N) action space.
+        num_landlords: Expected number of landlords (N). Used to validate
+            the model's action space shape.
+
+    Returns:
+        Callable suitable for HubSpokeHousingMarketEnv(hub_policy=...).
+    """
+    # Validate action space shape matches num_landlords
+    act_shape = hub_model.action_space.shape
+    assert act_shape == (num_landlords,), (
+        f"Hub model action space shape {act_shape} does not match "
+        f"num_landlords={num_landlords}. Expected ({num_landlords},)."
+    )
+
+    freeze_policy(hub_model)
+
+    def _hub_policy(hub_obs: np.ndarray) -> np.ndarray:
+        """Deterministic hub inference: obs -> array of N recommendations."""
+        action, _ = hub_model.predict(hub_obs, deterministic=True)
+        return np.asarray(action, dtype=np.int64)
+
+    return _hub_policy
+
+
+def create_frozen_landlord_policies(
+    landlord_model: PPO,
+) -> PPO:
+    """
+    Freeze a landlord IPPO model for use inside HubTrainingEnv.
+
+    HubTrainingEnv._get_landlord_actions() already accepts a raw PPO model
+    and calls model.predict(obs, deterministic=True) per agent. We freeze
+    the model in-place and return it directly — no wrapper needed.
+
+    Args:
+        landlord_model: Trained shared-parameter IPPO model.
+
+    Returns:
+        The frozen PPO model, compatible with
+        HubTrainingEnv(frozen_landlord_policies=...).
+    """
+    return freeze_policy(landlord_model)
 
 
 # ---------------------------------------------------------------------------
@@ -103,6 +214,8 @@ def make_env(
     config: SimulationConfig,
     num_vec_envs: int = 1,
     num_cpus: int = 0,
+    env_class: Optional[type] = None,
+    env_kwargs: Optional[dict[str, Any]] = None,
 ) -> SB3VecEnvAdapter:
     """
     Build SB3-compatible vectorized env from PettingZoo parallel env.
@@ -116,11 +229,22 @@ def make_env(
       config: Simulation parameters.
       num_vec_envs: Number of env copies to run in parallel.
       num_cpus: Number of CPUs for subprocess parallelism (0 = in-process).
+      env_class: PettingZoo ParallelEnv class to instantiate.
+          Defaults to HousingMarketEnv. Pass HubSpokeHousingMarketEnv for
+          treatment training with a hub policy.
+      env_kwargs: Extra keyword arguments forwarded to env_class constructor
+          (in addition to config). E.g. {"hub_policy": frozen_hub_callable}.
 
     Returns:
       SB3-compatible VecEnv where num_envs = num_landlords * num_vec_envs.
     """
-    env = HousingMarketEnv(config)
+    # Default to the standard control environment
+    if env_class is None:
+        env_class = HousingMarketEnv
+    if env_kwargs is None:
+        env_kwargs = {}
+
+    env = env_class(config, **env_kwargs)
     vec_env = ss.pettingzoo_env_to_vec_env_v1(env)
 
     if num_cpus <= 1:
@@ -139,8 +263,11 @@ def make_env(
 
         # Pickle the config + constructor pipeline (not a live env) so each
         # subprocess builds a fresh env with independent rng/state.
-        def _make_fresh_vec_env(cfg=config):
-            e = HousingMarketEnv(cfg)
+        # Capture env_class and env_kwargs for subprocess construction.
+        _cls = env_class
+        _kw = env_kwargs
+        def _make_fresh_vec_env(cfg=config, cls=_cls, kw=_kw):
+            e = cls(cfg, **kw)
             return ss.pettingzoo_env_to_vec_env_v1(e)
         pickled_factory = cloudpickle.dumps(_make_fresh_vec_env)
         env_fns = [lambda p=pickled_factory: cloudpickle.loads(p)() for _ in range(num_vec_envs)]
@@ -188,10 +315,13 @@ class TrainingConfig:
 def train_ippo(
     sim_config: SimulationConfig,
     train_config: TrainingConfig,
-    save_dir: Path,
+    save_dir: Optional[Path] = None,
     verbose: int = 0,
     tensorboard_dir: Optional[Path] = None,
     num_vec_envs: int = 1,
+    env_class: Optional[type] = None,
+    env_kwargs: Optional[dict[str, Any]] = None,
+    landlord_model: Optional[PPO] = None,
 ) -> dict:
     """
     Train an IPPO model, save it, and return metrics.
@@ -203,10 +333,15 @@ def train_ippo(
       verbose: SB3 verbosity level (0=silent, 1=info).
       tensorboard_dir: If provided, enable TensorBoard logging with
                        economic telemetry callback to this directory.
+      env_class: PettingZoo ParallelEnv class. Defaults to HousingMarketEnv.
+          Pass HubSpokeHousingMarketEnv for treatment training.
+      env_kwargs: Extra kwargs for env constructor (e.g. hub_policy).
+      landlord_model: Existing PPO model to continue training. If None,
+          creates a new model from scratch.
 
     Returns:
       Dict with keys: model_path, total_timesteps, training_time_s,
-                      mean_reward_per_step, total_eval_reward.
+                      mean_reward_per_step, total_eval_reward, landlord_model.
     """
     # Total timesteps = episodes * steps_per_episode * num_agents
     total_timesteps = (
@@ -215,7 +350,13 @@ def train_ippo(
 
     # Build environment (optionally parallel)
     num_cpus = num_vec_envs if num_vec_envs > 1 else 0
-    vec_env = make_env(sim_config, num_vec_envs=num_vec_envs, num_cpus=num_cpus)
+    vec_env = make_env(
+        sim_config,
+        num_vec_envs=num_vec_envs,
+        num_cpus=num_cpus,
+        env_class=env_class,
+        env_kwargs=env_kwargs,
+    )
 
     # PPO with shared MLP policy across all agents
     # n_steps = episode length (one full episode per rollout)
@@ -227,19 +368,25 @@ def train_ippo(
     # Enable TensorBoard logging if a directory is provided
     tb_log = str(tensorboard_dir) if tensorboard_dir else None
 
-    model = PPO(
-        "MlpPolicy",
-        vec_env,
-        learning_rate=train_config.learning_rate,
-        n_steps=n_steps,
-        batch_size=train_config.batch_size,
-        n_epochs=train_config.n_epochs,
-        gamma=train_config.gamma,
-        verbose=verbose,
-        device="cpu",
-        policy_kwargs=dict(net_arch=list(train_config.net_arch)),
-        tensorboard_log=tb_log,
-    )
+    # Create a new model or resume training from an existing one
+    if landlord_model is None:
+        model = PPO(
+            "MlpPolicy",
+            vec_env,
+            learning_rate=train_config.learning_rate,
+            n_steps=n_steps,
+            batch_size=train_config.batch_size,
+            n_epochs=train_config.n_epochs,
+            gamma=train_config.gamma,
+            verbose=verbose,
+            device="cpu",
+            policy_kwargs=dict(net_arch=list(train_config.net_arch)),
+            tensorboard_log=tb_log,
+        )
+    else:
+        # Continue training an existing model on the (potentially new) env
+        model = landlord_model
+        model.set_env(vec_env)
 
     # Build callback list (economic telemetry when TensorBoard is enabled)
     callbacks = []
@@ -264,28 +411,31 @@ def train_ippo(
     )
     training_time_s = time.perf_counter() - t0
 
-    # Save model
-    save_dir.mkdir(parents=True, exist_ok=True)
-    model_path = save_dir / "ippo_model"
-    model.save(str(model_path))
+    # Save model and config (skipped when save_dir is None, e.g. in two-level loop)
+    model_path_str = None
+    if save_dir is not None:
+        save_dir.mkdir(parents=True, exist_ok=True)
+        model_path = save_dir / "ippo_model"
+        model.save(str(model_path))
+        model_path_str = str(model_path) + ".zip"
 
-    # REVIEW(zen): Custom text format is not machine-readable. Use JSON or dataclasses.asdict()
-    # for easy reload. Current format requires manual parsing to reproduce a run.
-    # Save config for reproducibility
-    config_path = save_dir / "config.txt"
-    with open(config_path, "w") as f:
-        f.write(f"episodes={train_config.episodes}\n")
-        f.write(f"learning_rate={train_config.learning_rate}\n")
-        f.write(f"batch_size={train_config.batch_size}\n")
-        f.write(f"n_epochs={train_config.n_epochs}\n")
-        f.write(f"gamma={train_config.gamma}\n")
-        f.write(f"net_arch={train_config.net_arch}\n")
-        f.write(f"num_landlords={sim_config.num_landlords}\n")
-        f.write(f"num_tenants={sim_config.num_tenants}\n")
-        f.write(f"num_steps={sim_config.num_steps}\n")
-        f.write(f"seed={sim_config.seed}\n")
-        f.write(f"num_vec_envs={num_vec_envs}\n")
-        f.write(f"total_timesteps={total_timesteps}\n")
+        # REVIEW(zen): Custom text format is not machine-readable. Use JSON or dataclasses.asdict()
+        # for easy reload. Current format requires manual parsing to reproduce a run.
+        # Save config for reproducibility
+        config_path = save_dir / "config.txt"
+        with open(config_path, "w") as f:
+            f.write(f"episodes={train_config.episodes}\n")
+            f.write(f"learning_rate={train_config.learning_rate}\n")
+            f.write(f"batch_size={train_config.batch_size}\n")
+            f.write(f"n_epochs={train_config.n_epochs}\n")
+            f.write(f"gamma={train_config.gamma}\n")
+            f.write(f"net_arch={train_config.net_arch}\n")
+            f.write(f"num_landlords={sim_config.num_landlords}\n")
+            f.write(f"num_tenants={sim_config.num_tenants}\n")
+            f.write(f"num_steps={sim_config.num_steps}\n")
+            f.write(f"seed={sim_config.seed}\n")
+            f.write(f"num_vec_envs={num_vec_envs}\n")
+            f.write(f"total_timesteps={total_timesteps}\n")
 
     # Quick eval: run one episode and measure total reward.
     # VecEnv auto-resets on done, so we stop accumulating rewards once we
@@ -315,9 +465,112 @@ def train_ippo(
     mean_reward_per_step = total_eval_reward / max(eval_steps, 1)
 
     return {
-        "model_path": str(model_path) + ".zip",
+        "landlord_model": model,
+        "model_path": model_path_str,
         "total_timesteps": total_timesteps,
         "training_time_s": round(training_time_s, 2),
         "mean_reward_per_step": round(mean_reward_per_step, 4),
         "total_eval_reward": round(total_eval_reward, 4),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Hub PPO training (single-agent, standard Gymnasium — no SuperSuit needed)
+# ---------------------------------------------------------------------------
+
+def train_hub(
+    sim_config: SimulationConfig,
+    frozen_landlord_policies: Union[Callable, PPO],
+    total_timesteps: int,
+    learning_rate: float = 3e-4,
+    batch_size: int = 2048,
+    save_dir: Optional[Path] = None,
+    hub_model: Optional[PPO] = None,
+    verbose: int = 0,
+    tensorboard_dir: Optional[Path] = None,
+) -> dict:
+    """
+    Train the Hub PPO policy against frozen landlord policies.
+
+    The Hub is a standard single-agent RL problem using HubTrainingEnv,
+    which wraps HubSpokeHousingMarketEnv and runs frozen landlords internally.
+
+    Args:
+        sim_config: Simulation / environment parameters.
+        frozen_landlord_policies: Frozen landlord model or callable, passed
+            directly to HubTrainingEnv.
+        total_timesteps: Number of environment steps to train for.
+        learning_rate: PPO learning rate.
+        batch_size: PPO mini-batch size.
+        save_dir: Directory to save the trained hub model. Skips save if None.
+        hub_model: Existing PPO model to continue training. If None, creates
+            a new model from scratch.
+        verbose: SB3 verbosity level (0=silent, 1=info).
+        tensorboard_dir: If provided, enable TensorBoard logging.
+
+    Returns:
+        Dict with keys: hub_model, model_path, total_timesteps,
+                        training_time_s, mean_eval_reward.
+    """
+    from src.environment.hub_training_env import HubTrainingEnv
+
+    # Build Hub training environment
+    env = HubTrainingEnv(
+        config=sim_config,
+        frozen_landlord_policies=frozen_landlord_policies,
+    )
+
+    tb_log = str(tensorboard_dir) if tensorboard_dir else None
+
+    # Create or reuse the Hub PPO model
+    if hub_model is None:
+        # n_steps = episode length so each rollout is one full episode
+        hub_model = PPO(
+            "MlpPolicy",
+            env,
+            learning_rate=learning_rate,
+            n_steps=sim_config.num_steps,
+            batch_size=batch_size,
+            gamma=0.99,
+            ent_coef=0.01,  # Higher entropy for exploration of recommendation space
+            verbose=verbose,
+            device="cpu",
+            policy_kwargs=dict(net_arch=[64, 64]),
+            tensorboard_log=tb_log,
+        )
+    else:
+        # Continue training an existing model on the new env
+        hub_model.set_env(env)
+
+    # Train
+    t0 = time.perf_counter()
+    hub_model.learn(total_timesteps=total_timesteps)
+    training_time_s = time.perf_counter() - t0
+
+    # Save model if directory provided
+    model_path_str = None
+    if save_dir is not None:
+        save_dir.mkdir(parents=True, exist_ok=True)
+        model_path = save_dir / "hub_model"
+        hub_model.save(str(model_path))
+        model_path_str = str(model_path) + ".zip"
+
+    # Quick eval: run one episode and measure total Hub reward
+    obs, info = env.reset()
+    total_eval_reward = 0.0
+    done = False
+    while not done:
+        action, _ = hub_model.predict(np.asarray(obs), deterministic=True)
+        obs, reward, terminated, truncated, info = env.step(action)
+        total_eval_reward += reward
+        done = terminated or truncated
+
+    env.close()
+
+    return {
+        "hub_model": hub_model,
+        "model_path": model_path_str,
+        "total_timesteps": total_timesteps,
+        "training_time_s": round(training_time_s, 2),
+        "mean_eval_reward": round(total_eval_reward / max(sim_config.num_steps, 1), 4),
     }
