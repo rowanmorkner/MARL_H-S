@@ -1,12 +1,14 @@
 ## Training
 
-### Quick (all defaults)
+### Control Group (IPPO — independent landlords, no Hub)
+
+#### Quick (all defaults)
 
 ```bash
 uv run python scripts/train_ippo.py
 ```
 
-### Full (all flags, modify and paste)
+#### Full (all flags, modify and paste)
 
 ```bash
 uv run python scripts/train_ippo.py \
@@ -36,9 +38,7 @@ uv run python scripts/train_ippo.py \
   --num-envs 8
 ```
 
-### CLI Options
-
-#### Training-Specific
+#### CLI Options (Control)
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -48,9 +48,94 @@ uv run python scripts/train_ippo.py \
 | `--save-dir`            | `models/ippo_N` *(auto-incremented)* | Where to save the trained model |
 | `--tensorboard`         | *(disabled)* | Directory for TensorBoard economic telemetry |
 
+---
+
+### Treatment Group (Two-Level — Hub + landlords, alternating optimization)
+
+Trains the Hub and landlord policies via alternating optimization: freeze Hub → train landlords (IPPO) → freeze landlords → train Hub (PPO) → evaluate → check convergence. Repeats for `--outer-epochs` or until convergence.
+
+#### Quick (all defaults)
+
+```bash
+uv run python scripts/train_two_level.py
+```
+
+#### Full (all flags, modify and paste)
+
+```bash
+uv run python scripts/train_two_level.py \
+  --outer-epochs 15 \
+  --landlord-steps 100000 \
+  --hub-steps 100000 \
+  --lr 3e-4 \
+  --hub-lr 3e-4 \
+  --batch-size 2048 \
+  --num-envs 4 \
+  --save-dir models/two_level_1 \
+  --tensorboard tb_logs \
+  --convergence-window 5 \
+  --reward-var-threshold 0.01 \
+  --compliance-slope-threshold 0.005 \
+  --price-cv-threshold 0.02 \
+  --num-landlords 5 \
+  --num-tenants 1000 \
+  --num-steps 120 \
+  --seed 42 \
+  --hub-reward-variant linear
+```
+
+#### CLI Options (Treatment)
+
+##### Two-Level Training
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--outer-epochs`        | 15     | Number of outer alternating epochs |
+| `--landlord-steps`      | 100000 | Timesteps per landlord IPPO training phase |
+| `--hub-steps`           | 100000 | Timesteps per Hub PPO training phase |
+| `--lr`                  | 3e-4   | Landlord IPPO learning rate |
+| `--hub-lr`              | 3e-4   | Hub PPO learning rate |
+| `--batch-size`          | 2048   | Mini-batch size for PPO updates |
+| `--num-envs`            | 4      | Number of parallel env copies for landlord rollouts |
+| `--save-dir`            | `models/two_level_N` *(auto-incremented)* | Where to save models + logs |
+| `--tensorboard`         | *(disabled)* | Directory for TensorBoard logging |
+
+##### Convergence Criteria
+
+Training stops early if any criterion is met within the sliding window:
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--convergence-window`          | 5     | Number of outer epochs in the sliding window |
+| `--reward-var-threshold`        | 0.01  | Landlord reward variance threshold |
+| `--compliance-slope-threshold`  | 0.005 | Compliance rate slope threshold |
+| `--price-cv-threshold`          | 0.02  | Cross-landlord price CV threshold |
+
+##### Hub Simulation Parameters
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--hub-reward-variant`          | `linear` | Hub reward function: `linear`, `power_law`, or `compliance_bonus` |
+
+#### Output Structure
+
+```
+models/two_level_N/
+  hub_model.zip            # Final Hub PPO model
+  landlord_model.zip       # Final landlord IPPO model
+  config.json              # Full config for reproducibility
+  training_log.json        # Per-epoch metrics (rewards, compliance, prices, HHI)
+  checkpoints/
+    hub_epoch_0.zip        # Per-epoch Hub checkpoints
+    landlord_epoch_0.zip   # Per-epoch landlord checkpoints
+    ...
+```
+
+---
+
 #### Shared Simulation Parameters
 
-These flags are available to both `train_ippo.py` and `collect_data.py`.
+These flags are available to `train_ippo.py`, `train_two_level.py`, and `collect_data.py`.
 
 | Flag | Default | Description |
 |------|---------|-------------|
