@@ -5,7 +5,10 @@ Extends HousingMarketEnv by adding a Hub policy that observes the full market
 state and outputs per-landlord recommendations. The Hub acts inside step() —
 it is NOT a PettingZoo agent. Only landlords are PettingZoo agents.
 
-Landlord observation space: Box(6,) — original 5 dims + hub recommendation.
+Landlord observation space:
+  - hub_info_advantage=True (default):  Box(4,) — own data + hub recommendation
+    (no market stats — hub rec is the only market intelligence channel)
+  - hub_info_advantage=False: Box(6,) — original 5 dims + hub recommendation
 Hub observation space: Box(4*N + 3) — per-landlord private data + market globals.
 Hub action space: MultiDiscrete([5]*N) — one recommendation per landlord.
 """
@@ -102,9 +105,22 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
     # Revenue normalization for hub observations
     self._revenue_norm: float = max(expected_revenue, 1.0)
 
-    # Landlord obs: 6 dims (original 5 + hub recommendation normalized to [0,1])
+    # Information asymmetry: when hub_info_advantage is True, landlords
+    # lose market-level stats (mean price, vacancy) and rely on the hub
+    # recommendation as their only market intelligence — matching the
+    # RealPage mechanism where landlords subscribe for data they lack.
+    self._info_advantage: bool = self._config.hub_info_advantage
+
+    if self._info_advantage:
+      # 4 dims: [my_occupancy, my_rent_norm, my_expiry_risk, hub_rec_norm]
+      obs_dim = 4
+    else:
+      # 6 dims: [my_occupancy, my_rent_norm, my_expiry_risk,
+      #          market_mean_price, market_vacancy, hub_rec_norm]
+      obs_dim = 6
+
     self._obs_space = gymnasium.spaces.Box(
-      low=0.0, high=1.0, shape=(6,), dtype=np.float32,
+      low=0.0, high=1.0, shape=(obs_dim,), dtype=np.float32,
     )
     self._act_space = gymnasium.spaces.Discrete(5)
 
@@ -288,12 +304,7 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
   # ---- Space accessors (PettingZoo interface) ----
 
   def observation_space(self, agent: str) -> gymnasium.spaces.Box:
-    """
-    Per-agent observation space: 6-dimensional normalized features.
-
-    Dims: [my_occupancy, my_avg_rent_norm, my_expiry_risk,
-           market_mean_price_norm, market_vacancy, hub_recommendation_norm]
-    """
+    """Per-agent observation space (4-dim or 6-dim depending on hub_info_advantage)."""
     return self._obs_space
 
   def action_space(self, agent: str) -> gymnasium.spaces.Discrete:
@@ -304,43 +315,47 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
 
   def _get_observation(self, agent_idx: int) -> NDArray[np.float32]:
     """
-    Build the 6-dim normalized observation vector for one landlord.
+    Build the normalized observation vector for one landlord.
 
-    Dims 0-4 are identical to HousingMarketEnv. Dim 5 is the hub's
-    recommendation normalized to [0,1] (0→action 0, 1→action 4).
-    When hub_policy is None, dim 5 defaults to 0.5 (Hold).
+    When hub_info_advantage=True (default):
+      4 dims: [my_occupancy, my_rent_norm, my_expiry_risk, hub_rec_norm]
+      Market stats removed — hub rec is the only market intelligence.
+
+    When hub_info_advantage=False:
+      6 dims: [my_occupancy, my_rent_norm, my_expiry_risk,
+               market_mean_price_norm, market_vacancy, hub_rec_norm]
     """
     assert self._last_result is not None, "call reset() before _get_observation()"
     assert self._engine is not None, "call reset() before _get_observation()"
     result = self._last_result
     units = self._config.units_per_landlord
 
-    # Dim 0: my_occupancy
+    # Private data (always included)
     my_occupancy = float(result.occupancy[agent_idx])
-
-    # Dim 1: my_avg_rent_norm
     my_rent_norm = self._prices[agent_idx] / self._price_ceiling
-
-    # Dim 2: my_expiry_risk
     expiring = self._cached_expiring_leases[agent_idx]
     my_tenant_count = result.occupancy[agent_idx] * units
     my_expiry_risk = expiring / (my_tenant_count + 1.0)
 
-    # Dim 3: market_mean_price_norm (computed once, same for all agents)
-    market_mean_norm = float(np.mean(self._prices)) / self._price_ceiling
-
-    # Dim 4: market_vacancy
-    market_vacancy = result.vacancies / self._config.num_tenants
-
-    # Dim 5: hub recommendation normalized to [0, 1]
+    # Hub recommendation normalized to [0, 1]
     # Maps action 0→0.0, 1→0.25, 2→0.5, 3→0.75, 4→1.0
     hub_rec_norm = self._last_hub_recommendations[agent_idx] / 4.0
 
-    obs = np.array(
-      [my_occupancy, my_rent_norm, my_expiry_risk,
-       market_mean_norm, market_vacancy, hub_rec_norm],
-      dtype=np.float32,
-    )
+    if self._info_advantage:
+      # 4-dim: own data + hub rec (no market stats)
+      obs = np.array(
+        [my_occupancy, my_rent_norm, my_expiry_risk, hub_rec_norm],
+        dtype=np.float32,
+      )
+    else:
+      # 6-dim: own data + market stats + hub rec
+      market_mean_norm = float(np.mean(self._prices)) / self._price_ceiling
+      market_vacancy = result.vacancies / self._config.num_tenants
+      obs = np.array(
+        [my_occupancy, my_rent_norm, my_expiry_risk,
+         market_mean_norm, market_vacancy, hub_rec_norm],
+        dtype=np.float32,
+      )
     return np.clip(obs, 0.0, 1.0)
 
   def _build_hub_observation(self) -> NDArray[np.float32]:

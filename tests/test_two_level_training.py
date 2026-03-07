@@ -73,11 +73,15 @@ class _DummyHubEnv(Env):
 
 
 class _DummyLandlordEnv(Env):
-    """Minimal Gymnasium env matching landlord's 6-dim obs / Discrete(5) action."""
+    """Minimal Gymnasium env matching landlord's 4-dim obs / Discrete(5) action.
+
+    Default hub_info_advantage=True gives 4-dim obs:
+    [occupancy, rent_norm, expiry_risk, hub_rec_norm]
+    """
 
     def __init__(self):
         super().__init__()
-        self.observation_space = Box(low=0.0, high=1.0, shape=(6,), dtype=np.float32)
+        self.observation_space = Box(low=0.0, high=1.0, shape=(4,), dtype=np.float32)
         self.action_space = Discrete(5)
 
     def reset(self, seed=None, options=None):
@@ -231,11 +235,11 @@ class TestCreateFrozenHubPolicy:
         env = HubSpokeHousingMarketEnv(config=config, hub_policy=policy_fn)
         obs, _ = env.reset(seed=42)
 
-        # Hub recommendation should appear in dim 5 of each landlord's obs
+        # Hub recommendation should appear in last dim of each landlord's obs
         for agent in env.agents:
-            assert obs[agent].shape == (6,)
-            # Dim 5 should be a valid normalized value [0, 1]
-            assert 0.0 <= obs[agent][5] <= 1.0
+            assert obs[agent].shape == (4,)
+            # Last dim should be a valid normalized value [0, 1]
+            assert 0.0 <= obs[agent][-1] <= 1.0
 
         # Should be able to step without error
         actions = {agent: 2 for agent in env.agents}
@@ -271,10 +275,10 @@ class TestCreateFrozenLandlordPolicies:
             assert not param.requires_grad, f"Parameter {name} still requires grad"
 
     def test_frozen_model_predicts_landlord_obs(self):
-        """Frozen landlord model can predict from 6-dim observations."""
+        """Frozen landlord model can predict from 4-dim observations."""
         model = _train_dummy_landlord_model()
         frozen = create_frozen_landlord_policies(model)
-        obs = np.random.rand(6).astype(np.float32)
+        obs = np.random.rand(4).astype(np.float32)
         action, _ = frozen.predict(obs, deterministic=True)
         assert 0 <= int(action) <= 4
 
@@ -344,7 +348,7 @@ class TestFrozenWeightsImmutable:
 
         # Run many predictions
         for _ in range(50):
-            obs = np.random.rand(6).astype(np.float32)
+            obs = np.random.rand(4).astype(np.float32)
             model.predict(obs, deterministic=True)
 
         # All weights should be exactly identical
@@ -439,10 +443,10 @@ class TestMakeEnvParameterization:
             env_class=HubSpokeHousingMarketEnv,
             env_kwargs={"hub_policy": None},
         )
-        # HubSpokeHousingMarketEnv has 6-dim obs (5 base + hub rec)
-        assert vec_env.observation_space.shape == (6,)
+        # HubSpokeHousingMarketEnv has 4-dim obs (3 private + hub rec)
+        assert vec_env.observation_space.shape == (4,)
         obs = vec_env.reset()
-        assert obs.shape[1] == 6  # (num_envs, 6)
+        assert obs.shape[1] == 4  # (num_envs, 4)
         vec_env.close()
 
     def test_hub_spoke_with_frozen_hub_policy(self):
@@ -458,7 +462,7 @@ class TestMakeEnvParameterization:
             env_kwargs={"hub_policy": policy_fn},
         )
         obs = vec_env.reset()
-        assert obs.shape == (N, 6)
+        assert obs.shape == (N, 4)
         vec_env.close()
 
     def test_action_space_unchanged(self):
@@ -579,8 +583,8 @@ class TestTrainIppoWithHubEnv:
                 env_kwargs={"hub_policy": None},
             )
             model = result["landlord_model"]
-            # The model's observation space should be Box(6,)
-            assert model.observation_space.shape == (6,)
+            # The model's observation space should be Box(4,)
+            assert model.observation_space.shape == (4,)
 
     def test_hub_env_with_frozen_hub_policy(self):
         """train_ippo() works with a frozen hub policy in env_kwargs."""
@@ -619,10 +623,10 @@ class TestTrainIppoWithHubEnv:
             )
             # Load the saved model
             loaded_model = PPO.load(result["model_path"])
-            assert loaded_model.observation_space.shape == (6,)
+            assert loaded_model.observation_space.shape == (4,)
 
             # Verify it can predict
-            obs = np.random.rand(6).astype(np.float32)
+            obs = np.random.rand(4).astype(np.float32)
             action, _ = loaded_model.predict(obs, deterministic=True)
             assert 0 <= int(action) <= 4
 
@@ -1091,8 +1095,8 @@ class TestEndToEndTwoLevelTraining:
                 env_class=HubSpokeHousingMarketEnv,
                 env_kwargs={"hub_policy": None},
             )
-            # Landlord model has 6-dim obs
-            assert result["landlord_model"].observation_space.shape == (6,)
+            # Landlord model has 4-dim obs
+            assert result["landlord_model"].observation_space.shape == (4,)
 
             # Train hub
             frozen_landlord = create_frozen_landlord_policies(result["landlord_model"])
@@ -1495,7 +1499,7 @@ class TestSingleLandlordEdgeCase:
         obs, _ = env.reset(seed=42)
 
         assert len(env.agents) == 1
-        assert obs["landlord_0"].shape == (6,)
+        assert obs["landlord_0"].shape == (4,)
 
         actions = {"landlord_0": 2}
         obs, rewards, terminated, truncated, infos = env.step(actions)

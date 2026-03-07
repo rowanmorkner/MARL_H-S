@@ -55,6 +55,7 @@ class SimulationConfig:
     hub_reward_alpha: float = 1.5            # Exponent for power-law reward variant
     hub_compliance_threshold: float = 0.5    # Min compliance rate for bonus variant
     hub_compliance_beta: float = 0.5         # Bonus magnitude for compliance bonus variant
+    hub_info_advantage: bool = True           # Treatment landlords lose market stats; hub rec is their only market intel
 
     # Price initialization
     initial_price_noise: float = 0.10  # ±fraction around initial_rent on reset (0.10 = ±10%)

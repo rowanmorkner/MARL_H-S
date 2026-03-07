@@ -249,12 +249,13 @@ class TestRunExperiment:
             # Train dummy control model (5-dim obs for HousingMarketEnv)
             control_path = _train_dummy_landlord_model(tmpdir, obs_dim=5)
 
-            # Train dummy treatment models (6-dim obs for HubSpokeHousingMarketEnv)
+            # Train dummy treatment models (4-dim obs for HubSpokeHousingMarketEnv
+            # with default hub_info_advantage=True)
             treatment_dir = Path(tmpdir) / "treatment"
             treatment_dir.mkdir()
 
-            # Landlord model for treatment (6-dim obs)
-            ll_env = _DummyLandlordEnv(obs_dim=6)
+            # Landlord model for treatment (4-dim obs)
+            ll_env = _DummyLandlordEnv(obs_dim=4)
             ll_model = PPO("MlpPolicy", ll_env, n_steps=10, batch_size=10, n_epochs=1, device="cpu")
             ll_model.learn(total_timesteps=20)
             ll_model.save(str(treatment_dir / "landlord_model"))

@@ -114,6 +114,13 @@ def warm_start_landlord_model(
     )
 
     # 3. Transfer weights from control -> treatment
+    #
+    # Control obs (5-dim): [occupancy, rent, expiry, market_mean, vacancy]
+    # Treatment obs depends on hub_info_advantage:
+    #   True  (4-dim): [occupancy, rent, expiry, hub_rec]
+    #   False (6-dim): [occupancy, rent, expiry, market_mean, vacancy, hub_rec]
+    #
+    # For the first Linear layer, we copy matching columns and zero-init new ones.
     control_params = dict(control_model.policy.named_parameters())
     treatment_params = dict(treatment_model.policy.named_parameters())
 
@@ -131,12 +138,22 @@ def warm_start_landlord_model(
                 control_param.dim() == 2
                 and treatment_param.dim() == 2
                 and control_param.shape[0] == treatment_param.shape[0]
-                and treatment_param.shape[1] == control_param.shape[1] + 1
             ):
-                # First layer weight: (out_features, 6) vs (out_features, 5)
-                # Copy the first 5 columns from control, set column 6 to near-zero
-                treatment_param[:, :control_param.shape[1]].copy_(control_param)
-                treatment_param[:, control_param.shape[1]:].zero_()
+                # First layer weight: input dim changed between control and treatment.
+                ctrl_in = control_param.shape[1]   # 5 (control obs dim)
+                treat_in = treatment_param.shape[1]
+
+                if treat_in > ctrl_in:
+                    # 6-dim treatment (info_advantage=False): copy all 5, zero-init hub_rec column
+                    treatment_param[:, :ctrl_in].copy_(control_param)
+                    treatment_param[:, ctrl_in:].zero_()
+                elif treat_in < ctrl_in:
+                    # 4-dim treatment (info_advantage=True): copy first 3 private-data columns
+                    # (occupancy, rent, expiry), zero-init hub_rec column.
+                    # Columns 3-4 of control (market_mean, vacancy) are dropped.
+                    private_cols = min(treat_in - 1, ctrl_in)  # 3 private dims
+                    treatment_param[:, :private_cols].copy_(control_param[:, :private_cols])
+                    treatment_param[:, private_cols:].zero_()  # hub_rec column
             else:
                 # Unexpected shape mismatch -- skip with a warning
                 print(f"  [warm_start] Shape mismatch for {name}: "

@@ -58,15 +58,20 @@ class TestInitialization:
     env = _make_env(num_landlords=3)
     assert env.possible_agents == ["landlord_0", "landlord_1", "landlord_2"]
 
-  def test_observation_space_is_box6(self):
-    """Observation space is Box(6,) for each landlord."""
+  def test_observation_space_default_info_advantage(self):
+    """Default (hub_info_advantage=True): obs is Box(4,)."""
     env = _make_env(num_landlords=3)
     for agent in env.possible_agents:
       space = env.observation_space(agent)
-      assert space.shape == (6,)
+      assert space.shape == (4,)
       assert space.dtype == np.float32
-      assert np.all(space.low == 0.0)
-      assert np.all(space.high == 1.0)
+
+  def test_observation_space_no_info_advantage(self):
+    """hub_info_advantage=False: obs is Box(6,)."""
+    env = _make_env(num_landlords=3, hub_info_advantage=False)
+    for agent in env.possible_agents:
+      space = env.observation_space(agent)
+      assert space.shape == (6,)
 
   def test_action_space(self):
     """Action space is Discrete(5) for each landlord."""
@@ -90,59 +95,71 @@ class TestInitialization:
 class TestHubRecommendation:
   """Verify hub recommendations appear correctly in landlord observations."""
 
-  def test_hub_rec_in_obs_dim5(self):
-    """Hub recommendation appears in landlord obs dim 5."""
+  def test_hub_rec_in_last_dim(self):
+    """Hub recommendation appears in last obs dim (default: dim 3)."""
     N = 3
-    # Hub always recommends action 4 (Aggressive Hike)
     hub_policy = _deterministic_hub_policy(action=4, num_landlords=N)
     env = _make_env(hub_policy=hub_policy, num_landlords=N)
     obs, _ = env.reset(seed=42)
 
     for agent in env.agents:
-      # Action 4 → dim 5 = 4/4 = 1.0
-      assert obs[agent][5] == pytest.approx(1.0, abs=1e-5)
+      # Action 4 → last dim = 4/4 = 1.0
+      assert obs[agent][-1] == pytest.approx(1.0, abs=1e-5)
 
   def test_hub_rec_action0_maps_to_0(self):
-    """Hub action 0 (Panic Cut) maps to obs dim 5 = 0.0."""
+    """Hub action 0 (Panic Cut) maps to last obs dim = 0.0."""
     N = 3
     hub_policy = _deterministic_hub_policy(action=0, num_landlords=N)
     env = _make_env(hub_policy=hub_policy, num_landlords=N)
     obs, _ = env.reset(seed=42)
 
     for agent in env.agents:
-      assert obs[agent][5] == pytest.approx(0.0, abs=1e-5)
+      assert obs[agent][-1] == pytest.approx(0.0, abs=1e-5)
 
   def test_hub_rec_action2_maps_to_half(self):
-    """Hub action 2 (Hold) maps to obs dim 5 = 0.5."""
+    """Hub action 2 (Hold) maps to last obs dim = 0.5."""
     N = 3
     hub_policy = _deterministic_hub_policy(action=2, num_landlords=N)
     env = _make_env(hub_policy=hub_policy, num_landlords=N)
     obs, _ = env.reset(seed=42)
 
     for agent in env.agents:
-      assert obs[agent][5] == pytest.approx(0.5, abs=1e-5)
+      assert obs[agent][-1] == pytest.approx(0.5, abs=1e-5)
 
   def test_no_hub_policy_defaults_to_half(self):
-    """Without hub_policy, dim 5 defaults to 0.5 (Hold recommendation)."""
+    """Without hub_policy, last obs dim defaults to 0.5 (Hold)."""
     env = _make_env(hub_policy=None, num_landlords=3)
     obs, _ = env.reset(seed=42)
 
     for agent in env.agents:
-      # Default Hold (action 2) → 2/4 = 0.5
-      assert obs[agent][5] == pytest.approx(0.5, abs=1e-5)
+      assert obs[agent][-1] == pytest.approx(0.5, abs=1e-5)
 
-  def test_obs_dims_0_to_4_match_base_env(self):
-    """Dims 0-4 match the original HousingMarketEnv observations."""
+  def test_private_dims_match_base_env(self):
+    """First 3 obs dims (private data) match HousingMarketEnv dims 0-2."""
     config = _default_config(num_landlords=3)
     base_env = HousingMarketEnv(config=config)
     hub_env = HubSpokeHousingMarketEnv(config=config, hub_policy=None)
 
-    # Reset both with same seed
     base_obs, _ = base_env.reset(seed=42)
     hub_obs, _ = hub_env.reset(seed=42)
 
     for agent in base_env.agents:
-      # First 5 dims should match
+      # Private dims: occupancy, rent_norm, expiry_risk
+      np.testing.assert_array_almost_equal(
+        hub_obs[agent][:3], base_obs[agent][:3], decimal=5,
+      )
+
+  def test_no_info_advantage_dims_match_base_env(self):
+    """With hub_info_advantage=False, dims 0-4 match HousingMarketEnv."""
+    config = _default_config(num_landlords=3, hub_info_advantage=False)
+    base_config = _default_config(num_landlords=3)
+    base_env = HousingMarketEnv(config=base_config)
+    hub_env = HubSpokeHousingMarketEnv(config=config, hub_policy=None)
+
+    base_obs, _ = base_env.reset(seed=42)
+    hub_obs, _ = hub_env.reset(seed=42)
+
+    for agent in base_env.agents:
       np.testing.assert_array_almost_equal(
         hub_obs[agent][:5], base_obs[agent], decimal=5,
       )
@@ -384,8 +401,8 @@ class TestEpisodeLifecycle:
 class TestPhysicsEquivalence:
   """Verify that PhysicsEngine state matches HousingMarketEnv given same actions."""
 
-  def test_same_actions_same_occupancy(self):
-    """Given identical actions and seeds, hub env produces same occupancy as base env."""
+  def test_same_actions_same_rewards(self):
+    """Given identical actions and seeds, hub env produces same rewards as base env."""
     config = _default_config(num_landlords=3)
 
     base_env = HousingMarketEnv(config=config)
@@ -404,8 +421,8 @@ class TestPhysicsEquivalence:
     for agent in base_env.agents:
       assert base_rw[agent] == pytest.approx(hub_rw[agent], abs=1e-5)
 
-    # First 5 obs dims should match
+    # Private obs dims (0-2) should match
     for agent in base_env.agents:
       np.testing.assert_array_almost_equal(
-        hub_obs[agent][:5], base_obs[agent], decimal=5,
+        hub_obs[agent][:3], base_obs[agent][:3], decimal=5,
       )
