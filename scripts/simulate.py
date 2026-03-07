@@ -32,7 +32,7 @@ CONFIG = {
     "seed": 42,
 
     # ── Economics ──
-    "initial_rent": 700.0,
+    "initial_rent": 1000.0,
     "marginal_cost": 350.0,
     "avg_yearly_income": 65_000.0,
     "moving_cost": 1500.0,
@@ -51,10 +51,11 @@ CONFIG = {
     "quality_baseline": 5.0,
 
     # ── Hub ──
-    "hub_reward_variant": "profit_delta",
-    "hub_reward_alpha": 1.5,
+    "hub_reward_variant": "power_law",
+    "hub_reward_alpha": 2.0,
     "hub_compliance_threshold": 0.5,
     "hub_compliance_beta": 0.5,
+    "landlord_compliance_bonus": 0.05,  # Small reward for following hub rec
 
     # ── Control Training ──
     "control_episodes": 1000,
@@ -63,10 +64,10 @@ CONFIG = {
     # ── Treatment Training ──
     "outer_epochs": 15,
     "landlord_steps": 50_000,
-    "hub_steps": 100_000,
+    "hub_steps": 50_000,
     "treatment_lr": 3e-4,
     "hub_lr": 3e-4,
-    "treatment_batch_size": 2048,
+    "treatment_batch_size": 960,  # n_steps(120) × num_envs(8) = 1 full batch
 
     # ── Convergence ──
     "convergence_window": 8,
@@ -80,11 +81,11 @@ CONFIG = {
     "hub_num_heads": 2,
 
     # ── Shared ──
-    "num_envs": 4,
+    "num_envs": 8,
 
     # ── Evaluation ──
     "eval_episodes": 5,
-    "eval_steps": 60,
+    "eval_steps": 120,
 
     # ── Output ──
     "tensorboard": True,
@@ -126,6 +127,7 @@ def _build_configs(config: dict):
         hub_reward_alpha=config["hub_reward_alpha"],
         hub_compliance_threshold=config["hub_compliance_threshold"],
         hub_compliance_beta=config["hub_compliance_beta"],
+        landlord_compliance_bonus=config["landlord_compliance_bonus"],
     )
 
     control_train_config = TrainingConfig(

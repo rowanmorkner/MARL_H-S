@@ -257,9 +257,10 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
     profits = np.zeros(N, dtype=np.float32)
     hub_reward_sum = 0.0
     costs = self._compute_costs()
+    compliance_bonus = self._config.landlord_compliance_bonus
     for i, agent in enumerate(self.agents):
       profits[i] = self._compute_revenue(i) - costs
-      rewards[agent] = float(profits[i] / self._reward_norm)
+      rewards[agent] = float(profits[i] / self._reward_norm + compliance_bonus * compliance[i])
 
       # Accumulate hub reward: profit * compliance score
       hub_reward_sum += compliance[i] * profits[i]
