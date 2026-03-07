@@ -83,6 +83,9 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
     self._last_hub_recommendations: NDArray[np.int64] = np.full(N, 2, dtype=np.int64)
     self._last_hub_reward: float = 0.0
 
+    # Track previous-step profits for profit_delta reward variant
+    self._prev_profits: NDArray[np.float32] = np.zeros(N, dtype=np.float32)
+
     # Pre-compute reward normalization constant (constant per config)
     expected_revenue = (
       self._config.initial_rent * self._config.num_tenants / N
@@ -131,9 +134,10 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
     else:
       self._engine.reset(seed=seed)
 
-    # Randomize starting prices ±10% around initial_rent
+    # Randomize starting prices around initial_rent
     rng = np.random.default_rng(seed)
-    noise = rng.uniform(0.90, 1.10, N)
+    spread = self._config.initial_price_noise
+    noise = rng.uniform(1.0 - spread, 1.0 + spread, N)
     self._prices[:] = self._config.initial_rent * noise
     self._step_count = 0
 
@@ -143,6 +147,11 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
     # Reset hub state
     self._last_hub_recommendations = np.full(N, 2, dtype=np.int64)
     self._last_hub_reward = 0.0
+
+    # Initialize previous profits from first step (so initial delta = 0)
+    costs = self._compute_costs()
+    for i in range(N):
+      self._prev_profits[i] = self._compute_revenue(i) - costs
 
     # If hub policy exists, query it for initial recommendations
     if self._hub_policy is not None:
@@ -221,21 +230,26 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
     truncated = {}
     infos = {}
 
+    profits = np.zeros(N, dtype=np.float32)
     hub_reward_sum = 0.0
+    costs = self._compute_costs()
     for i, agent in enumerate(self.agents):
-      profit = self._compute_revenue(i) - self._compute_costs()
-      rewards[agent] = float(profit / self._reward_norm)
+      profits[i] = self._compute_revenue(i) - costs
+      rewards[agent] = float(profits[i] / self._reward_norm)
 
       # Accumulate hub reward: profit * compliance
       if compliance[i]:
-        hub_reward_sum += profit
+        hub_reward_sum += profits[i]
 
       terminated[agent] = False
       truncated[agent] = self._step_count >= self._config.num_steps
 
     # 5. Compute Hub reward using configured variant
+    profit_deltas = profits - self._prev_profits
+    self._prev_profits = profits.copy()
+
     self._last_hub_reward = self._compute_hub_reward(
-      compliance, rewards, hub_reward_sum,
+      compliance, rewards, hub_reward_sum, profit_deltas,
     )
 
     # 6-7. Build hub observation and get new recommendations
@@ -356,6 +370,7 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
     compliance: NDArray[np.bool_],
     landlord_rewards: dict[str, float],
     compliant_profit_sum: float,
+    profit_deltas: NDArray[np.float32] | None = None,
   ) -> float:
     """
     Compute the Hub's reward using the configured variant.
@@ -364,6 +379,7 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
       - "linear": Σ(profit_i × compliance_i) / reward_norm
       - "power_law": Σ(profit_i) × compliance_rate^alpha / reward_norm
       - "compliance_bonus": linear + beta bonus when compliance_rate > threshold
+      - "profit_delta": Σ(Δprofit_i × compliance_i) / reward_norm
     """
     variant = self._config.hub_reward_variant
     compliance_rate = float(np.mean(compliance))
@@ -383,6 +399,13 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
       if compliance_rate > self._config.hub_compliance_threshold:
         base += self._config.hub_compliance_beta * compliance_rate
       return base
+
+    elif variant == "profit_delta":
+      # Reward Hub for *increasing* landlord profits, not absolute level.
+      # Positive when compliant landlords gained profit, negative when they lost.
+      assert profit_deltas is not None
+      compliant_delta_sum = float(np.sum(profit_deltas * compliance))
+      return compliant_delta_sum / self._reward_norm
 
     else:
       raise ValueError(f"Unknown hub_reward_variant: {variant}")

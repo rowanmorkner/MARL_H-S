@@ -108,10 +108,11 @@ class HousingMarketEnv(ParallelEnv):
     else:
       self._engine.reset(seed=seed)
 
-    # Randomize starting prices ±10% around initial_rent to create
+    # Randomize starting prices around initial_rent to create
     # immediate price dispersion so tenants have a reason to move.
     rng = np.random.default_rng(seed)
-    noise = rng.uniform(0.90, 1.10, self._config.num_landlords)
+    spread = self._config.initial_price_noise
+    noise = rng.uniform(1.0 - spread, 1.0 + spread, self._config.num_landlords)
     self._prices[:] = self._config.initial_rent * noise
     self._step_count = 0
 

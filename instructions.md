@@ -60,6 +60,23 @@ Trains the Hub and landlord policies via alternating optimization: freeze Hub â†
 uv run python scripts/train_two_level.py
 ```
 
+#### With warm-start (recommended)
+
+Pre-train landlords competitively, then introduce the Hub. The `--warm-start` flag
+transfers control model weights to the treatment model, zero-initializing the hub
+recommendation input so landlords initially ignore it and gradually learn to use it.
+
+```bash
+# Step 1: Train control landlords first
+uv run python scripts/train_ippo.py --num-landlords 5 --save-dir models/control_5
+
+# Step 2: Warm-start treatment from control weights
+uv run python scripts/train_two_level.py \
+  --warm-start models/control_5/ippo_model.zip \
+  --num-landlords 5 \
+  --num-envs 4
+```
+
 #### Full (all flags, modify and paste)
 
 ```bash
@@ -71,6 +88,7 @@ uv run python scripts/train_two_level.py \
   --hub-lr 3e-4 \
   --batch-size 2048 \
   --num-envs 4 \
+  --warm-start models/control_5/ippo_model.zip \
   --save-dir models/two_level_1 \
   --tensorboard tb_logs \
   --convergence-window 5 \
@@ -95,8 +113,9 @@ uv run python scripts/train_two_level.py \
 | `--hub-steps`           | 100000 | Timesteps per Hub PPO training phase |
 | `--lr`                  | 3e-4   | Landlord IPPO learning rate |
 | `--hub-lr`              | 3e-4   | Hub PPO learning rate |
-| `--batch-size`          | 2048   | Mini-batch size for PPO updates |
-| `--num-envs`            | 4      | Number of parallel env copies for landlord rollouts |
+| `--batch-size`          | 2048   | Mini-batch size for PPO updates (clamped to buffer size) |
+| `--num-envs`            | 4      | Parallel env copies for both landlord and Hub rollouts |
+| `--warm-start`          | *(disabled)* | Path to pre-trained control IPPO model (.zip) for weight transfer |
 | `--save-dir`            | `models/two_level_N` *(auto-incremented)* | Where to save models + logs |
 | `--tensorboard`         | *(disabled)* | Directory for TensorBoard logging |
 
@@ -115,7 +134,7 @@ Training stops early if any criterion is met within the sliding window:
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--hub-reward-variant`          | `linear` | Hub reward function: `linear`, `power_law`, or `compliance_bonus` |
+| `--hub-reward-variant`          | `linear` | Hub reward function: `linear`, `power_law`, `compliance_bonus`, or `profit_delta` |
 
 #### Output Structure
 
@@ -172,7 +191,7 @@ economic references.
 
 ### Landlord Count Sweep
 
-Trains both Control and Treatment at multiple landlord counts. Optionally runs paired evaluation after each N with `--collect`.
+Trains both Control and Treatment at multiple landlord counts. Treatment training automatically warm-starts from the control model when available (control trains first by default). Optionally runs paired evaluation after each N with `--collect`.
 
 #### Quick (train + evaluate)
 

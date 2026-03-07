@@ -134,6 +134,292 @@ class ConvergenceChecker:
 # Main training loop
 # ---------------------------------------------------------------------------
 
+def train_two_level(
+    sim_config: SimulationConfig,
+    train_config: TrainingConfig,
+    save_dir: Path,
+    outer_epochs: int = 15,
+    landlord_steps: int = 100_000,
+    hub_steps: int = 100_000,
+    hub_lr: float = 3e-4,
+    batch_size: int = 2048,
+    num_envs: int = 4,
+    warm_start_path: Path | None = None,
+    tensorboard_dir: Path | None = None,
+    convergence_window: int = 5,
+    reward_var_threshold: float = 0.01,
+    compliance_slope_threshold: float = 0.005,
+    price_cv_threshold: float = 0.02,
+) -> dict:
+    """
+    Run the two-level alternating optimization training loop.
+
+    Returns dict with keys: hub_model, landlord_model, training_log,
+    converged, converge_reason, total_time_s.
+    """
+    save_dir.mkdir(parents=True, exist_ok=True)
+
+    N = sim_config.num_landlords
+    landlord_episodes = train_config.episodes
+
+    # Convergence checker
+    convergence = ConvergenceChecker(
+        reward_var_threshold=reward_var_threshold,
+        compliance_slope_threshold=compliance_slope_threshold,
+        price_cv_threshold=price_cv_threshold,
+        window_size=convergence_window,
+    )
+
+    # Training log (epoch-by-epoch metrics)
+    training_log: list[dict] = []
+
+    # Print configuration summary
+    print("=" * 60)
+    print("TWO-LEVEL ALTERNATING OPTIMIZATION")
+    print("=" * 60)
+    print(f"\nMarket: {N} landlords, {sim_config.num_tenants} tenants, "
+          f"{sim_config.num_steps} months/episode")
+    print(f"Hub reward variant: {sim_config.hub_reward_variant}")
+    print(f"\nTraining:")
+    print(f"  Outer epochs: {outer_epochs}")
+    print(f"  Landlord steps/epoch: {landlord_steps:,} "
+          f"(~{landlord_episodes} episodes)")
+    print(f"  Hub steps/epoch: {hub_steps:,}")
+    print(f"  Landlord LR: {train_config.learning_rate}  |  Hub LR: {hub_lr}")
+    print(f"  Batch size: {batch_size}")
+    print(f"  Parallel envs: {num_envs}")
+    print(f"  Save dir: {save_dir}")
+    if tensorboard_dir:
+        print(f"  TensorBoard: {tensorboard_dir}")
+    print(f"\nConvergence: window={convergence_window}, "
+          f"reward_var<{reward_var_threshold}, "
+          f"compliance_slope<{compliance_slope_threshold}, "
+          f"price_cv<{price_cv_threshold}")
+    print()
+
+    # Save full config (simulation + training hyperparams)
+    config_dict = {
+        "simulation": asdict(sim_config),
+        "training": {
+            "outer_epochs": outer_epochs,
+            "landlord_steps": landlord_steps,
+            "hub_steps": hub_steps,
+            "landlord_lr": train_config.learning_rate,
+            "hub_lr": hub_lr,
+            "batch_size": batch_size,
+            "num_envs": num_envs,
+            "hub_net_arch": [64, 64],
+            "hub_ent_coef": 0.01,
+            "hub_gamma": 0.99,
+            "landlord_net_arch": list(train_config.net_arch),
+            "landlord_gamma": train_config.gamma,
+        },
+        "convergence": {
+            "window": convergence_window,
+            "reward_var_threshold": reward_var_threshold,
+            "compliance_slope_threshold": compliance_slope_threshold,
+            "price_cv_threshold": price_cv_threshold,
+        },
+    }
+    with open(save_dir / "config.json", "w") as f:
+        json.dump(config_dict, f, indent=2, default=str)
+
+    # -----------------------------------------------------------------------
+    # 1. Initialize policies (optionally warm-started from control model)
+    # -----------------------------------------------------------------------
+    hub_model = None       # Will be created on first train_hub() call
+    landlord_model = None  # Will be created on first train_ippo() call
+
+    if warm_start_path is not None:
+        # Create a temporary treatment env to get the right obs space
+        temp_env = make_env(sim_config, num_vec_envs=1, num_cpus=0,
+                            env_class=HubSpokeHousingMarketEnv)
+        landlord_model = warm_start_landlord_model(
+            control_model_path=warm_start_path,
+            treatment_env=temp_env,
+            train_config=train_config,
+            sim_config=sim_config,
+        )
+        temp_env.close()
+        print(f"  Warm-started landlord model from {warm_start_path}")
+
+    total_start = time.perf_counter()
+
+    # -----------------------------------------------------------------------
+    # 2. Alternating optimization loop
+    # -----------------------------------------------------------------------
+    converged = False
+    converge_reason = ""
+
+    for epoch in range(outer_epochs):
+        epoch_start = time.perf_counter()
+        print(f"{'=' * 60}")
+        print(f"OUTER EPOCH {epoch + 1}/{outer_epochs}")
+        print(f"{'=' * 60}")
+
+        # -------------------------------------------------------------------
+        # 2a. FREEZE Hub -> train landlord IPPO
+        # -------------------------------------------------------------------
+        print(f"\n  [Phase A] Training landlords ({landlord_steps:,} steps)...")
+
+        # Build frozen hub policy (None on first epoch -> Hub env uses default "Hold")
+        hub_policy_fn = None
+        if hub_model is not None:
+            hub_policy_fn = create_frozen_hub_policy(hub_model, N)
+
+        # Thaw landlord model so it can be trained again
+        if landlord_model is not None:
+            thaw_policy(landlord_model)
+
+        # save_dir=None: skip internal saves — we save checkpoints explicitly below
+        landlord_results = train_ippo(
+            sim_config=sim_config,
+            train_config=train_config,
+            save_dir=None,
+            verbose=0,
+            tensorboard_dir=tensorboard_dir,
+            num_vec_envs=num_envs,
+            env_class=HubSpokeHousingMarketEnv,
+            env_kwargs={"hub_policy": hub_policy_fn},
+            landlord_model=landlord_model,
+        )
+        landlord_model = landlord_results["landlord_model"]
+
+        # Save landlord checkpoint
+        landlord_model.save(str(save_dir / f"landlord_epoch_{epoch}"))
+        print(f"    Landlord training: {landlord_results['training_time_s']}s, "
+              f"eval_reward={landlord_results['total_eval_reward']:.4f}")
+
+        # -------------------------------------------------------------------
+        # 2b. FREEZE landlords -> train Hub PPO
+        # -------------------------------------------------------------------
+        print(f"\n  [Phase B] Training Hub ({hub_steps:,} steps)...")
+
+        frozen_landlord = create_frozen_landlord_policies(landlord_model)
+
+        # Thaw hub model so it can be trained again
+        if hub_model is not None:
+            thaw_policy(hub_model)
+
+        # save_dir=None: skip internal saves — we save checkpoints explicitly below
+        hub_results = train_hub(
+            sim_config=sim_config,
+            frozen_landlord_policies=frozen_landlord,
+            total_timesteps=hub_steps,
+            learning_rate=hub_lr,
+            batch_size=batch_size,
+            save_dir=None,
+            hub_model=hub_model,
+            verbose=0,
+            tensorboard_dir=tensorboard_dir,
+            num_vec_envs=num_envs,
+        )
+        hub_model = hub_results["hub_model"]
+
+        # Save hub checkpoint
+        hub_model.save(str(save_dir / f"hub_epoch_{epoch}"))
+        print(f"    Hub training: {hub_results['training_time_s']}s, "
+              f"eval_reward={hub_results['mean_eval_reward']:.4f}")
+
+        # -------------------------------------------------------------------
+        # 2c. Compute epoch metrics
+        # -------------------------------------------------------------------
+        # Run one evaluation episode to collect compliance + price data
+        epoch_metrics = _evaluate_epoch(sim_config, hub_model, landlord_model)
+
+        epoch_time = time.perf_counter() - epoch_start
+        epoch_record = {
+            "outer_epoch": epoch,
+            "landlord_mean_reward": landlord_results["total_eval_reward"],
+            "landlord_reward_std": epoch_metrics["landlord_reward_std"],
+            "landlord_training_time_s": landlord_results["training_time_s"],
+            "hub_mean_reward": hub_results["mean_eval_reward"],
+            "hub_training_time_s": hub_results["training_time_s"],
+            "compliance_rate": epoch_metrics["compliance_rate"],
+            "mean_price": epoch_metrics["mean_price"],
+            "price_cv": epoch_metrics["price_cv"],
+            "vacancy_rate": epoch_metrics["vacancy_rate"],
+            "hhi": epoch_metrics["hhi"],
+            "epoch_time_s": round(epoch_time, 2),
+        }
+        training_log.append(epoch_record)
+
+        print(f"\n  Epoch {epoch + 1} metrics:")
+        print(f"    compliance_rate = {epoch_metrics['compliance_rate']:.4f}")
+        print(f"    mean_price      = ${epoch_metrics['mean_price']:.2f}")
+        print(f"    price_cv        = {epoch_metrics['price_cv']:.4f}")
+        print(f"    vacancy_rate    = {epoch_metrics['vacancy_rate']:.4f}")
+        print(f"    landlord_rew_std= {epoch_metrics['landlord_reward_std']:.4f}")
+        print(f"    hhi             = {epoch_metrics['hhi']:.4f}")
+        print(f"    epoch_time      = {epoch_time:.1f}s")
+
+        # Save training log after each epoch (incremental, crash-safe)
+        with open(save_dir / "training_log.json", "w") as f:
+            json.dump(training_log, f, indent=2)
+
+        # -------------------------------------------------------------------
+        # 2d. Check convergence
+        # -------------------------------------------------------------------
+        convergence.update(
+            landlord_reward=landlord_results["total_eval_reward"],
+            compliance_rate=epoch_metrics["compliance_rate"],
+            price_cv=epoch_metrics["price_cv"],
+        )
+        converged, converge_reason = convergence.is_converged()
+        if converged:
+            print(f"\n  ** CONVERGED: {converge_reason} **")
+            break
+
+    # -----------------------------------------------------------------------
+    # 3. Save final models
+    # -----------------------------------------------------------------------
+    if landlord_model is not None:
+        landlord_model.save(str(save_dir / "landlord_model"))
+    if hub_model is not None:
+        hub_model.save(str(save_dir / "hub_model"))
+
+    total_time = time.perf_counter() - total_start
+
+    # -----------------------------------------------------------------------
+    # 4. Print training summary
+    # -----------------------------------------------------------------------
+    print()
+    print("=" * 60)
+    print("TRAINING COMPLETE")
+    print("=" * 60)
+    epochs_run = len(training_log)
+    print(f"  Epochs completed: {epochs_run}/{outer_epochs}")
+    if converged:
+        print(f"  Converged: {converge_reason}")
+    else:
+        print(f"  Converged: No (max epochs reached)")
+    print(f"  Total time: {total_time:.1f}s")
+    print(f"  Save dir: {save_dir}")
+
+    if training_log:
+        final = training_log[-1]
+        print(f"\n  Final metrics:")
+        print(f"    Landlord reward: {final['landlord_mean_reward']:.4f}")
+        print(f"    Landlord std:    {final['landlord_reward_std']:.4f}")
+        print(f"    Hub reward:      {final['hub_mean_reward']:.4f}")
+        print(f"    Compliance:      {final['compliance_rate']:.4f}")
+        print(f"    Mean price:      ${final['mean_price']:.2f}")
+        print(f"    Price CV:        {final['price_cv']:.4f}")
+        print(f"    Vacancy:         {final['vacancy_rate']:.4f}")
+        print(f"    HHI:             {final['hhi']:.4f}")
+
+    print("\nTraining complete!")
+
+    return {
+        "hub_model": hub_model,
+        "landlord_model": landlord_model,
+        "training_log": training_log,
+        "converged": converged,
+        "converge_reason": converge_reason,
+        "total_time_s": round(total_time, 2),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Two-level alternating optimization: Hub + landlord IPPO"
@@ -211,14 +497,11 @@ def main():
     # Resolve save directory
     if args.save_dir is None:
         args.save_dir = _next_save_dir()
-    save_dir: Path = args.save_dir
-    save_dir.mkdir(parents=True, exist_ok=True)
 
     # Build simulation config from CLI args
     sim_config = sim_config_from_args(args)
 
     # Landlord training config: convert total timesteps to episodes
-    # episodes = landlord_steps / (num_steps * num_landlords)
     landlord_episodes = max(
         1,
         args.landlord_steps // (sim_config.num_steps * sim_config.num_landlords),
@@ -229,254 +512,23 @@ def main():
         batch_size=args.batch_size,
     )
 
-    # Convergence checker
-    convergence = ConvergenceChecker(
+    result = train_two_level(
+        sim_config=sim_config,
+        train_config=train_config,
+        save_dir=args.save_dir,
+        outer_epochs=args.outer_epochs,
+        landlord_steps=args.landlord_steps,
+        hub_steps=args.hub_steps,
+        hub_lr=args.hub_lr,
+        batch_size=args.batch_size,
+        num_envs=args.num_envs,
+        warm_start_path=args.warm_start,
+        tensorboard_dir=args.tensorboard,
+        convergence_window=args.convergence_window,
         reward_var_threshold=args.reward_var_threshold,
         compliance_slope_threshold=args.compliance_slope_threshold,
         price_cv_threshold=args.price_cv_threshold,
-        window_size=args.convergence_window,
     )
-
-    # Training log (epoch-by-epoch metrics)
-    training_log: list[dict] = []
-
-    # Print configuration summary
-    N = sim_config.num_landlords
-    print("=" * 60)
-    print("TWO-LEVEL ALTERNATING OPTIMIZATION")
-    print("=" * 60)
-    print(f"\nMarket: {N} landlords, {sim_config.num_tenants} tenants, "
-          f"{sim_config.num_steps} months/episode")
-    print(f"Hub reward variant: {sim_config.hub_reward_variant}")
-    print(f"\nTraining:")
-    print(f"  Outer epochs: {args.outer_epochs}")
-    print(f"  Landlord steps/epoch: {args.landlord_steps:,} "
-          f"(~{landlord_episodes} episodes)")
-    print(f"  Hub steps/epoch: {args.hub_steps:,}")
-    print(f"  Landlord LR: {args.lr}  |  Hub LR: {args.hub_lr}")
-    print(f"  Batch size: {args.batch_size}")
-    print(f"  Parallel envs: {args.num_envs}")
-    print(f"  Save dir: {save_dir}")
-    if args.tensorboard:
-        print(f"  TensorBoard: {args.tensorboard}")
-    print(f"\nConvergence: window={args.convergence_window}, "
-          f"reward_var<{args.reward_var_threshold}, "
-          f"compliance_slope<{args.compliance_slope_threshold}, "
-          f"price_cv<{args.price_cv_threshold}")
-    print()
-
-    # Save full config (simulation + training hyperparams)
-    config_dict = {
-        "simulation": asdict(sim_config),
-        "training": {
-            "outer_epochs": args.outer_epochs,
-            "landlord_steps": args.landlord_steps,
-            "hub_steps": args.hub_steps,
-            "landlord_lr": args.lr,
-            "hub_lr": args.hub_lr,
-            "batch_size": args.batch_size,
-            "num_envs": args.num_envs,
-            "hub_net_arch": [64, 64],
-            "hub_ent_coef": 0.01,
-            "hub_gamma": 0.99,
-            "landlord_net_arch": list(train_config.net_arch),
-            "landlord_gamma": train_config.gamma,
-        },
-        "convergence": {
-            "window": args.convergence_window,
-            "reward_var_threshold": args.reward_var_threshold,
-            "compliance_slope_threshold": args.compliance_slope_threshold,
-            "price_cv_threshold": args.price_cv_threshold,
-        },
-    }
-    with open(save_dir / "config.json", "w") as f:
-        json.dump(config_dict, f, indent=2, default=str)
-
-    # -----------------------------------------------------------------------
-    # 1. Initialize policies (optionally warm-started from control model)
-    # -----------------------------------------------------------------------
-    hub_model = None       # Will be created on first train_hub() call
-    landlord_model = None  # Will be created on first train_ippo() call
-
-    if args.warm_start is not None:
-        # Create a temporary treatment env to get the right obs space
-        temp_env = make_env(sim_config, num_vec_envs=1, num_cpus=0,
-                            env_class=HubSpokeHousingMarketEnv)
-        landlord_model = warm_start_landlord_model(
-            control_model_path=args.warm_start,
-            treatment_env=temp_env,
-            train_config=train_config,
-            sim_config=sim_config,
-        )
-        temp_env.close()
-        print(f"  Warm-started landlord model from {args.warm_start}")
-
-    total_start = time.perf_counter()
-
-    # -----------------------------------------------------------------------
-    # 2. Alternating optimization loop
-    # -----------------------------------------------------------------------
-    converged = False
-    converge_reason = ""
-
-    for epoch in range(args.outer_epochs):
-        epoch_start = time.perf_counter()
-        print(f"{'=' * 60}")
-        print(f"OUTER EPOCH {epoch + 1}/{args.outer_epochs}")
-        print(f"{'=' * 60}")
-
-        # -------------------------------------------------------------------
-        # 2a. FREEZE Hub -> train landlord IPPO
-        # -------------------------------------------------------------------
-        print(f"\n  [Phase A] Training landlords ({args.landlord_steps:,} steps)...")
-
-        # Build frozen hub policy (None on first epoch -> Hub env uses default "Hold")
-        hub_policy_fn = None
-        if hub_model is not None:
-            hub_policy_fn = create_frozen_hub_policy(hub_model, N)
-
-        # Thaw landlord model so it can be trained again
-        if landlord_model is not None:
-            thaw_policy(landlord_model)
-
-        # save_dir=None: skip internal saves — we save checkpoints explicitly below
-        landlord_results = train_ippo(
-            sim_config=sim_config,
-            train_config=train_config,
-            save_dir=None,
-            verbose=0,
-            tensorboard_dir=args.tensorboard,
-            num_vec_envs=args.num_envs,
-            env_class=HubSpokeHousingMarketEnv,
-            env_kwargs={"hub_policy": hub_policy_fn},
-            landlord_model=landlord_model,
-        )
-        landlord_model = landlord_results["landlord_model"]
-
-        # Save landlord checkpoint
-        landlord_model.save(str(save_dir / f"landlord_epoch_{epoch}"))
-        print(f"    Landlord training: {landlord_results['training_time_s']}s, "
-              f"eval_reward={landlord_results['total_eval_reward']:.4f}")
-
-        # -------------------------------------------------------------------
-        # 2b. FREEZE landlords -> train Hub PPO
-        # -------------------------------------------------------------------
-        print(f"\n  [Phase B] Training Hub ({args.hub_steps:,} steps)...")
-
-        frozen_landlord = create_frozen_landlord_policies(landlord_model)
-
-        # Thaw hub model so it can be trained again
-        if hub_model is not None:
-            thaw_policy(hub_model)
-
-        # save_dir=None: skip internal saves — we save checkpoints explicitly below
-        hub_results = train_hub(
-            sim_config=sim_config,
-            frozen_landlord_policies=frozen_landlord,
-            total_timesteps=args.hub_steps,
-            learning_rate=args.hub_lr,
-            batch_size=args.batch_size,
-            save_dir=None,
-            hub_model=hub_model,
-            verbose=0,
-            tensorboard_dir=args.tensorboard,
-            num_vec_envs=args.num_envs,
-        )
-        hub_model = hub_results["hub_model"]
-
-        # Save hub checkpoint
-        hub_model.save(str(save_dir / f"hub_epoch_{epoch}"))
-        print(f"    Hub training: {hub_results['training_time_s']}s, "
-              f"eval_reward={hub_results['mean_eval_reward']:.4f}")
-
-        # -------------------------------------------------------------------
-        # 2c. Compute epoch metrics
-        # -------------------------------------------------------------------
-        # Run one evaluation episode to collect compliance + price data
-        epoch_metrics = _evaluate_epoch(sim_config, hub_model, landlord_model)
-
-        epoch_time = time.perf_counter() - epoch_start
-        epoch_record = {
-            "outer_epoch": epoch,
-            "landlord_mean_reward": landlord_results["total_eval_reward"],
-            "landlord_reward_std": epoch_metrics["landlord_reward_std"],
-            "landlord_training_time_s": landlord_results["training_time_s"],
-            "hub_mean_reward": hub_results["mean_eval_reward"],
-            "hub_training_time_s": hub_results["training_time_s"],
-            "compliance_rate": epoch_metrics["compliance_rate"],
-            "mean_price": epoch_metrics["mean_price"],
-            "price_cv": epoch_metrics["price_cv"],
-            "vacancy_rate": epoch_metrics["vacancy_rate"],
-            "hhi": epoch_metrics["hhi"],
-            "epoch_time_s": round(epoch_time, 2),
-        }
-        training_log.append(epoch_record)
-
-        print(f"\n  Epoch {epoch + 1} metrics:")
-        print(f"    compliance_rate = {epoch_metrics['compliance_rate']:.4f}")
-        print(f"    mean_price      = ${epoch_metrics['mean_price']:.2f}")
-        print(f"    price_cv        = {epoch_metrics['price_cv']:.4f}")
-        print(f"    vacancy_rate    = {epoch_metrics['vacancy_rate']:.4f}")
-        print(f"    landlord_rew_std= {epoch_metrics['landlord_reward_std']:.4f}")
-        print(f"    hhi             = {epoch_metrics['hhi']:.4f}")
-        print(f"    epoch_time      = {epoch_time:.1f}s")
-
-        # Save training log after each epoch (incremental, crash-safe)
-        with open(save_dir / "training_log.json", "w") as f:
-            json.dump(training_log, f, indent=2)
-
-        # -------------------------------------------------------------------
-        # 2d. Check convergence
-        # -------------------------------------------------------------------
-        convergence.update(
-            landlord_reward=landlord_results["total_eval_reward"],
-            compliance_rate=epoch_metrics["compliance_rate"],
-            price_cv=epoch_metrics["price_cv"],
-        )
-        converged, converge_reason = convergence.is_converged()
-        if converged:
-            print(f"\n  ** CONVERGED: {converge_reason} **")
-            break
-
-    # -----------------------------------------------------------------------
-    # 3. Save final models
-    # -----------------------------------------------------------------------
-    if landlord_model is not None:
-        landlord_model.save(str(save_dir / "landlord_model"))
-    if hub_model is not None:
-        hub_model.save(str(save_dir / "hub_model"))
-
-    total_time = time.perf_counter() - total_start
-
-    # -----------------------------------------------------------------------
-    # 4. Print training summary
-    # -----------------------------------------------------------------------
-    print()
-    print("=" * 60)
-    print("TRAINING COMPLETE")
-    print("=" * 60)
-    epochs_run = len(training_log)
-    print(f"  Epochs completed: {epochs_run}/{args.outer_epochs}")
-    if converged:
-        print(f"  Converged: {converge_reason}")
-    else:
-        print(f"  Converged: No (max epochs reached)")
-    print(f"  Total time: {total_time:.1f}s")
-    print(f"  Save dir: {save_dir}")
-
-    if training_log:
-        final = training_log[-1]
-        print(f"\n  Final metrics:")
-        print(f"    Landlord reward: {final['landlord_mean_reward']:.4f}")
-        print(f"    Landlord std:    {final['landlord_reward_std']:.4f}")
-        print(f"    Hub reward:      {final['hub_mean_reward']:.4f}")
-        print(f"    Compliance:      {final['compliance_rate']:.4f}")
-        print(f"    Mean price:      ${final['mean_price']:.2f}")
-        print(f"    Price CV:        {final['price_cv']:.4f}")
-        print(f"    Vacancy:         {final['vacancy_rate']:.4f}")
-        print(f"    HHI:             {final['hhi']:.4f}")
-
-    print("\nTraining complete!")
 
 
 def _evaluate_epoch(
