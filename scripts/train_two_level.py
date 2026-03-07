@@ -30,9 +30,11 @@ from src.training import (
     TrainingConfig,
     create_frozen_hub_policy,
     create_frozen_landlord_policies,
+    make_env,
     thaw_policy,
     train_hub,
     train_ippo,
+    warm_start_landlord_model,
 )
 
 _PROJECT_ROOT = Path(__file__).parent.parent
@@ -164,7 +166,7 @@ def main():
     )
     parser.add_argument(
         "--num-envs", type=int, default=4,
-        help="Number of parallel env copies for landlord rollouts (default: 4)",
+        help="Number of parallel env copies for landlord and hub rollouts (default: 4)",
     )
     parser.add_argument(
         "--save-dir", type=Path, default=None,
@@ -173,6 +175,12 @@ def main():
     parser.add_argument(
         "--tensorboard", type=Path, default=None, metavar="DIR",
         help="Enable TensorBoard logging to DIR",
+    )
+
+    # --- Warm-start from control model ---
+    parser.add_argument(
+        "--warm-start", type=Path, default=None, metavar="MODEL_PATH",
+        help="Path to pre-trained control IPPO model (.zip) for warm-starting treatment landlords",
     )
 
     # --- Convergence tuning ---
@@ -285,10 +293,24 @@ def main():
         json.dump(config_dict, f, indent=2, default=str)
 
     # -----------------------------------------------------------------------
-    # 1. Initialize random policies
+    # 1. Initialize policies (optionally warm-started from control model)
     # -----------------------------------------------------------------------
     hub_model = None       # Will be created on first train_hub() call
     landlord_model = None  # Will be created on first train_ippo() call
+
+    if args.warm_start is not None:
+        # Create a temporary treatment env to get the right obs space
+        temp_env = make_env(sim_config, num_vec_envs=1, num_cpus=0,
+                            env_class=HubSpokeHousingMarketEnv)
+        landlord_model = warm_start_landlord_model(
+            control_model_path=args.warm_start,
+            treatment_env=temp_env,
+            train_config=train_config,
+            sim_config=sim_config,
+        )
+        temp_env.close()
+        print(f"  Warm-started landlord model from {args.warm_start}")
+
     total_start = time.perf_counter()
 
     # -----------------------------------------------------------------------
@@ -358,6 +380,7 @@ def main():
             hub_model=hub_model,
             verbose=0,
             tensorboard_dir=args.tensorboard,
+            num_vec_envs=args.num_envs,
         )
         hub_model = hub_results["hub_model"]
 

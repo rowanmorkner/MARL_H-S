@@ -92,7 +92,7 @@ def _train_treatment(
         print(f"  Model already exists at {model_zip}, skipping.")
         return
 
-    _run_cmd([
+    cmd = [
         "uv", "run", "python", "scripts/train_two_level.py",
         "--outer-epochs", str(outer_epochs),
         "--landlord-steps", str(landlord_steps),
@@ -101,7 +101,14 @@ def _train_treatment(
         "--save-dir", str(save_dir),
         "--tensorboard", str(_TB_DIR),
         "--num-envs", str(num_envs),
-    ], dry_run=dry_run)
+    ]
+
+    # Warm-start from control model if it exists for the same N
+    control_model = _MODELS_DIR / f"sweep_ll_{n_landlords}_control" / "ippo_model.zip"
+    if control_model.exists():
+        cmd.extend(["--warm-start", str(control_model)])
+
+    _run_cmd(cmd, dry_run=dry_run)
 
 
 def _collect_data(

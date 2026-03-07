@@ -217,10 +217,13 @@ class HubTrainingEnv(gymnasium.Env):
 
     elif isinstance(self._frozen_policies, PPO):
       # Shared SB3 model — deterministic during Hub training
+      # Batch all observations into a single forward pass for efficiency
       model = self._frozen_policies
-      for agent, obs in observations.items():
-        action, _ = model.predict(obs, deterministic=True)
-        actions[agent] = int(action)
+      agent_names = sorted(observations.keys())
+      obs_batch = np.stack([observations[a] for a in agent_names])
+      actions_batch, _ = model.predict(obs_batch, deterministic=True)
+      for i, agent in enumerate(agent_names):
+        actions[agent] = int(actions_batch[i])
 
     elif callable(self._frozen_policies):
       # Custom callable: (agent_name, obs) -> action

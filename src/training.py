@@ -72,6 +72,130 @@ def thaw_policy(model: PPO) -> PPO:
     return model
 
 
+def warm_start_landlord_model(
+    control_model_path: Union[str, Path],
+    treatment_env: VecEnv,
+    train_config: TrainingConfig,
+    sim_config: SimulationConfig,
+) -> PPO:
+    """
+    Create a treatment landlord PPO model warm-started from control weights.
+
+    Transfers weights from a 5-dim control model to a 6-dim treatment model,
+    initializing the hub recommendation input weights to near-zero so the
+    landlord starts by ignoring hub signals and gradually learns to use them.
+
+    Args:
+        control_model_path: Path to trained control IPPO model (.zip)
+        treatment_env: The treatment VecEnv (6-dim obs space)
+        train_config: Training hyperparameters for the new model
+        sim_config: Simulation config
+
+    Returns:
+        PPO model with warm-started weights, ready for treatment training.
+    """
+    import torch
+
+    # 1. Load the control model (5-dim obs space)
+    control_model = PPO.load(str(control_model_path), device="cpu")
+
+    # 2. Create a fresh PPO model with the treatment env (6-dim obs space)
+    treatment_model = PPO(
+        "MlpPolicy",
+        treatment_env,
+        learning_rate=train_config.learning_rate,
+        n_steps=sim_config.num_steps,
+        batch_size=train_config.batch_size,
+        n_epochs=train_config.n_epochs,
+        gamma=train_config.gamma,
+        verbose=0,
+        device="cpu",
+        policy_kwargs=dict(net_arch=list(train_config.net_arch)),
+    )
+
+    # 3. Transfer weights from control -> treatment
+    control_params = dict(control_model.policy.named_parameters())
+    treatment_params = dict(treatment_model.policy.named_parameters())
+
+    with torch.no_grad():
+        for name, treatment_param in treatment_params.items():
+            if name not in control_params:
+                continue  # skip parameters that don't exist in control model
+
+            control_param = control_params[name]
+
+            if control_param.shape == treatment_param.shape:
+                # Same shape: copy directly (all layers except first Linear weight)
+                treatment_param.copy_(control_param)
+            elif (
+                control_param.dim() == 2
+                and treatment_param.dim() == 2
+                and control_param.shape[0] == treatment_param.shape[0]
+                and treatment_param.shape[1] == control_param.shape[1] + 1
+            ):
+                # First layer weight: (out_features, 6) vs (out_features, 5)
+                # Copy the first 5 columns from control, set column 6 to near-zero
+                treatment_param[:, :control_param.shape[1]].copy_(control_param)
+                treatment_param[:, control_param.shape[1]:].zero_()
+            else:
+                # Unexpected shape mismatch -- skip with a warning
+                print(f"  [warm_start] Shape mismatch for {name}: "
+                      f"control={control_param.shape}, "
+                      f"treatment={treatment_param.shape}. "
+                      f"Skipping (using random init).")
+
+    return treatment_model
+
+
+class _PickleSafeHubPolicy:
+    """Pickle-safe hub policy that serializes model weights as bytes.
+
+    The live PPO model contains SynchronizedArray objects (from its rollout
+    buffers) that cannot be pickled for subprocess-based vectorized envs.
+    This class stores the model weights as a bytes buffer and lazily
+    reconstructs a lightweight PPO model on first call in each process.
+    """
+
+    def __init__(self, hub_model: PPO, num_landlords: int):
+        import io
+        self._num_landlords = num_landlords
+
+        # Save model to a temp file, then read back as bytes.
+        # We move the policy to CPU before saving so subprocesses can
+        # load without initializing CUDA (forked processes can't re-init).
+        original_device = hub_model.device
+        hub_model.policy.to("cpu")
+        hub_model.device = "cpu"  # type: ignore[assignment]
+        buf = io.BytesIO()
+        hub_model.save(buf)
+        self._model_bytes = buf.getvalue()
+        # Restore original device
+        hub_model.policy.to(original_device)
+        hub_model.device = original_device  # type: ignore[assignment]
+
+        # Cache for the loaded model (populated lazily per-process)
+        self._model: Optional[PPO] = None
+
+    def _ensure_loaded(self) -> PPO:
+        if self._model is None:
+            import io
+            buf = io.BytesIO(self._model_bytes)
+            self._model = PPO.load(buf, device="cpu")
+            self._model.policy.set_training_mode(False)
+        return self._model
+
+    def __call__(self, hub_obs: np.ndarray) -> np.ndarray:
+        model = self._ensure_loaded()
+        action, _ = model.predict(hub_obs, deterministic=True)
+        return np.asarray(action, dtype=np.int64)
+
+    def __getstate__(self):
+        # Exclude the cached model from pickling
+        state = self.__dict__.copy()
+        state["_model"] = None
+        return state
+
+
 def create_frozen_hub_policy(
     hub_model: PPO,
     num_landlords: int,
@@ -79,15 +203,12 @@ def create_frozen_hub_policy(
     """
     Create a frozen hub policy callable for HubSpokeHousingMarketEnv.
 
-    Returns a function matching the hub_policy signature:
+    Returns a callable matching the hub_policy signature:
         (hub_obs: NDArray[float32]) -> NDArray[int64] of shape (num_landlords,)
 
-    The hub model is frozen in-place (eval mode, no gradients).
-
-    WARNING: The returned closure captures hub_model by reference. If the
-    model is later thawed and retrained (as in the alternating loop), the
-    closure's behavior will change. This is intentional for the two-level
-    loop but callers should be aware.
+    The returned object is pickle-safe: it serializes the model weights as
+    bytes so it can be sent to subprocess-based vectorized environments
+    without hitting SynchronizedArray pickling errors.
 
     Args:
         hub_model: Trained PPO model with MultiDiscrete([5]*N) action space.
@@ -106,12 +227,7 @@ def create_frozen_hub_policy(
 
     freeze_policy(hub_model)
 
-    def _hub_policy(hub_obs: np.ndarray) -> np.ndarray:
-        """Deterministic hub inference: obs -> array of N recommendations."""
-        action, _ = hub_model.predict(hub_obs, deterministic=True)
-        return np.asarray(action, dtype=np.int64)
-
-    return _hub_policy
+    return _PickleSafeHubPolicy(hub_model, num_landlords)
 
 
 def create_frozen_landlord_policies(
@@ -349,7 +465,12 @@ def train_ippo(
     )
 
     # Build environment (optionally parallel)
-    num_cpus = num_vec_envs if num_vec_envs > 1 else 0
+    # Use in-process parallelism for hub-spoke envs (avoids pickling hub_policy
+    # through subprocesses, which adds model serialization overhead per worker)
+    if env_kwargs and "hub_policy" in env_kwargs and env_kwargs["hub_policy"] is not None:
+        num_cpus = 0  # Force in-process — no subprocess pickle issues
+    else:
+        num_cpus = num_vec_envs if num_vec_envs > 1 else 0
     vec_env = make_env(
         sim_config,
         num_vec_envs=num_vec_envs,
@@ -361,6 +482,14 @@ def train_ippo(
     # PPO with shared MLP policy across all agents
     # n_steps = episode length (one full episode per rollout)
     n_steps = sim_config.num_steps
+
+    # Clamp batch_size so it doesn't exceed the rollout buffer size.
+    # buffer_size = n_steps * num_agents_per_env * num_vec_envs
+    # (SuperSuit's pettingzoo_env_to_vec_env turns each agent into a sub-env,
+    #  and concat_vec_envs stacks num_vec_envs copies.)
+    n_agents = sim_config.num_landlords
+    buffer_size = n_steps * n_agents * num_vec_envs
+    effective_batch_size = min(train_config.batch_size, buffer_size)
 
     # Note: seed is not passed to PPO because SuperSuit's ConcatVecEnv
     # doesn't support the .seed() method that SB3 calls internally.
@@ -375,7 +504,7 @@ def train_ippo(
             vec_env,
             learning_rate=train_config.learning_rate,
             n_steps=n_steps,
-            batch_size=train_config.batch_size,
+            batch_size=effective_batch_size,
             n_epochs=train_config.n_epochs,
             gamma=train_config.gamma,
             verbose=verbose,
@@ -386,7 +515,17 @@ def train_ippo(
     else:
         # Continue training an existing model on the (potentially new) env
         model = landlord_model
-        model.set_env(vec_env)
+        if model.n_envs == vec_env.num_envs:
+            model.set_env(vec_env)
+        else:
+            # n_envs changed (e.g. warm-start created with different parallelism).
+            # SB3 requires PPO.load(path, env=) to change n_envs.
+            import io
+            buf = io.BytesIO()
+            model.save(buf)
+            buf.seek(0)
+            model = PPO.load(buf, env=vec_env, device="cpu")
+            model.n_steps = n_steps
 
     # Build callback list (economic telemetry when TensorBoard is enabled)
     callbacks = []
@@ -488,6 +627,7 @@ def train_hub(
     hub_model: Optional[PPO] = None,
     verbose: int = 0,
     tensorboard_dir: Optional[Path] = None,
+    num_vec_envs: int = 1,
 ) -> dict:
     """
     Train the Hub PPO policy against frozen landlord policies.
@@ -507,20 +647,38 @@ def train_hub(
             a new model from scratch.
         verbose: SB3 verbosity level (0=silent, 1=info).
         tensorboard_dir: If provided, enable TensorBoard logging.
+        num_vec_envs: Number of parallel HubTrainingEnv copies via DummyVecEnv.
+            Uses DummyVecEnv (not SubprocVecEnv) because frozen_landlord_policies
+            may contain unpicklable PPO models with SynchronizedArray objects.
 
     Returns:
         Dict with keys: hub_model, model_path, total_timesteps,
                         training_time_s, mean_eval_reward.
     """
+    from stable_baselines3.common.vec_env import DummyVecEnv
     from src.environment.hub_training_env import HubTrainingEnv
 
-    # Build Hub training environment
-    env = HubTrainingEnv(
-        config=sim_config,
-        frozen_landlord_policies=frozen_landlord_policies,
-    )
+    # Build Hub training environment (optionally vectorized)
+    if num_vec_envs > 1:
+        env_fns = [
+            lambda: HubTrainingEnv(
+                config=sim_config,
+                frozen_landlord_policies=frozen_landlord_policies,
+            )
+            for _ in range(num_vec_envs)
+        ]
+        env = DummyVecEnv(env_fns)
+    else:
+        env = HubTrainingEnv(
+            config=sim_config,
+            frozen_landlord_policies=frozen_landlord_policies,
+        )
 
     tb_log = str(tensorboard_dir) if tensorboard_dir else None
+
+    # Clamp batch_size so it doesn't exceed the rollout buffer size
+    buffer_size = sim_config.num_steps * (num_vec_envs if num_vec_envs > 1 else 1)
+    effective_batch_size = min(batch_size, buffer_size)
 
     # Create or reuse the Hub PPO model
     if hub_model is None:
@@ -530,7 +688,7 @@ def train_hub(
             env,
             learning_rate=learning_rate,
             n_steps=sim_config.num_steps,
-            batch_size=batch_size,
+            batch_size=effective_batch_size,
             gamma=0.99,
             ent_coef=0.01,  # Higher entropy for exploration of recommendation space
             verbose=verbose,
@@ -555,16 +713,22 @@ def train_hub(
         hub_model.save(str(model_path))
         model_path_str = str(model_path) + ".zip"
 
-    # Quick eval: run one episode and measure total Hub reward
-    obs, info = env.reset()
+    # Quick eval: run one episode and measure total Hub reward.
+    # Use a separate single env for evaluation (DummyVecEnv returns arrays).
+    eval_env = HubTrainingEnv(
+        config=sim_config,
+        frozen_landlord_policies=frozen_landlord_policies,
+    )
+    obs, info = eval_env.reset()
     total_eval_reward = 0.0
     done = False
     while not done:
         action, _ = hub_model.predict(np.asarray(obs), deterministic=True)
-        obs, reward, terminated, truncated, info = env.step(action)
+        obs, reward, terminated, truncated, info = eval_env.step(action)
         total_eval_reward += reward
         done = terminated or truncated
 
+    eval_env.close()
     env.close()
 
     return {
