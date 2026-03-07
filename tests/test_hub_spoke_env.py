@@ -153,10 +153,10 @@ class TestHubRecommendation:
 # ---------------------------------------------------------------------------
 
 class TestCompliance:
-  """Verify compliance is correctly computed as action == recommendation."""
+  """Verify compliance is correctly computed as continuous distance score."""
 
   def test_full_compliance(self):
-    """All landlords comply → all complied flags are True."""
+    """All landlords comply → all complied scores are 1.0."""
     N = 3
     # Hub recommends action 3 for all
     hub_policy = _deterministic_hub_policy(action=3, num_landlords=N)
@@ -168,12 +168,11 @@ class TestCompliance:
     _, _, _, _, infos = env.step(actions)
 
     for agent in env.agents:
-      assert infos[agent]["complied"] is True
+      assert infos[agent]["complied"] == pytest.approx(1.0)
 
-  def test_full_defection(self):
-    """All landlords defect → all complied flags are False."""
+  def test_partial_distance(self):
+    """Hub=3, landlord=1 → distance=2 → score=0.5."""
     N = 3
-    # Hub recommends action 3, landlords do action 1
     hub_policy = _deterministic_hub_policy(action=3, num_landlords=N)
     env = _make_env(hub_policy=hub_policy, num_landlords=N)
     env.reset(seed=42)
@@ -182,22 +181,41 @@ class TestCompliance:
     _, _, _, _, infos = env.step(actions)
 
     for agent in env.agents:
-      assert infos[agent]["complied"] is False
+      assert infos[agent]["complied"] == pytest.approx(0.5)
 
-  def test_partial_compliance(self):
-    """Mixed compliance: some follow, some don't."""
+  def test_mixed_compliance(self):
+    """Mixed compliance: exact match, partial, and partial."""
     N = 3
     hub_policy = _deterministic_hub_policy(action=2, num_landlords=N)
     env = _make_env(hub_policy=hub_policy, num_landlords=N)
     env.reset(seed=42)
 
-    # landlord_0 complies (action 2), others defect (action 4)
+    # landlord_0: action=2, distance=0 → 1.0
+    # landlord_1: action=4, distance=2 → 0.5
+    # landlord_2: action=4, distance=2 → 0.5
     actions = {"landlord_0": 2, "landlord_1": 4, "landlord_2": 4}
     _, _, _, _, infos = env.step(actions)
 
-    assert infos["landlord_0"]["complied"] is True
-    assert infos["landlord_1"]["complied"] is False
-    assert infos["landlord_2"]["complied"] is False
+    assert infos["landlord_0"]["complied"] == pytest.approx(1.0)
+    assert infos["landlord_1"]["complied"] == pytest.approx(0.5)
+    assert infos["landlord_2"]["complied"] == pytest.approx(0.5)
+
+  def test_compliance_gradient_scores(self):
+    """Sweep all 25 action pairs and verify compliance formula."""
+    N = 1
+    for hub_action in range(5):
+      hub_policy = _deterministic_hub_policy(action=hub_action, num_landlords=N)
+      env = _make_env(hub_policy=hub_policy, num_landlords=N)
+      env.reset(seed=42)
+
+      for ll_action in range(5):
+        env.reset(seed=42)
+        actions = {"landlord_0": ll_action}
+        _, _, _, _, infos = env.step(actions)
+        expected = max(0.0, 1.0 - abs(ll_action - hub_action) / 4.0)
+        assert infos["landlord_0"]["complied"] == pytest.approx(expected), (
+          f"hub={hub_action}, ll={ll_action}: expected {expected}"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -207,19 +225,19 @@ class TestCompliance:
 class TestHubReward:
   """Verify hub reward computation under different compliance scenarios."""
 
-  def test_hub_reward_zero_when_all_defect(self):
-    """Hub reward is zero when all landlords defect (linear variant)."""
+  def test_hub_reward_zero_when_max_distance(self):
+    """Hub reward is zero when all landlords are at max distance (linear variant)."""
     N = 3
-    # Hub recommends action 3, landlords do action 1 (defection)
-    hub_policy = _deterministic_hub_policy(action=3, num_landlords=N)
+    # Hub recommends action 0, landlords do action 4 (distance=4 → score=0.0)
+    hub_policy = _deterministic_hub_policy(action=0, num_landlords=N)
     config = _default_config(num_landlords=N, hub_reward_variant="linear")
     env = HubSpokeHousingMarketEnv(config=config, hub_policy=hub_policy)
     env.reset(seed=42)
 
-    actions = {agent: 1 for agent in env.agents}
+    actions = {agent: 4 for agent in env.agents}
     env.step(actions)
 
-    # No compliance → hub reward should be 0
+    # Distance=4 → compliance=0.0 → hub reward should be 0
     assert env._last_hub_reward == pytest.approx(0.0, abs=1e-6)
 
   def test_hub_reward_positive_when_all_comply(self):
@@ -239,19 +257,21 @@ class TestHubReward:
     assert env._last_hub_reward == pytest.approx(expected_hub_reward, abs=1e-4)
 
   def test_hub_reward_partial_compliance(self):
-    """Hub reward reflects only compliant landlords' profits."""
+    """Hub reward reflects compliance-weighted landlord profits."""
     N = 3
     hub_policy = _deterministic_hub_policy(action=2, num_landlords=N)
     config = _default_config(num_landlords=N, hub_reward_variant="linear")
     env = HubSpokeHousingMarketEnv(config=config, hub_policy=hub_policy)
     env.reset(seed=42)
 
-    # Only landlord_0 complies
+    # landlord_0: action=2, distance=0 → score=1.0
+    # landlord_1: action=4, distance=2 → score=0.5
+    # landlord_2: action=0, distance=2 → score=0.5
     actions = {"landlord_0": 2, "landlord_1": 4, "landlord_2": 0}
     _, rewards, _, _, _ = env.step(actions)
 
-    # Hub reward should only include landlord_0's profit
-    # (approximately — profits differ slightly due to price changes)
+    # All landlords have non-zero compliance weight, so hub reward
+    # should be positive but less than full sum of rewards
     assert env._last_hub_reward > 0.0
     assert env._last_hub_reward < sum(rewards.values())
 
@@ -289,7 +309,8 @@ class TestInfosDict:
 
     for agent in env.agents:
       assert "complied" in infos[agent]
-      assert isinstance(infos[agent]["complied"], bool)
+      assert isinstance(infos[agent]["complied"], float)
+      assert 0.0 <= infos[agent]["complied"] <= 1.0
 
   def test_infos_contain_recommended_price(self):
     """Infos dict contains recommended_price for each landlord."""

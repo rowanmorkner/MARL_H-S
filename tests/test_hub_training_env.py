@@ -274,9 +274,10 @@ class TestRewardTiming:
     # Hub recommends Aggressive Hike (action 4) — doesn't match Hold
     hike_action = np.full(N, 4, dtype=np.int64)
     _, _, _, _, info = env.step(hike_action)
-    assert info["compliance_rate"] == 0.0, (
-      "Landlords always Hold but Hub recommended Hike — compliance should be "
-      "0.0 in the SAME step."
+    # Distance=2 → score=0.5 per landlord → compliance_rate=0.5
+    assert info["compliance_rate"] == pytest.approx(0.5), (
+      "Landlords always Hold but Hub recommended Hike (distance=2) — "
+      "compliance should be 0.5 in the SAME step."
     )
 
   def test_compliance_changes_with_hub_action_not_lagged(self):
@@ -301,5 +302,5 @@ class TestRewardTiming:
     _, _, _, _, info3 = env.step(hold_action)
 
     assert info1["compliance_rate"] == 1.0, "Step 1: Hold/Hold should be 100%"
-    assert info2["compliance_rate"] == 0.0, "Step 2: Hike/Hold should be 0% (not lagged)"
+    assert info2["compliance_rate"] == pytest.approx(0.5), "Step 2: Hike/Hold distance=2 should be 0.5 (not lagged)"
     assert info3["compliance_rate"] == 1.0, "Step 3: Hold/Hold should be 100% (not lagged)"

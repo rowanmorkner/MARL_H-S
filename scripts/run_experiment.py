@@ -155,7 +155,7 @@ def _run_treatment_episode(
             info = infos[agent]
             hub_rec_action = int(info["hub_recommendation"])
             hub_rec_price = float(info["recommended_price"])
-            complied = bool(info["complied"])
+            complied = float(info["complied"])
 
             rows.append((
                 t, i,                              # timestep, landlord_id

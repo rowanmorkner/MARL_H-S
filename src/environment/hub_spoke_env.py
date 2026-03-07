@@ -211,12 +211,12 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
     """
     N = self._config.num_landlords
 
-    # 1. Compute compliance: did landlord action match hub's recommendation?
-    compliance = np.zeros(N, dtype=bool)
+    # 1. Compute compliance: continuous score based on action distance
     action_array = np.zeros(N, dtype=np.int64)
     for i, agent in enumerate(self.agents):
       action_array[i] = actions[agent]
-      compliance[i] = (actions[agent] == self._last_hub_recommendations[i])
+    distances = np.abs(action_array - self._last_hub_recommendations)
+    compliance = np.maximum(0.0, 1.0 - distances / 4.0).astype(np.float32)
 
     # 2. Apply actual landlord actions as price multipliers
     for i, agent in enumerate(self.agents):
@@ -245,9 +245,8 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
       profits[i] = self._compute_revenue(i) - costs
       rewards[agent] = float(profits[i] / self._reward_norm)
 
-      # Accumulate hub reward: profit * compliance
-      if compliance[i]:
-        hub_reward_sum += profits[i]
+      # Accumulate hub reward: profit * compliance score
+      hub_reward_sum += compliance[i] * profits[i]
 
       terminated[agent] = False
       truncated[agent] = self._step_count >= self._config.num_steps
@@ -273,12 +272,12 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
     if self._skip_landlord_obs:
       for i, agent in enumerate(self.agents):
         infos[agent] = self._build_agent_info(i, action=int(action_array[i]))
-        infos[agent]["complied"] = bool(compliance[i])
+        infos[agent]["complied"] = float(compliance[i])
     else:
       for i, agent in enumerate(self.agents):
         observations[agent] = self._get_observation(i)
         infos[agent] = self._build_agent_info(i, action=int(action_array[i]))
-        infos[agent]["complied"] = bool(compliance[i])
+        infos[agent]["complied"] = float(compliance[i])
 
     # If episode is truncated, clear the agent list
     if self._step_count >= self._config.num_steps:
@@ -380,7 +379,7 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
 
   def _compute_hub_reward(
     self,
-    compliance: NDArray[np.bool_],
+    compliance: NDArray[np.float32],
     landlord_rewards: dict[str, float],
     compliant_profit_sum: float,
     profit_deltas: NDArray[np.float32] | None = None,

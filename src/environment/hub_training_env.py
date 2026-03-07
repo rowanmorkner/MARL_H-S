@@ -178,7 +178,7 @@ class HubTrainingEnv(gymnasium.Env):
 
     # Extract compliance data from infos
     compliance_flags = [
-      infos[agent].get("complied", False) for agent in infos
+      infos[agent].get("complied", 0.0) for agent in infos
     ]
     compliance_rate = float(np.mean(compliance_flags)) if compliance_flags else 0.0
 

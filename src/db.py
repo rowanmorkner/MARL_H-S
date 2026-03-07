@@ -71,7 +71,7 @@ CREATE TABLE IF NOT EXISTS experiment_panel (
     hub_recommendation_action INTEGER,
     hub_recommended_price    DOUBLE,
     landlord_action          INTEGER,
-    complied                 BOOLEAN,
+    complied                 DOUBLE,
     hub_reward               DOUBLE,
     num_landlords            INTEGER,
     seed                     INTEGER
