@@ -228,3 +228,63 @@ def summary_stats(
         "convergence_step": conv_step,
         "total_moves": total_moves,
     }
+
+
+# ---------------------------------------------------------------------------
+# Experiment panel metrics (used by diagnostic_report.py)
+# ---------------------------------------------------------------------------
+
+
+def compute_lerner_index(price: pd.Series, marginal_cost: float) -> pd.Series:
+    """
+    Lerner Index: (P - MC) / P.
+
+    Measures market power; 0 = perfect competition, approaching 1 = monopoly.
+    Guards against zero prices by replacing them with NaN.
+
+    Args:
+        price: Series of prices.
+        marginal_cost: Constant marginal cost per unit.
+
+    Returns:
+        Series of Lerner Index values.
+    """
+    safe_price = price.replace(0, np.nan)
+    return (safe_price - marginal_cost) / safe_price
+
+
+def compute_compliance_rate(panel_df: pd.DataFrame) -> float:
+    """
+    Overall compliance rate from treatment-condition panel data.
+
+    Filters to treatment rows where 'complied' is not null, then
+    computes the mean.
+
+    Args:
+        panel_df: DataFrame with 'condition' and 'complied' columns.
+
+    Returns:
+        Compliance rate as a float in [0, 1], or NaN if no treatment rows.
+    """
+    treatment = panel_df[panel_df["condition"] == "treatment"]
+    complied = treatment["complied"].dropna()
+    if complied.empty:
+        return float("nan")
+    return float(complied.mean())
+
+
+def compute_price_premium(panel_df: pd.DataFrame) -> float:
+    """
+    Price premium of treatment over control: (mean_treatment - mean_control) / mean_control.
+
+    Args:
+        panel_df: DataFrame with 'condition' and 'price' columns.
+
+    Returns:
+        Fractional price premium, or NaN if control mean is zero / missing.
+    """
+    control_mean = panel_df.loc[panel_df["condition"] == "control", "price"].mean()
+    treatment_mean = panel_df.loc[panel_df["condition"] == "treatment", "price"].mean()
+    if pd.isna(control_mean) or control_mean == 0:
+        return float("nan")
+    return float((treatment_mean - control_mean) / control_mean)

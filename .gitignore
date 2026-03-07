@@ -10,4 +10,5 @@ __pycache__/
 data/
 models/
 tb_logs/
+results/
 uv.lock

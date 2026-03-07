@@ -50,6 +50,17 @@ class SimulationConfig:
     agent_type: str = "OccupancyRuleAgent"  # "OccupancyRuleAgent", "RLAgent", "RandomAgent"
     rl_model_path: str = ""                 # Path to trained SB3 model (.zip)
 
+    # Hub-and-Spoke parameters
+    hub_reward_variant: str = "linear"       # "linear", "power_law", "compliance_bonus", "profit_delta"
+    hub_reward_alpha: float = 1.5            # Exponent for power-law reward variant
+    hub_compliance_threshold: float = 0.5    # Min compliance rate for bonus variant
+    hub_compliance_beta: float = 0.5         # Bonus magnitude for compliance bonus variant
+    hub_info_advantage: bool = True           # Treatment landlords lose market stats; hub rec is their only market intel
+    landlord_compliance_bonus: float = 0.0    # Added to landlord reward × compliance_score (0 = off)
+
+    # Price initialization
+    initial_price_noise: float = 0.10  # ±fraction around initial_rent on reset (0.10 = ±10%)
+
     # Reproducibility
     seed: int = 42
 
@@ -157,6 +168,11 @@ def add_simulation_args(parser: argparse.ArgumentParser) -> None:
         help=f"Excess supply ratio: total units = tenants * (1 + ratio) (default: {d.excess_supply_ratio})",
     )
 
+    parser.add_argument(
+        "--initial-price-noise", type=float, default=d.initial_price_noise,
+        help=f"±fraction around initial_rent on reset (default: {d.initial_price_noise})",
+    )
+
     # Tenant decision model parameters
     parser.add_argument(
         "--price-sensitivity", type=float, default=d.price_sensitivity,
@@ -187,6 +203,25 @@ def add_simulation_args(parser: argparse.ArgumentParser) -> None:
         help=f"Weight on brand preference interaction (default: {d.brand_pref_weight})",
     )
 
+    # Hub-and-Spoke parameters
+    parser.add_argument(
+        "--hub-reward-variant", type=str, default=d.hub_reward_variant,
+        choices=["linear", "power_law", "compliance_bonus", "profit_delta"],
+        help=f"Hub reward function variant (default: {d.hub_reward_variant})",
+    )
+    parser.add_argument(
+        "--hub-reward-alpha", type=float, default=d.hub_reward_alpha,
+        help=f"Exponent for power-law hub reward (default: {d.hub_reward_alpha})",
+    )
+    parser.add_argument(
+        "--hub-compliance-threshold", type=float, default=d.hub_compliance_threshold,
+        help=f"Min compliance rate for bonus variant (default: {d.hub_compliance_threshold})",
+    )
+    parser.add_argument(
+        "--hub-compliance-beta", type=float, default=d.hub_compliance_beta,
+        help=f"Bonus magnitude for compliance bonus variant (default: {d.hub_compliance_beta})",
+    )
+
 
 def sim_config_from_args(args: argparse.Namespace) -> SimulationConfig:
     """Build a SimulationConfig from parsed CLI args (shared flags only)."""
@@ -204,6 +239,7 @@ def sim_config_from_args(args: argparse.Namespace) -> SimulationConfig:
         quality_baseline=args.quality_baseline,
         lease_term_months=args.lease_term,
         excess_supply_ratio=args.excess_supply,
+        initial_price_noise=args.initial_price_noise,
         price_sensitivity=args.price_sensitivity,
         outside_option_quality=args.outside_option_quality,
         outside_option_cost=args.outside_option_cost,
@@ -211,4 +247,8 @@ def sim_config_from_args(args: argparse.Namespace) -> SimulationConfig:
         soft_affordability_threshold=args.soft_affordability_threshold,
         burden_steepness=args.burden_steepness,
         brand_pref_weight=args.brand_pref_weight,
+        hub_reward_variant=args.hub_reward_variant,
+        hub_reward_alpha=args.hub_reward_alpha,
+        hub_compliance_threshold=args.hub_compliance_threshold,
+        hub_compliance_beta=args.hub_compliance_beta,
     )
