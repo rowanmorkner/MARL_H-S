@@ -86,6 +86,8 @@ class HubTrainingEnv(gymnasium.Env):
       config=self._config,
       hub_policy=self._hub_policy_callback,
     )
+    # Skip redundant landlord obs rebuild in inner step() — we build them ourselves
+    self._inner_env._skip_landlord_obs = True
 
   def _hub_policy_callback(self, hub_obs: NDArray[np.float32]) -> NDArray[np.int64]:
     """

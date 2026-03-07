@@ -74,6 +74,11 @@ CONFIG = {
     "compliance_slope_threshold": 0.001,
     "price_cv_threshold": 0.02,
 
+    # ── Hub Architecture ──
+    "hub_arch": "attention",  # "mlp" or "attention"
+    "hub_embed_dim": 32,
+    "hub_num_heads": 2,
+
     # ── Shared ──
     "num_envs": 4,
 
@@ -142,71 +147,18 @@ def _build_configs(config: dict):
     return sim_config, control_train_config, treatment_train_config
 
 
-def _plot_single_n(results_dir: Path, training_log: list[dict], db_path: Path,
-                   experiment_id: str, N: int, marginal_cost: float) -> None:
-    """Generate price_trajectories.png and training_metrics.png."""
+def _plot_training_metrics(plots_dir: Path, training_log: list[dict], N: int) -> None:
+    """Generate training_metrics.png from the two-level training log."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    import duckdb
 
-    plots_dir = results_dir / "plots"
-    plots_dir.mkdir(parents=True, exist_ok=True)
-
-    # ── Figure 1: Price Trajectories ──
-    conn = duckdb.connect(str(db_path), read_only=True)
-
-    fig1, ax = plt.subplots(figsize=(12, 6))
-
-    for cond, cmap_name, label_prefix in [
-        ("control", "Blues", "Control"),
-        ("treatment", "YlOrRd", "Treatment"),
-    ]:
-        rows = conn.execute(
-            "SELECT timestep, landlord_id, AVG(price) AS mean_price "
-            "FROM experiment_panel "
-            "WHERE experiment_id = ? AND condition = ? "
-            "GROUP BY timestep, landlord_id "
-            "ORDER BY landlord_id, timestep",
-            [experiment_id, cond],
-        ).fetchall()
-        if not rows:
-            continue
-
-        # Group by landlord_id
-        landlords: dict[int, tuple[list, list]] = {}
-        for t, ll_id, price in rows:
-            if ll_id not in landlords:
-                landlords[ll_id] = ([], [])
-            landlords[ll_id][0].append(t)
-            landlords[ll_id][1].append(price)
-
-        cmap = plt.get_cmap(cmap_name)
-        n_ll = len(landlords)
-        import numpy as np
-        colors = [cmap(v) for v in np.linspace(0.3, 0.9, max(n_ll, 1))]
-        for idx, (ll_id, (ts, prices)) in enumerate(sorted(landlords.items())):
-            ax.plot(ts, prices, color=colors[idx], linewidth=1.0, alpha=0.8,
-                    label=f"{label_prefix} LL {ll_id}")
-
-    ax.axhline(y=marginal_cost, color="gray", linestyle="--", alpha=0.6,
-               label=f"Marginal cost (${marginal_cost:.0f})")
-    ax.set_xlabel("Timestep")
-    ax.set_ylabel("Price ($)")
-    ax.set_title(f"Price Trajectories: Control vs Treatment (N={N})")
-    ax.legend(fontsize=6, ncol=4, loc="upper right")
-    ax.grid(True, alpha=0.3)
-    fig1.tight_layout()
-    fig1.savefig(str(plots_dir / "price_trajectories.png"), dpi=150, bbox_inches="tight")
-    plt.close(fig1)
-
-    conn.close()
-
-    # ── Figure 2: Training Metrics ──
     if not training_log:
         return
 
-    fig2, axes = plt.subplots(1, 3, figsize=(14, 4))
+    plots_dir.mkdir(parents=True, exist_ok=True)
+
+    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
 
     epochs = [e.get("outer_epoch", i) for i, e in enumerate(training_log)]
 
@@ -238,10 +190,69 @@ def _plot_single_n(results_dir: Path, training_log: list[dict], db_path: Path,
     ax2.set_title("Mean Price")
     ax2.grid(True, alpha=0.3)
 
-    fig2.suptitle(f"Training Metrics (N={N})", fontsize=12)
-    fig2.tight_layout(rect=[0, 0, 1, 0.94])
-    fig2.savefig(str(plots_dir / "training_metrics.png"), dpi=150, bbox_inches="tight")
-    plt.close(fig2)
+    fig.suptitle(f"Training Metrics (N={N})", fontsize=12)
+    fig.tight_layout(rect=[0, 0, 1, 0.94])
+    fig.savefig(str(plots_dir / "training_metrics.png"), dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
+def _plot_price_trajectories(plots_dir: Path, db_path: Path,
+                              experiment_id: str, N: int, marginal_cost: float) -> None:
+    """Generate price_trajectories.png from eval duckdb data."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import duckdb
+
+    plots_dir.mkdir(parents=True, exist_ok=True)
+
+    conn = duckdb.connect(str(db_path), read_only=True)
+
+    fig, ax = plt.subplots(figsize=(12, 6))
+
+    for cond, cmap_name, label_prefix in [
+        ("control", "Blues", "Control"),
+        ("treatment", "YlOrRd", "Treatment"),
+    ]:
+        rows = conn.execute(
+            "SELECT timestep, landlord_id, AVG(price) AS mean_price "
+            "FROM experiment_panel "
+            "WHERE experiment_id = ? AND condition = ? "
+            "GROUP BY timestep, landlord_id "
+            "ORDER BY landlord_id, timestep",
+            [experiment_id, cond],
+        ).fetchall()
+        if not rows:
+            continue
+
+        # Group by landlord_id
+        landlords: dict[int, tuple[list, list]] = {}
+        for t, ll_id, price in rows:
+            if ll_id not in landlords:
+                landlords[ll_id] = ([], [])
+            landlords[ll_id][0].append(t)
+            landlords[ll_id][1].append(price)
+
+        cmap = plt.get_cmap(cmap_name)
+        n_ll = len(landlords)
+        colors = [cmap(v) for v in np.linspace(0.3, 0.9, max(n_ll, 1))]
+        for idx, (ll_id, (ts, prices)) in enumerate(sorted(landlords.items())):
+            ax.plot(ts, prices, color=colors[idx], linewidth=1.0, alpha=0.8,
+                    label=f"{label_prefix} LL {ll_id}")
+
+    ax.axhline(y=marginal_cost, color="gray", linestyle="--", alpha=0.6,
+               label=f"Marginal cost (${marginal_cost:.0f})")
+    ax.set_xlabel("Timestep")
+    ax.set_ylabel("Price ($)")
+    ax.set_title(f"Price Trajectories: Control vs Treatment (N={N})")
+    ax.legend(fontsize=6, ncol=4, loc="upper right")
+    ax.grid(True, alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(str(plots_dir / "price_trajectories.png"), dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+    conn.close()
 
 
 def main() -> None:
@@ -269,6 +280,21 @@ def main() -> None:
         json.dump(config, f, indent=2, default=str)
 
     tb_dir = results_dir / "tensorboard" if config["tensorboard"] else None
+
+    # Build hub policy kwargs from config
+    if config["hub_arch"] == "attention":
+        from src.agents.hub_attention import HubAttentionExtractor
+        hub_policy_kwargs = dict(
+            features_extractor_class=HubAttentionExtractor,
+            features_extractor_kwargs={
+                "num_landlords": N,
+                "embed_dim": config["hub_embed_dim"],
+                "num_heads": config["hub_num_heads"],
+            },
+            net_arch=[64, 64],
+        )
+    else:
+        hub_policy_kwargs = None
 
     print("=" * 60)
     print(f"SIMULATE: N={N} landlords")
@@ -324,12 +350,17 @@ def main() -> None:
         reward_var_threshold=config["reward_var_threshold"],
         compliance_slope_threshold=config["compliance_slope_threshold"],
         price_cv_threshold=config["price_cv_threshold"],
+        hub_policy_kwargs=hub_policy_kwargs,
     )
 
     training_log = treatment_results["training_log"]
     print(f"\n  Converged: {treatment_results['converged']}")
     if treatment_results["converge_reason"]:
         print(f"  Reason: {treatment_results['converge_reason']}")
+
+    # Save training metrics plot immediately (survives if eval is killed)
+    _plot_training_metrics(plots_dir, training_log, N)
+    print(f"  Training metrics saved to {plots_dir / 'training_metrics.png'}")
 
     # ==================================================================
     # PHASE 3 — Evaluate (paired control vs treatment)
@@ -343,8 +374,9 @@ def main() -> None:
     eval_sim_config, _, _ = _build_configs(config)
     eval_sim_config.num_steps = config["eval_steps"]
 
-    db_path = results_dir / "eval.duckdb"
-    experiment_id = f"sim_{N}ll"
+    # Shared DB across all runs; unique experiment_id per run
+    db_path = _PROJECT_ROOT / "results" / "experiments.duckdb"
+    experiment_id = f"sim_{N}ll_{timestamp}"
 
     total_rows = run_experiment(
         control_model_path=str(control_model_path),
@@ -361,12 +393,11 @@ def main() -> None:
     # ==================================================================
     print()
     print("=" * 60)
-    print("PHASE 4: Visualization")
+    print("PHASE 4: Price Trajectories")
     print("=" * 60)
 
-    _plot_single_n(
-        results_dir=results_dir,
-        training_log=training_log,
+    _plot_price_trajectories(
+        plots_dir=plots_dir,
         db_path=db_path,
         experiment_id=experiment_id,
         N=N,
@@ -385,6 +416,7 @@ def main() -> None:
     print(f"  Plots:   {plots_dir / 'price_trajectories.png'}")
     print(f"           {plots_dir / 'training_metrics.png'}")
     print(f"  Eval DB: {db_path}")
+    print(f"  Run ID:  {experiment_id}")
 
 
 if __name__ == "__main__":

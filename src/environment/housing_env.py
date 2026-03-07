@@ -74,6 +74,18 @@ class HousingMarketEnv(ParallelEnv):
     # Cache last step result for observation construction
     self._last_result: Optional[StepResult] = None
 
+    # Cached expiring lease counts (computed once per step, not per agent)
+    self._cached_expiring_leases: Optional[NDArray] = None
+
+    # Pre-compute reward normalization constant (constant per config)
+    expected_revenue = (
+      self._config.initial_rent
+      * self._config.num_tenants
+      / self._config.num_landlords
+    )
+    expected_cost = self._config.marginal_cost * self._config.units_per_landlord
+    self._reward_norm: float = max(expected_revenue - expected_cost, 1.0)
+
     # Pre-build spaces (one per agent, but all identical).
     # Stored as instance attributes instead of @lru_cache to keep
     # the method signatures compatible with ParallelEnv.
@@ -118,6 +130,7 @@ class HousingMarketEnv(ParallelEnv):
 
     # Run one engine step with initial prices to get baseline metrics
     self._last_result = self._engine.step(self._prices.copy())
+    self._cached_expiring_leases = self._engine.get_all_expiring_leases()
 
     # Build initial observations
     observations = {
@@ -166,6 +179,7 @@ class HousingMarketEnv(ParallelEnv):
     # 2. Run physics engine step
     assert self._engine is not None, "call reset() before step()"
     self._last_result = self._engine.step(self._prices.copy())
+    self._cached_expiring_leases = self._engine.get_all_expiring_leases()
     self._step_count += 1
 
     # 3. Compute observations and rewards
@@ -175,32 +189,11 @@ class HousingMarketEnv(ParallelEnv):
     truncated = {}
     infos = {}
 
-    # Normalization constant: expected profit when renting at initial_rent
-    # to an even share of tenants, minus carrying cost on all units.
-
-    # REVIEW(perf): reward_norm is constant (depends only on config) — compute once in __init__.
-
-    expected_revenue = (
-      self._config.initial_rent
-      * self._config.num_tenants
-      / self._config.num_landlords
-    )
-    # expected cost = marginal cost * num of units per landlord  # REVIEW(typo): was "nub"
-
-
-    expected_cost = self._config.marginal_cost * self._config.units_per_landlord
-
-    reward_norm = max(expected_revenue - expected_cost, 1.0)
-
-
     for i, agent in enumerate(self.agents):
       observations[agent] = self._get_observation(i)
 
-      # Reward = profit: revenue - carrying cost on ALL units
-
       profit = self._compute_revenue(i) - self._compute_costs(i)
-
-      rewards[agent] = float(profit / reward_norm)
+      rewards[agent] = float(profit / self._reward_norm)
       
 
       # No early termination
@@ -286,7 +279,7 @@ class HousingMarketEnv(ParallelEnv):
     my_rent_norm = self._prices[agent_idx] / self._price_ceiling
 
     # Dim 2: my_expiry_risk — fraction of my tenants with expiring leases
-    expiring = self._engine.get_expiring_leases(agent_idx)
+    expiring = self._cached_expiring_leases[agent_idx]
     my_tenant_count = result.occupancy[agent_idx] * units
     # Add 1 to denominator to avoid division by zero
     my_expiry_risk = expiring / (my_tenant_count + 1.0)

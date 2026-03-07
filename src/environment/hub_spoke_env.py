@@ -78,6 +78,12 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
     # Cache last step result for observation construction
     self._last_result: Optional[StepResult] = None
 
+    # Cached expiring lease counts (computed once per step, not per agent)
+    self._cached_expiring_leases: Optional[NDArray] = None
+
+    # Flag: skip landlord obs rebuild in step() (used by HubTrainingEnv)
+    self._skip_landlord_obs: bool = False
+
     # Hub state: track last recommendations for compliance computation
     # Default to "Hold" (action 2) before any hub has acted
     self._last_hub_recommendations: NDArray[np.int64] = np.full(N, 2, dtype=np.int64)
@@ -143,6 +149,7 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
 
     # Run one engine step with initial prices to get baseline metrics
     self._last_result = self._engine.step(self._prices.copy())
+    self._cached_expiring_leases = self._engine.get_all_expiring_leases()
 
     # Reset hub state
     self._last_hub_recommendations = np.full(N, 2, dtype=np.int64)
@@ -221,6 +228,7 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
     # 3. PhysicsEngine.step()
     assert self._engine is not None, "call reset() before step()"
     self._last_result = self._engine.step(self._prices.copy())
+    self._cached_expiring_leases = self._engine.get_all_expiring_leases()
     self._step_count += 1
 
     # 4. Compute landlord rewards (own profit) and hub reward
@@ -262,10 +270,15 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
       self._last_hub_recommendations = np.full(N, 2, dtype=np.int64)
 
     # 8-9. Build landlord observations and infos with compliance data
-    for i, agent in enumerate(self.agents):
-      observations[agent] = self._get_observation(i)
-      infos[agent] = self._build_agent_info(i, action=int(action_array[i]))
-      infos[agent]["complied"] = bool(compliance[i])
+    if self._skip_landlord_obs:
+      for i, agent in enumerate(self.agents):
+        infos[agent] = self._build_agent_info(i, action=int(action_array[i]))
+        infos[agent]["complied"] = bool(compliance[i])
+    else:
+      for i, agent in enumerate(self.agents):
+        observations[agent] = self._get_observation(i)
+        infos[agent] = self._build_agent_info(i, action=int(action_array[i]))
+        infos[agent]["complied"] = bool(compliance[i])
 
     # If episode is truncated, clear the agent list
     if self._step_count >= self._config.num_steps:
@@ -310,7 +323,7 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
     my_rent_norm = self._prices[agent_idx] / self._price_ceiling
 
     # Dim 2: my_expiry_risk
-    expiring = self._engine.get_expiring_leases(agent_idx)
+    expiring = self._cached_expiring_leases[agent_idx]
     my_tenant_count = result.occupancy[agent_idx] * units
     my_expiry_risk = expiring / (my_tenant_count + 1.0)
 
@@ -352,7 +365,7 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
       base = i * 4
       hub_obs[base + 0] = result.occupancy[i]                          # occupancy_i
       hub_obs[base + 1] = self._prices[i] / self._price_ceiling        # price_norm_i
-      expiring = self._engine.get_expiring_leases(i)
+      expiring = self._cached_expiring_leases[i]
       tenant_count = result.occupancy[i] * units
       hub_obs[base + 2] = expiring / (tenant_count + 1.0)              # expiry_risk_i
       hub_obs[base + 3] = result.revenue[i] / self._revenue_norm       # revenue_norm_i

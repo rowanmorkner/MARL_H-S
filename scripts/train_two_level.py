@@ -150,6 +150,7 @@ def train_two_level(
     reward_var_threshold: float = 0.01,
     compliance_slope_threshold: float = 0.005,
     price_cv_threshold: float = 0.02,
+    hub_policy_kwargs: dict | None = None,
 ) -> dict:
     """
     Run the two-level alternating optimization training loop.
@@ -313,6 +314,7 @@ def train_two_level(
             verbose=0,
             tensorboard_dir=tensorboard_dir,
             num_vec_envs=num_envs,
+            hub_policy_kwargs=hub_policy_kwargs,
         )
         hub_model = hub_results["hub_model"]
 

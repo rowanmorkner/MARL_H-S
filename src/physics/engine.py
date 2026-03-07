@@ -233,8 +233,12 @@ class PhysicsEngine:
         # =================================================================
         occupancy, revenue, vacancies = self._compute_metrics(street_prices)
 
+        # Return a read-only view (no copy) to avoid 24KB alloc per step.
+        # Callers that need a snapshot must copy explicitly.
+        view = self.tenants.view()
+        view.flags.writeable = False
         return StepResult(
-            tenants=self.tenants.copy(),
+            tenants=view,
             occupancy=occupancy,
             revenue=revenue,
             moves=moves,
@@ -642,3 +646,15 @@ class PhysicsEngine:
             (self.tenants[:, LEASE_TIMER] <= within_months)
         )
         return int(np.sum(mask))
+
+    def get_all_expiring_leases(self, within_months: int = 1) -> NDArray[np.int32]:
+        """
+        Count expiring leases for ALL landlords in a single vectorized pass.
+
+        Returns:
+            (num_landlords,) array of expiring lease counts per landlord.
+        """
+        mask = self.tenants[:, LEASE_TIMER] <= within_months
+        ids = self.tenants[mask, LANDLORD_ID].astype(np.int32)
+        valid = ids >= 0
+        return np.bincount(ids[valid], minlength=self.num_landlords).astype(np.int32)

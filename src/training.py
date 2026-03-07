@@ -419,7 +419,7 @@ class TrainingConfig:
     episodes: int = 500
     learning_rate: float = 3e-4
     batch_size: int = 64
-    n_epochs: int = 10
+    n_epochs: int = 3
     gamma: float = 0.99
     net_arch: tuple[int, ...] = (64, 64)
 
@@ -628,6 +628,7 @@ def train_hub(
     verbose: int = 0,
     tensorboard_dir: Optional[Path] = None,
     num_vec_envs: int = 1,
+    hub_policy_kwargs: Optional[dict] = None,
 ) -> dict:
     """
     Train the Hub PPO policy against frozen landlord policies.
@@ -682,6 +683,7 @@ def train_hub(
 
     # Create or reuse the Hub PPO model
     if hub_model is None:
+        _policy_kwargs = hub_policy_kwargs or dict(net_arch=[64, 64])
         # n_steps = episode length so each rollout is one full episode
         hub_model = PPO(
             "MlpPolicy",
@@ -693,7 +695,7 @@ def train_hub(
             ent_coef=0.01,  # Higher entropy for exploration of recommendation space
             verbose=verbose,
             device="cpu",
-            policy_kwargs=dict(net_arch=[64, 64]),
+            policy_kwargs=_policy_kwargs,
             tensorboard_log=tb_log,
         )
     else:
