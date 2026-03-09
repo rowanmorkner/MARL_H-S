@@ -180,6 +180,149 @@ def _run_treatment_episode(
     return rows
 
 
+def _run_direct_pricing_episode(
+    config: SimulationConfig,
+    hub_model: PPO,
+    seed: int,
+) -> list[tuple]:
+    """
+    Run one Treatment episode with direct hub pricing and return panel rows.
+
+    The hub directly controls all landlord prices — no landlord policies.
+    Hub actions are applied as price multipliers. Compliance is always 1.0
+    (hub action = landlord action by definition).
+    """
+    from src.environment.hub_direct_env import HubDirectPricingEnv
+
+    N = config.num_landlords
+    units = config.units_per_landlord
+
+    env = HubDirectPricingEnv(config=config)
+    obs, _ = env.reset(seed=seed)
+    rows: list[tuple] = []
+
+    for t in range(config.num_steps):
+        action, _ = hub_model.predict(obs, deterministic=True)
+        obs, reward, terminated, truncated, info = env.step(action)
+
+        result = env._last_result
+        assert result is not None
+        assert env._engine is not None
+        market_mean_price = float(np.mean(env._prices))
+        vacancy_rate = float(result.vacancies / config.num_tenants)
+
+        for i in range(N):
+            revenue_i = float(result.revenue[i])
+            cost_i = float(config.marginal_cost * units)
+            profit_i = revenue_i - cost_i
+            expiring = env._engine.get_expiring_leases(i)
+            tenant_count = float(result.occupancy[i]) * units
+            expiry_risk = float(expiring / (tenant_count + 1.0))
+
+            rows.append((
+                t, i,                              # timestep, landlord_id
+                float(env._prices[i]),             # price
+                float(result.occupancy[i]),        # occupancy
+                revenue_i,                         # revenue
+                profit_i,                          # profit
+                vacancy_rate,                      # vacancy_rate
+                market_mean_price,                 # market_mean_price
+                int(result.moves),                 # moves
+                expiry_risk,                       # expiry_risk
+                int(action[i]),                    # hub_recommendation_action (= actual action)
+                float(env._prices[i]),             # hub_recommended_price (= actual price)
+                int(action[i]),                    # landlord_action (= hub action)
+                1.0,                               # complied (always 1.0 in direct mode)
+                float(reward),                     # hub_reward
+            ))
+
+        if truncated:
+            break
+
+    return rows
+
+
+def _run_partial_adoption_episode(
+    config: SimulationConfig,
+    hub_model: PPO,
+    frozen_ippo: PPO,
+    num_adopted: int,
+    seed: int,
+) -> list[tuple]:
+    """
+    Run one Treatment episode with partial hub adoption and return panel rows.
+
+    The hub controls landlords 0..K-1, frozen IPPO controls K..N-1.
+    Hub actions are applied directly as price multipliers for adopted landlords.
+    Compliance is 1.0 for adopted landlords, N/A for independent ones.
+    """
+    from src.environment.hub_partial_env import HubPartialAdoptionEnv
+
+    N = config.num_landlords
+    K = num_adopted
+    units = config.units_per_landlord
+
+    env = HubPartialAdoptionEnv(
+        config=config,
+        frozen_ippo=frozen_ippo,
+        num_adopted=K,
+    )
+    obs, _ = env.reset(seed=seed)
+    rows: list[tuple] = []
+
+    for t in range(config.num_steps):
+        action, _ = hub_model.predict(obs, deterministic=True)
+        obs, reward, terminated, truncated, info = env.step(action)
+
+        result = env._last_result
+        assert result is not None
+        assert env._engine is not None
+        market_mean_price = float(np.mean(env._prices))
+        vacancy_rate = float(result.vacancies / config.num_tenants)
+
+        for i in range(N):
+            revenue_i = float(result.revenue[i])
+            cost_i = float(config.marginal_cost * units)
+            profit_i = revenue_i - cost_i
+            expiring = env._engine.get_expiring_leases(i)
+            tenant_count = float(result.occupancy[i]) * units
+            expiry_risk = float(expiring / (tenant_count + 1.0))
+
+            is_adopted = i < K
+            if is_adopted:
+                hub_action = int(action[i])
+                hub_price = float(env._prices[i])
+                complied = 1.0
+                hub_reward = float(reward)
+            else:
+                hub_action = None
+                hub_price = None
+                complied = None
+                hub_reward = None
+
+            rows.append((
+                t, i,                              # timestep, landlord_id
+                float(env._prices[i]),             # price
+                float(result.occupancy[i]),        # occupancy
+                revenue_i,                         # revenue
+                profit_i,                          # profit
+                vacancy_rate,                      # vacancy_rate
+                market_mean_price,                 # market_mean_price
+                int(result.moves),                 # moves
+                expiry_risk,                       # expiry_risk
+                hub_action,                        # hub_recommendation_action
+                hub_price,                         # hub_recommended_price
+                hub_action if is_adopted else None, # landlord_action
+                complied,                          # complied
+                hub_reward,                        # hub_reward
+            ))
+
+        if truncated:
+            break
+
+    return rows
+
+
 def run_experiment(
     control_model_path: str,
     treatment_dir: str,
@@ -188,18 +331,23 @@ def run_experiment(
     experiment_id: str = "experiment",
     db_path: Optional[Path] = None,
     base_seed: int = 1000,
+    treatment_mode: str = "two_level",
+    num_adopted: Optional[int] = None,
 ) -> int:
     """
     Run paired Control vs Treatment episodes and write results to DuckDB.
 
     Args:
         control_model_path: Path to the IPPO .zip model file.
-        treatment_dir: Directory containing hub_model.zip and landlord_model.zip.
+        treatment_dir: Directory containing hub_model.zip (and landlord_model.zip
+            for two_level mode).
         config: Simulation config (num_landlords, num_steps, etc.).
         episodes: Number of matched-seed episodes to run.
         experiment_id: Label for this experiment batch in the DB.
         db_path: DuckDB file path (uses default if None).
         base_seed: Seeds are base_seed + episode_id for reproducibility.
+        treatment_mode: "two_level" (hub recommends, landlords decide) or
+            "direct" (hub sets prices directly).
 
     Returns:
         Total number of panel rows inserted.
@@ -212,11 +360,29 @@ def run_experiment(
 
     treatment_dir_path = Path(treatment_dir)
     hub_model_path = treatment_dir_path / "hub_model.zip"
-    landlord_model_path = treatment_dir_path / "landlord_model.zip"
     print(f"  Loading hub model: {hub_model_path}")
     hub_model = PPO.load(str(hub_model_path), device="cpu")
-    print(f"  Loading landlord model: {landlord_model_path}")
-    landlord_model = PPO.load(str(landlord_model_path), device="cpu")
+
+    landlord_model = None
+    if treatment_mode == "two_level":
+        landlord_model_path = treatment_dir_path / "landlord_model.zip"
+        print(f"  Loading landlord model: {landlord_model_path}")
+        landlord_model = PPO.load(str(landlord_model_path), device="cpu")
+
+    # For partial mode, load frozen IPPO once (reused across episodes)
+    # Prefer retrained IPPO from treatment_dir (two-level training),
+    # fall back to control model (single-pass training)
+    frozen_ippo_for_eval = None
+    if treatment_mode == "partial":
+        from src.training import freeze_policy
+        retrained_ippo_path = treatment_dir_path / "ippo_model.zip"
+        if retrained_ippo_path.exists():
+            print(f"  Loading retrained IPPO: {retrained_ippo_path}")
+            frozen_ippo_for_eval = PPO.load(str(retrained_ippo_path), device="cpu")
+        else:
+            print(f"  Loading control IPPO for independents: {control_model_path}")
+            frozen_ippo_for_eval = PPO.load(control_model_path, device="cpu")
+        freeze_policy(frozen_ippo_for_eval)
 
     # Open DB and ensure schema exists
     conn = get_db(db_path)
@@ -232,19 +398,29 @@ def run_experiment(
         print(f"    Running Control...")
         control_rows = _run_control_episode(config, control_model, seed)
         for row in control_rows:
-            # Prepend experiment_id, episode_id and append condition + metadata
             all_rows.append((
-                experiment_id, ep, *row[:2],  # experiment_id, episode_id, timestep, landlord_id
-                "control",                     # condition
-                *row[2:],                      # price..hub_reward
-                N, seed,                       # num_landlords, seed
+                experiment_id, ep, *row[:2],
+                "control",
+                *row[2:],
+                N, seed,
             ))
 
         # --- Treatment ---
-        print(f"    Running Treatment...")
-        treatment_rows = _run_treatment_episode(
-            config, hub_model, landlord_model, seed,
-        )
+        print(f"    Running Treatment ({treatment_mode})...")
+        if treatment_mode == "partial":
+            K = num_adopted if num_adopted is not None else N // 2
+            treatment_rows = _run_partial_adoption_episode(
+                config, hub_model, frozen_ippo_for_eval, K, seed,
+            )
+        elif treatment_mode == "direct":
+            treatment_rows = _run_direct_pricing_episode(
+                config, hub_model, seed,
+            )
+        else:
+            assert landlord_model is not None
+            treatment_rows = _run_treatment_episode(
+                config, hub_model, landlord_model, seed,
+            )
         for row in treatment_rows:
             all_rows.append((
                 experiment_id, ep, *row[:2],

@@ -68,9 +68,9 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
       N, self._config.initial_rent, dtype=np.float32,
     )
 
-    # Price bounds (same as BaseAgent defaults)
-    self._price_floor: float = 500.0
-    self._price_ceiling: float = 5000.0
+    # Price bounds (from config)
+    self._price_floor: float = self._config.price_floor
+    self._price_ceiling: float = self._config.price_ceiling
 
     # Step counter for episode truncation
     self._step_count: int = 0

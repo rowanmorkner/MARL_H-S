@@ -58,6 +58,10 @@ class SimulationConfig:
     hub_info_advantage: bool = True           # Treatment landlords lose market stats; hub rec is their only market intel
     landlord_compliance_bonus: float = 0.0    # Added to landlord reward × compliance_score (0 = off)
 
+    # Price bounds
+    price_floor: float = 500.0         # Minimum price landlords can charge
+    price_ceiling: float = 5000.0      # Maximum price landlords can charge
+
     # Price initialization
     initial_price_noise: float = 0.10  # ±fraction around initial_rent on reset (0.10 = ±10%)
 

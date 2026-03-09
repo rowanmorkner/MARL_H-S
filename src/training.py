@@ -7,7 +7,15 @@ by other callers (e.g. Modal sweep, notebooks) without going through argparse.
 
 from __future__ import annotations
 
+import os
 import time
+
+# Prevent numpy/torch/BLAS from spawning internal threads per process.
+# Without this, SubprocVecEnv with N workers creates N×8 threads on an
+# 8-core machine, causing catastrophic contention (38x slowdown measured).
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -245,6 +253,72 @@ def create_frozen_hub_policy(
     freeze_policy(hub_model)
 
     return _PickleSafeHubPolicy(hub_model, num_landlords)
+
+
+class _PickleSafeIPPOPolicy:
+    """Pickle-safe frozen IPPO policy for use inside env step loops.
+
+    The live PPO model contains SynchronizedArray objects (from its rollout
+    buffers) that cannot be pickled. This class stores the model weights as
+    a bytes buffer and lazily reconstructs a lightweight PPO model on first
+    call.
+
+    Uses direct torch forward pass instead of SB3's predict() wrapper for
+    ~4x faster inference (0.07ms vs 0.30ms per batch-10 call).
+    """
+
+    def __init__(self, ippo_model: PPO):
+        import io
+
+        # Save model to bytes for pickle-safe transport.
+        original_device = ippo_model.device
+        ippo_model.policy.to("cpu")
+        ippo_model.device = "cpu"  # type: ignore[assignment]
+        buf = io.BytesIO()
+        ippo_model.save(buf)
+        self._model_bytes = buf.getvalue()
+        # Restore original device
+        ippo_model.policy.to(original_device)
+        ippo_model.device = original_device  # type: ignore[assignment]
+
+        # Cache for the loaded policy (populated lazily per-process)
+        self._policy = None
+
+    def _ensure_loaded(self):
+        if self._policy is None:
+            import io
+            import torch
+            buf = io.BytesIO(self._model_bytes)
+            model = PPO.load(buf, device="cpu")
+            model.policy.set_training_mode(False)
+            self._policy = model.policy
+            self._torch = torch
+        return self._policy
+
+    def predict(
+        self,
+        observation: np.ndarray,
+        deterministic: bool = True,
+    ) -> tuple[np.ndarray, None]:
+        policy = self._ensure_loaded()
+        torch = self._torch
+        obs_tensor = torch.as_tensor(observation, dtype=torch.float32)
+        with torch.no_grad():
+            features = policy.extract_features(obs_tensor, policy.pi_features_extractor)
+            latent_pi = policy.mlp_extractor.forward_actor(features)
+            logits = policy.action_net(latent_pi)
+            if deterministic:
+                actions = logits.argmax(dim=-1).numpy()
+            else:
+                actions = torch.distributions.Categorical(logits=logits).sample().numpy()
+        return actions, None
+
+    def __getstate__(self):
+        # Exclude cached policy from pickling
+        state = self.__dict__.copy()
+        state["_policy"] = None
+        state["_torch"] = None
+        return state
 
 
 def create_frozen_landlord_policies(
@@ -756,4 +830,690 @@ def train_hub(
         "total_timesteps": total_timesteps,
         "training_time_s": round(training_time_s, 2),
         "mean_eval_reward": round(total_eval_reward / max(sim_config.num_steps, 1), 4),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Direct hub pricing (single-agent, no landlord policies)
+# ---------------------------------------------------------------------------
+
+def train_hub_direct(
+    sim_config: SimulationConfig,
+    total_timesteps: int,
+    learning_rate: float = 3e-4,
+    batch_size: int = 2048,
+    save_dir: Optional[Path] = None,
+    hub_model: Optional[PPO] = None,
+    verbose: int = 0,
+    tensorboard_dir: Optional[Path] = None,
+    num_vec_envs: int = 1,
+    hub_policy_kwargs: Optional[dict] = None,
+) -> dict:
+    """
+    Train a hub that directly controls all landlord prices.
+
+    No landlord policies — the hub's actions are applied as price multipliers
+    directly. Reward is total market profit. This models the RealPage mechanism
+    where a single algorithm sets prices for all subscribers.
+
+    Args:
+        sim_config: Simulation / environment parameters.
+        total_timesteps: Number of environment steps to train for.
+        learning_rate: PPO learning rate.
+        batch_size: PPO mini-batch size.
+        save_dir: Directory to save the trained hub model. Skips save if None.
+        hub_model: Existing PPO model to continue training. If None, creates new.
+        verbose: SB3 verbosity level (0=silent, 1=info).
+        tensorboard_dir: If provided, enable TensorBoard logging.
+        num_vec_envs: Number of parallel env copies via DummyVecEnv.
+        hub_policy_kwargs: SB3 policy_kwargs for the hub model.
+
+    Returns:
+        Dict with keys: hub_model, model_path, total_timesteps,
+                        training_time_s, mean_eval_reward, eval_mean_price.
+    """
+    from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
+    from src.environment.hub_direct_env import HubDirectPricingEnv
+
+    if num_vec_envs > 1:
+        env_fns = [
+            lambda: HubDirectPricingEnv(config=sim_config)
+            for _ in range(num_vec_envs)
+        ]
+        env = SubprocVecEnv(env_fns)
+    else:
+        env = HubDirectPricingEnv(config=sim_config)
+
+    tb_log = str(tensorboard_dir) if tensorboard_dir else None
+
+    buffer_size = sim_config.num_steps * (num_vec_envs if num_vec_envs > 1 else 1)
+    effective_batch_size = min(batch_size, buffer_size)
+
+    if hub_model is None:
+        _policy_kwargs = hub_policy_kwargs or dict(net_arch=[64, 64])
+        hub_model = PPO(
+            "MlpPolicy",
+            env,
+            learning_rate=learning_rate,
+            n_steps=sim_config.num_steps,
+            batch_size=effective_batch_size,
+            gamma=0.99,
+            ent_coef=0.01,
+            verbose=verbose,
+            device="cpu",
+            policy_kwargs=_policy_kwargs,
+            tensorboard_log=tb_log,
+        )
+    else:
+        hub_model.set_env(env)
+
+    t0 = time.perf_counter()
+    hub_model.learn(total_timesteps=total_timesteps)
+    training_time_s = time.perf_counter() - t0
+
+    model_path_str = None
+    if save_dir is not None:
+        save_dir.mkdir(parents=True, exist_ok=True)
+        model_path = save_dir / "hub_model"
+        hub_model.save(str(model_path))
+        model_path_str = str(model_path) + ".zip"
+
+    # Eval: one episode
+    eval_env = HubDirectPricingEnv(config=sim_config)
+    obs, info = eval_env.reset()
+    total_eval_reward = 0.0
+    mean_prices: list[float] = []
+    done = False
+    while not done:
+        action, _ = hub_model.predict(np.asarray(obs), deterministic=True)
+        obs, reward, terminated, truncated, info = eval_env.step(action)
+        total_eval_reward += reward
+        mean_prices.append(info.get("mean_price", 0.0))
+        done = terminated or truncated
+
+    eval_env.close()
+    env.close()
+
+    eval_mean_price = float(np.mean(mean_prices)) if mean_prices else 0.0
+
+    return {
+        "hub_model": hub_model,
+        "model_path": model_path_str,
+        "total_timesteps": total_timesteps,
+        "training_time_s": round(training_time_s, 2),
+        "mean_eval_reward": round(total_eval_reward / max(sim_config.num_steps, 1), 4),
+        "eval_mean_price": round(eval_mean_price, 2),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Partial adoption hub pricing (hub controls K of N, rest use frozen IPPO)
+# ---------------------------------------------------------------------------
+
+def train_hub_partial(
+    sim_config: SimulationConfig,
+    frozen_ippo_path: Optional[Union[str, Path]] = None,
+    total_timesteps: int = 100_000,
+    num_adopted: Optional[int] = None,
+    learning_rate: float = 3e-4,
+    batch_size: int = 2048,
+    save_dir: Optional[Path] = None,
+    hub_model: Optional[PPO] = None,
+    verbose: int = 0,
+    tensorboard_dir: Optional[Path] = None,
+    num_vec_envs: int = 1,
+    hub_policy_kwargs: Optional[dict] = None,
+    frozen_ippo_policy: Optional[_PickleSafeIPPOPolicy] = None,
+) -> dict:
+    """
+    Train a hub that controls K of N landlords, with the rest using frozen IPPO.
+
+    Models partial RealPage adoption: the hub optimizes prices for its
+    subscribers while independent landlords compete using the control policy.
+
+    Args:
+        sim_config: Simulation config (num_landlords = total N).
+        frozen_ippo_path: Path to trained control IPPO model (.zip).
+            Mutually exclusive with frozen_ippo_policy.
+        total_timesteps: Number of environment steps to train for.
+        num_adopted: Number of hub-controlled landlords (K). Defaults to N//2.
+        learning_rate: PPO learning rate.
+        batch_size: PPO mini-batch size.
+        save_dir: Directory to save the trained hub model.
+        hub_model: Existing PPO model to continue training.
+        verbose: SB3 verbosity level.
+        tensorboard_dir: TensorBoard logging directory.
+        num_vec_envs: Number of parallel env copies via DummyVecEnv.
+        hub_policy_kwargs: SB3 policy_kwargs for the hub model.
+        frozen_ippo_policy: Pre-built pickle-safe IPPO policy object.
+            Alternative to frozen_ippo_path for use in alternating training.
+
+    Returns:
+        Dict with keys: hub_model, model_path, total_timesteps,
+                        training_time_s, mean_eval_reward,
+                        eval_adopted_mean_price, eval_independent_mean_price.
+    """
+    from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
+    from src.environment.hub_partial_env import HubPartialAdoptionEnv
+
+    N = sim_config.num_landlords
+    K = num_adopted if num_adopted is not None else N // 2
+
+    # Load frozen IPPO for independent landlords and wrap for pickle safety
+    if frozen_ippo_policy is not None:
+        safe_ippo = frozen_ippo_policy
+    elif frozen_ippo_path is not None:
+        frozen_ippo = PPO.load(str(frozen_ippo_path), device="cpu")
+        freeze_policy(frozen_ippo)
+        safe_ippo = _PickleSafeIPPOPolicy(frozen_ippo)
+    else:
+        raise ValueError("Must provide either frozen_ippo_path or frozen_ippo_policy")
+
+    if num_vec_envs > 1:
+        env_fns = [
+            lambda ippo=safe_ippo: HubPartialAdoptionEnv(
+                config=sim_config,
+                frozen_ippo=ippo,
+                num_adopted=K,
+            )
+            for _ in range(num_vec_envs)
+        ]
+        env = SubprocVecEnv(env_fns)
+    else:
+        env = HubPartialAdoptionEnv(
+            config=sim_config,
+            frozen_ippo=safe_ippo,
+            num_adopted=K,
+        )
+
+    tb_log = str(tensorboard_dir) if tensorboard_dir else None
+
+    buffer_size = sim_config.num_steps * (num_vec_envs if num_vec_envs > 1 else 1)
+    effective_batch_size = min(batch_size, buffer_size)
+
+    if hub_model is None:
+        _policy_kwargs = hub_policy_kwargs or dict(net_arch=[64, 64])
+        hub_model = PPO(
+            "MlpPolicy",
+            env,
+            learning_rate=learning_rate,
+            n_steps=sim_config.num_steps,
+            batch_size=effective_batch_size,
+            gamma=0.99,
+            ent_coef=0.01,
+            verbose=verbose,
+            device="cpu",
+            policy_kwargs=_policy_kwargs,
+            tensorboard_log=tb_log,
+        )
+    else:
+        hub_model.set_env(env)
+
+    t0 = time.perf_counter()
+    hub_model.learn(total_timesteps=total_timesteps)
+    training_time_s = time.perf_counter() - t0
+
+    model_path_str = None
+    if save_dir is not None:
+        save_dir.mkdir(parents=True, exist_ok=True)
+        model_path = save_dir / "hub_model"
+        hub_model.save(str(model_path))
+        model_path_str = str(model_path) + ".zip"
+
+    # Eval: one episode
+    eval_env = HubPartialAdoptionEnv(
+        config=sim_config,
+        frozen_ippo=safe_ippo,
+        num_adopted=K,
+    )
+    obs, info = eval_env.reset()
+    total_eval_reward = 0.0
+    adopted_prices: list[float] = []
+    independent_prices: list[float] = []
+    done = False
+    while not done:
+        action, _ = hub_model.predict(np.asarray(obs), deterministic=True)
+        obs, reward, terminated, truncated, info = eval_env.step(action)
+        total_eval_reward += reward
+        adopted_prices.append(info.get("adopted_mean_price", 0.0))
+        independent_prices.append(info.get("independent_mean_price", 0.0))
+        done = terminated or truncated
+
+    eval_env.close()
+    env.close()
+
+    eval_adopted = float(np.mean(adopted_prices)) if adopted_prices else 0.0
+    eval_independent = float(np.mean(independent_prices)) if independent_prices else 0.0
+
+    return {
+        "hub_model": hub_model,
+        "model_path": model_path_str,
+        "total_timesteps": total_timesteps,
+        "training_time_s": round(training_time_s, 2),
+        "mean_eval_reward": round(total_eval_reward / max(sim_config.num_steps, 1), 4),
+        "eval_adopted_mean_price": round(eval_adopted, 2),
+        "eval_independent_mean_price": round(eval_independent, 2),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Partial adoption two-level alternating optimization
+# ---------------------------------------------------------------------------
+
+def _evaluate_partial_epoch(
+    config: SimulationConfig,
+    hub_model: PPO,
+    ippo_model: PPO,
+    num_adopted: int,
+) -> dict:
+    """
+    Run one evaluation episode with frozen hub + frozen IPPO to collect
+    price, vacancy, and profit metrics for partial adoption.
+
+    Returns dict with mean_price, price_cv, adopted_mean_price,
+    independent_mean_price, price_spread, vacancy_rate, hhi,
+    independent_reward_std.
+    """
+    from src.environment.hub_partial_env import HubPartialAdoptionEnv
+
+    N = config.num_landlords
+    K = num_adopted
+    units = config.units_per_landlord
+
+    # Freeze both models for deterministic eval
+    freeze_policy(hub_model)
+    freeze_policy(ippo_model)
+
+    env = HubPartialAdoptionEnv(
+        config=config, frozen_ippo=ippo_model, num_adopted=K,
+    )
+    obs, _ = env.reset()
+
+    step_prices: list[NDArray] = []
+    adopted_prices_per_step: list[float] = []
+    independent_prices_per_step: list[float] = []
+
+    done = False
+    while not done:
+        action, _ = hub_model.predict(np.asarray(obs), deterministic=True)
+        obs, reward, terminated, truncated, info = env.step(action)
+
+        step_prices.append(env._prices.copy())
+        adopted_prices_per_step.append(float(np.mean(env._prices[:K])))
+        independent_prices_per_step.append(float(np.mean(env._prices[K:])))
+
+        done = terminated or truncated
+
+    # Mean price across all steps
+    mean_price = float(np.mean([np.mean(p) for p in step_prices]))
+
+    # Price CV: average cross-landlord dispersion
+    price_cvs = []
+    for p in step_prices:
+        m = float(np.mean(p))
+        if m > 0:
+            price_cvs.append(float(np.std(p) / m))
+    price_cv = float(np.mean(price_cvs)) if price_cvs else 0.0
+
+    adopted_mean = float(np.mean(adopted_prices_per_step))
+    indep_mean = float(np.mean(independent_prices_per_step))
+    price_spread = (adopted_mean - indep_mean) / max(indep_mean, 1.0)
+
+    # Per-landlord profit in final step (for reward std)
+    result = env._last_result
+    assert result is not None
+    costs = config.marginal_cost * units
+    per_ll_profit = result.revenue - costs
+
+    # Independent landlords' profit std
+    indep_profit_std = float(np.std(per_ll_profit[K:]))
+
+    vacancy_rate = float(result.vacancies / config.num_tenants)
+
+    # HHI based on occupancy market shares
+    occupied = result.occupancy * units
+    total_occupied = float(np.sum(occupied))
+    if total_occupied > 0:
+        shares = occupied / total_occupied
+        hhi = float(np.sum(shares ** 2))
+    else:
+        hhi = 1.0 / N
+
+    env.close()
+
+    # Thaw models so they can be trained in the next epoch
+    thaw_policy(hub_model)
+    thaw_policy(ippo_model)
+
+    return {
+        "mean_price": round(mean_price, 2),
+        "price_cv": round(price_cv, 4),
+        "adopted_mean_price": round(adopted_mean, 2),
+        "independent_mean_price": round(indep_mean, 2),
+        "price_spread": round(price_spread, 4),
+        "vacancy_rate": round(vacancy_rate, 4),
+        "hhi": round(hhi, 4),
+        "independent_reward_std": round(indep_profit_std, 4),
+    }
+
+
+def train_partial_two_level(
+    sim_config: SimulationConfig,
+    control_model_path: Union[str, Path],
+    num_adopted: int,
+    save_dir: Path,
+    outer_epochs: int = 10,
+    ippo_steps: int = 100_000,
+    hub_steps: int = 100_000,
+    ippo_lr: float = 3e-4,
+    hub_lr: float = 3e-4,
+    batch_size: int = 2048,
+    num_envs: int = 8,
+    tensorboard_dir: Optional[Path] = None,
+    hub_policy_kwargs: Optional[dict] = None,
+    convergence_window: int = 5,
+    reward_var_threshold: float = 0.01,
+    price_cv_threshold: float = 0.02,
+    verbose: int = 1,
+) -> dict:
+    """
+    Alternating optimization for partial adoption: hub + independent IPPO.
+
+    For each outer epoch:
+      Phase A: Freeze hub -> train independent IPPO landlords
+      Phase B: Freeze IPPO -> train hub (partial adoption)
+      Evaluate, log metrics, check convergence
+
+    Args:
+        sim_config: Simulation parameters.
+        control_model_path: Path to pre-trained control IPPO (.zip) used to
+            initialize independent landlords.
+        num_adopted: Number of hub-controlled landlords (K).
+        save_dir: Directory for checkpoints and logs.
+        outer_epochs: Max alternating epochs.
+        ippo_steps: Timesteps per IPPO training phase.
+        hub_steps: Timesteps per hub training phase.
+        ippo_lr: Learning rate for independent IPPO.
+        hub_lr: Learning rate for hub PPO.
+        batch_size: Mini-batch size for both PPO models.
+        num_envs: Number of parallel environment copies.
+        tensorboard_dir: Optional TensorBoard logging directory.
+        hub_policy_kwargs: SB3 policy_kwargs for the hub model.
+        convergence_window: Epochs for convergence checks.
+        reward_var_threshold: Convergence threshold for reward variance.
+        price_cv_threshold: Convergence threshold for price CV.
+        verbose: SB3 verbosity (0=silent, 1=info).
+
+    Returns:
+        Dict with hub_model, ippo_model, training_log, converged,
+        converge_reason, total_time_s.
+    """
+    import json
+    from dataclasses import asdict
+
+    from src.environment.partial_ippo_env import PartialAdoptionIPPOEnv
+
+    save_dir.mkdir(parents=True, exist_ok=True)
+
+    N = sim_config.num_landlords
+    K = num_adopted
+    n_indep = N - K
+    n_steps = sim_config.num_steps
+
+    # Print configuration summary
+    print("=" * 60)
+    print("PARTIAL ADOPTION: TWO-LEVEL ALTERNATING OPTIMIZATION")
+    print("=" * 60)
+    print(f"\nMarket: {N} landlords ({K} adopted, {n_indep} independent), "
+          f"{sim_config.num_tenants} tenants, {n_steps} months/episode")
+    print(f"\nTraining:")
+    print(f"  Outer epochs: {outer_epochs}")
+    print(f"  IPPO steps/epoch: {ippo_steps:,}")
+    print(f"  Hub steps/epoch: {hub_steps:,}")
+    print(f"  IPPO LR: {ippo_lr}  |  Hub LR: {hub_lr}")
+    print(f"  Batch size: {batch_size}")
+    print(f"  Parallel envs: {num_envs}")
+    print(f"  Save dir: {save_dir}")
+    print(f"\nConvergence: window={convergence_window}, "
+          f"reward_var<{reward_var_threshold}, "
+          f"price_cv<{price_cv_threshold}")
+    print()
+
+    # Save full config
+    config_dict = {
+        "simulation": asdict(sim_config),
+        "training": {
+            "outer_epochs": outer_epochs,
+            "ippo_steps": ippo_steps,
+            "hub_steps": hub_steps,
+            "ippo_lr": ippo_lr,
+            "hub_lr": hub_lr,
+            "batch_size": batch_size,
+            "num_envs": num_envs,
+            "num_adopted": K,
+        },
+        "convergence": {
+            "window": convergence_window,
+            "reward_var_threshold": reward_var_threshold,
+            "price_cv_threshold": price_cv_threshold,
+        },
+    }
+    with open(save_dir / "config.json", "w") as f:
+        json.dump(config_dict, f, indent=2, default=str)
+
+    # -----------------------------------------------------------------------
+    # 1. Initialize policies
+    # -----------------------------------------------------------------------
+    # Load control IPPO as the starting independent policy
+    ippo_model = PPO.load(str(control_model_path), device="cpu")
+    hub_model: Optional[PPO] = None
+
+    training_log: list[dict] = []
+    converged = False
+    converge_reason = ""
+
+    total_start = time.perf_counter()
+
+    # -----------------------------------------------------------------------
+    # 2. Alternating optimization loop
+    # -----------------------------------------------------------------------
+    for epoch in range(outer_epochs):
+        epoch_start = time.perf_counter()
+        print(f"{'=' * 60}")
+        print(f"OUTER EPOCH {epoch + 1}/{outer_epochs}")
+        print(f"{'=' * 60}")
+
+        # -------------------------------------------------------------------
+        # 2a. PHASE A: Freeze hub -> train independent IPPO
+        # -------------------------------------------------------------------
+        print(f"\n  [Phase A] Training independent IPPO ({ippo_steps:,} steps)...")
+
+        # Build frozen hub callable (None on first epoch -> hold action)
+        frozen_hub_callable = None
+        if hub_model is not None:
+            freeze_policy(hub_model)
+            frozen_hub_callable = _PickleSafeHubPolicy(hub_model, K)
+            thaw_policy(hub_model)
+
+        # Thaw IPPO so it can be trained
+        thaw_policy(ippo_model)
+
+        # Build PartialAdoptionIPPOEnv for IPPO training
+        vec_env = make_env(
+            sim_config,
+            num_vec_envs=num_envs,
+            num_cpus=num_envs,  # SubprocVecEnv (hub policy is pickle-safe)
+            env_class=PartialAdoptionIPPOEnv,
+            env_kwargs={
+                "frozen_hub_policy": frozen_hub_callable,
+                "num_adopted": K,
+            },
+        )
+
+        # Compute correct buffer_size for N-K agents
+        buffer_size = n_steps * n_indep * num_envs
+        effective_batch_size = min(batch_size, buffer_size)
+
+        # Set up or reuse IPPO model
+        if ippo_model.n_envs == vec_env.num_envs:
+            ippo_model.set_env(vec_env)
+        else:
+            import io
+            buf = io.BytesIO()
+            ippo_model.save(buf)
+            buf.seek(0)
+            ippo_model = PPO.load(buf, env=vec_env, device="cpu")
+            ippo_model.n_steps = n_steps
+
+        # Ensure batch_size is correct for this buffer
+        ippo_model.batch_size = effective_batch_size
+
+        t_ippo_start = time.perf_counter()
+        ippo_model.learn(total_timesteps=ippo_steps)
+        ippo_time = time.perf_counter() - t_ippo_start
+
+        vec_env.close()
+
+        # Save IPPO checkpoint
+        ippo_model.save(str(save_dir / f"ippo_epoch_{epoch}"))
+        print(f"    IPPO training: {ippo_time:.1f}s")
+
+        # -------------------------------------------------------------------
+        # 2b. PHASE B: Freeze IPPO -> train hub
+        # -------------------------------------------------------------------
+        print(f"\n  [Phase B] Training Hub ({hub_steps:,} steps)...")
+
+        # Create pickle-safe frozen IPPO for hub training
+        freeze_policy(ippo_model)
+        safe_ippo = _PickleSafeIPPOPolicy(ippo_model)
+        thaw_policy(ippo_model)
+
+        # Thaw hub model for training
+        if hub_model is not None:
+            thaw_policy(hub_model)
+
+        hub_results = train_hub_partial(
+            sim_config=sim_config,
+            frozen_ippo_policy=safe_ippo,
+            total_timesteps=hub_steps,
+            num_adopted=K,
+            learning_rate=hub_lr,
+            batch_size=batch_size,
+            save_dir=None,  # Skip per-epoch saves
+            hub_model=hub_model,
+            verbose=0,
+            tensorboard_dir=tensorboard_dir,
+            num_vec_envs=num_envs,
+            hub_policy_kwargs=hub_policy_kwargs,
+        )
+        hub_model = hub_results["hub_model"]
+
+        # Save hub checkpoint
+        hub_model.save(str(save_dir / f"hub_epoch_{epoch}"))
+        print(f"    Hub training: {hub_results['training_time_s']}s, "
+              f"eval_reward={hub_results['mean_eval_reward']:.4f}")
+
+        # -------------------------------------------------------------------
+        # 2c. Evaluate epoch
+        # -------------------------------------------------------------------
+        epoch_metrics = _evaluate_partial_epoch(
+            sim_config, hub_model, ippo_model, K,
+        )
+
+        epoch_time = time.perf_counter() - epoch_start
+        epoch_record = {
+            "outer_epoch": epoch,
+            "ippo_training_time_s": round(ippo_time, 2),
+            "hub_mean_reward": hub_results["mean_eval_reward"],
+            "hub_training_time_s": hub_results["training_time_s"],
+            "mean_price": epoch_metrics["mean_price"],
+            "price_cv": epoch_metrics["price_cv"],
+            "adopted_mean_price": epoch_metrics["adopted_mean_price"],
+            "independent_mean_price": epoch_metrics["independent_mean_price"],
+            "price_spread": epoch_metrics["price_spread"],
+            "vacancy_rate": epoch_metrics["vacancy_rate"],
+            "hhi": epoch_metrics["hhi"],
+            "independent_reward_std": epoch_metrics["independent_reward_std"],
+            "epoch_time_s": round(epoch_time, 2),
+        }
+        training_log.append(epoch_record)
+
+        print(f"\n  Epoch {epoch + 1} metrics:")
+        print(f"    adopted_price   = ${epoch_metrics['adopted_mean_price']:.2f}")
+        print(f"    indep_price     = ${epoch_metrics['independent_mean_price']:.2f}")
+        print(f"    price_spread    = {epoch_metrics['price_spread']:.4f}")
+        print(f"    mean_price      = ${epoch_metrics['mean_price']:.2f}")
+        print(f"    price_cv        = {epoch_metrics['price_cv']:.4f}")
+        print(f"    vacancy_rate    = {epoch_metrics['vacancy_rate']:.4f}")
+        print(f"    hhi             = {epoch_metrics['hhi']:.4f}")
+        print(f"    epoch_time      = {epoch_time:.1f}s")
+
+        # Save training log (crash-safe)
+        with open(save_dir / "training_log.json", "w") as f:
+            json.dump(training_log, f, indent=2)
+
+        # -------------------------------------------------------------------
+        # 2d. Check convergence
+        # -------------------------------------------------------------------
+        if len(training_log) >= convergence_window:
+            recent = training_log[-convergence_window:]
+
+            # Check 1: Independent reward std stabilized
+            reward_stds = [m["independent_reward_std"] for m in recent]
+            rv = float(np.var(reward_stds))
+            if rv < reward_var_threshold:
+                converged = True
+                converge_reason = f"reward_std variance {rv:.6f} < {reward_var_threshold}"
+
+            # Check 2: Price CV is low
+            if not converged and recent[-1]["price_cv"] < price_cv_threshold:
+                converged = True
+                converge_reason = f"price CV {recent[-1]['price_cv']:.6f} < {price_cv_threshold}"
+
+        if converged:
+            print(f"\n  ** CONVERGED: {converge_reason} **")
+            break
+
+    # -----------------------------------------------------------------------
+    # 3. Save final models
+    # -----------------------------------------------------------------------
+    ippo_model.save(str(save_dir / "ippo_model"))
+    if hub_model is not None:
+        hub_model.save(str(save_dir / "hub_model"))
+
+    total_time = time.perf_counter() - total_start
+
+    # -----------------------------------------------------------------------
+    # 4. Print summary
+    # -----------------------------------------------------------------------
+    print()
+    print("=" * 60)
+    print("TRAINING COMPLETE")
+    print("=" * 60)
+    epochs_run = len(training_log)
+    print(f"  Epochs completed: {epochs_run}/{outer_epochs}")
+    if converged:
+        print(f"  Converged: {converge_reason}")
+    else:
+        print(f"  Converged: No (max epochs reached)")
+    print(f"  Total time: {total_time:.1f}s")
+    print(f"  Save dir: {save_dir}")
+
+    if training_log:
+        final = training_log[-1]
+        print(f"\n  Final metrics:")
+        print(f"    Adopted price:     ${final['adopted_mean_price']:.2f}")
+        print(f"    Independent price: ${final['independent_mean_price']:.2f}")
+        print(f"    Price spread:      {final['price_spread']:.4f}")
+        print(f"    Mean price:        ${final['mean_price']:.2f}")
+        print(f"    Vacancy:           {final['vacancy_rate']:.4f}")
+        print(f"    HHI:               {final['hhi']:.4f}")
+
+    return {
+        "hub_model": hub_model,
+        "ippo_model": ippo_model,
+        "training_log": training_log,
+        "converged": converged,
+        "converge_reason": converge_reason,
+        "total_time_s": round(total_time, 2),
     }

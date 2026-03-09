@@ -59,11 +59,9 @@ class HousingMarketEnv(ParallelEnv):
       dtype=np.float32,
     )
 
-    # REVIEW(zen): Magic numbers 500.0/5000.0 duplicated from BaseAgent — import from base.py
-    # or define shared constants to avoid drift between env and agent bounds.
-    # Price bounds (same as BaseAgent defaults)
-    self._price_floor: float = 500.0
-    self._price_ceiling: float = 5000.0
+    # Price bounds (from config)
+    self._price_floor: float = self._config.price_floor
+    self._price_ceiling: float = self._config.price_ceiling
 
     # Step counter for episode truncation
     self._step_count: int = 0
