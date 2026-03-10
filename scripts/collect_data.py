@@ -26,6 +26,7 @@ _MODELS_DIR = _PROJECT_ROOT / "models"
 _DATA_DIR = _PROJECT_ROOT / "data"
 
 from src.config import add_simulation_args, sim_config_from_args, SimulationConfig
+from src.utils import next_sequential_dir
 from src.physics.engine import PhysicsEngine
 from src.physics.constants import (
     INCOME, CURRENT_RENT, LANDLORD_ID, LEASE_TIMER, BRAND_PREF, COMMUTE_COST
@@ -101,18 +102,10 @@ def _resolve_model(model_arg: str) -> ResolvedModel:
 
 
 def _next_run_number(run_name: str) -> int:
-    """Find the next sequential run number for a given run_name.
-
-    Scans existing run_N directories and returns max+1.
-    """
-    base = _DATA_DIR / run_name
-    max_index = 0
-    if base.exists():
-        for entry in base.iterdir():
-            match = re.fullmatch(r"run_(\d+)", entry.name)
-            if match:
-                max_index = max(max_index, int(match.group(1)))
-    return max_index + 1
+    """Find the next sequential run number for a given run_name."""
+    next_dir = next_sequential_dir(_DATA_DIR / run_name, "run")
+    # Extract the integer suffix from the path name (e.g. "run_3" -> 3)
+    return int(next_dir.name.split("_", 1)[1])
 
 
 # Flush tenant/market buffers every N timesteps

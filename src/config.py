@@ -256,3 +256,59 @@ def sim_config_from_args(args: argparse.Namespace) -> SimulationConfig:
         hub_compliance_threshold=args.hub_compliance_threshold,
         hub_compliance_beta=args.hub_compliance_beta,
     )
+
+
+# ---------------------------------------------------------------------------
+# TrainingConfig — PPO hyperparameters (moved here from src/training.py
+# to avoid circular imports with configs_from_dict)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class TrainingConfig:
+    """PPO training hyperparameters (separate from simulation config)."""
+    episodes: int = 500
+    learning_rate: float = 3e-4
+    batch_size: int = 64
+    n_epochs: int = 3
+    gamma: float = 0.99
+    net_arch: tuple[int, ...] = (64, 64)
+
+
+# ---------------------------------------------------------------------------
+# Dict-based config builder (used by simulate.py, sweep_single.py)
+# ---------------------------------------------------------------------------
+
+_SIM_CONFIG_FIELDS = {f.name for f in SimulationConfig.__dataclass_fields__.values()}
+
+
+def configs_from_dict(config: dict) -> tuple[SimulationConfig, TrainingConfig, TrainingConfig]:
+    """Build SimulationConfig + two TrainingConfigs from a flat config dict.
+
+    Any key matching a SimulationConfig field is passed through; unrecognized
+    keys are silently ignored (they belong to training or sweep config).
+
+    Returns:
+        (sim_config, control_train_config, treatment_train_config)
+    """
+    sim_kwargs = {k: v for k, v in config.items() if k in _SIM_CONFIG_FIELDS}
+    sim_config = SimulationConfig(**sim_kwargs)
+
+    control_train_config = TrainingConfig(
+        episodes=config.get("control_episodes", 500),
+        learning_rate=config.get("control_lr", 3e-4),
+        batch_size=config.get("control_batch_size", 64),
+    )
+
+    # Landlord episodes for treatment: steps / (num_steps * num_landlords)
+    landlord_steps = config.get("landlord_steps", 100_000)
+    treatment_episodes = max(
+        1,
+        landlord_steps // (config.get("num_steps", 120) * config.get("num_landlords", 5)),
+    )
+    treatment_train_config = TrainingConfig(
+        episodes=treatment_episodes,
+        learning_rate=config.get("treatment_lr", 3e-4),
+        batch_size=config.get("treatment_batch_size", 2048),
+    )
+
+    return sim_config, control_train_config, treatment_train_config

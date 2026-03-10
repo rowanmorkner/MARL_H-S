@@ -35,245 +35,105 @@ from src.training import create_frozen_hub_policy
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _run_control_episode(
-    config: SimulationConfig,
-    control_model: PPO,
-    seed: int,
-) -> list[tuple]:
+def _extract_hub_fields(mode, i, env, action, infos, reward, num_adopted=None):
+    """Extract hub-related columns for a single landlord row.
+
+    Returns (hub_rec_action, hub_rec_price, landlord_action, complied, hub_reward).
     """
-    Run one Control (IPPO) episode and return panel rows.
+    if mode == "control":
+        return None, None, int(action[f"landlord_{i}"]), None, None
 
-    Each landlord acts independently using the shared IPPO model.
-    Hub-related columns are None for control rows.
-    """
-    env = HousingMarketEnv(config=config)
-    observations, _ = env.reset(seed=seed)
-    N = config.num_landlords
-    units = config.units_per_landlord
-    rows: list[tuple] = []
+    if mode == "two_level":
+        agent = f"landlord_{i}"
+        info = infos[agent]
+        return (
+            int(info["hub_recommendation"]),
+            float(info["recommended_price"]),
+            int(action[agent]),
+            float(info["complied"]),
+            float(env._last_hub_reward),
+        )
 
-    for t in range(config.num_steps):
-        # Build actions from the IPPO model (one prediction per agent)
-        actions = {}
-        for i, agent in enumerate(env.agents):
-            obs = observations[agent]
-            action, _ = control_model.predict(obs, deterministic=True)
-            actions[agent] = int(action)
+    if mode == "direct":
+        return (
+            int(action[i]),
+            float(env._prices[i]),
+            int(action[i]),
+            1.0,
+            float(reward),
+        )
 
-        observations, rewards, terminated, truncated, infos = env.step(actions)
-
-        # Extract per-landlord data from env internals
-        result = env._last_result
-        assert result is not None
-        assert env._engine is not None
-        market_mean_price = float(np.mean(env._prices))
-        vacancy_rate = float(result.vacancies / config.num_tenants)
-
-        for i in range(N):
-            revenue_i = float(result.revenue[i])
-            cost_i = float(config.marginal_cost * units)
-            profit_i = revenue_i - cost_i
-            # Expiry risk: fraction of this landlord's tenants with expiring leases
-            expiring = env._engine.get_expiring_leases(i)
-            tenant_count = float(result.occupancy[i]) * units
-            expiry_risk = float(expiring / (tenant_count + 1.0))
-
-            rows.append((
-                t, i,                              # timestep, landlord_id
-                float(env._prices[i]),             # price
-                float(result.occupancy[i]),        # occupancy
-                revenue_i,                         # revenue
-                profit_i,                          # profit
-                vacancy_rate,                      # vacancy_rate
-                market_mean_price,                 # market_mean_price
-                int(result.moves),                 # moves
-                expiry_risk,                       # expiry_risk
-                None,                              # hub_recommendation_action (N/A)
-                None,                              # hub_recommended_price (N/A)
-                int(actions[f"landlord_{i}"]),      # landlord_action
-                None,                              # complied (N/A)
-                None,                              # hub_reward (N/A)
-            ))
-
-        # Stop if episode ended
-        if not env.agents:
-            break
-
-    return rows
-
-
-def _run_treatment_episode(
-    config: SimulationConfig,
-    hub_model: PPO,
-    landlord_model: PPO,
-    seed: int,
-) -> list[tuple]:
-    """
-    Run one Treatment (Hub + landlords) episode and return panel rows.
-
-    The Hub observes full state and recommends actions; landlords act
-    independently but receive hub recommendations in their observations.
-    """
-    N = config.num_landlords
-    units = config.units_per_landlord
-
-    # Create frozen hub policy callable for the env
-    hub_policy = create_frozen_hub_policy(hub_model, N)
-
-    env = HubSpokeHousingMarketEnv(config=config, hub_policy=hub_policy)
-    observations, _ = env.reset(seed=seed)
-    rows: list[tuple] = []
-
-    for t in range(config.num_steps):
-        # Build actions from the landlord model
-        actions = {}
-        for i, agent in enumerate(env.agents):
-            obs = observations[agent]
-            action, _ = landlord_model.predict(obs, deterministic=True)
-            actions[agent] = int(action)
-
-        observations, rewards, terminated, truncated, infos = env.step(actions)
-
-        # Extract per-landlord data
-        result = env._last_result
-        assert result is not None
-        assert env._engine is not None
-        market_mean_price = float(np.mean(env._prices))
-        vacancy_rate = float(result.vacancies / config.num_tenants)
-        hub_reward = float(env._last_hub_reward)
-
-        for i in range(N):
-            agent = f"landlord_{i}"
-            revenue_i = float(result.revenue[i])
-            cost_i = float(config.marginal_cost * units)
-            profit_i = revenue_i - cost_i
-            expiring = env._engine.get_expiring_leases(i)
-            tenant_count = float(result.occupancy[i]) * units
-            expiry_risk = float(expiring / (tenant_count + 1.0))
-
-            # Treatment-specific fields from infos
-            info = infos[agent]
-            hub_rec_action = int(info["hub_recommendation"])
-            hub_rec_price = float(info["recommended_price"])
-            complied = float(info["complied"])
-
-            rows.append((
-                t, i,                              # timestep, landlord_id
-                float(env._prices[i]),             # price
-                float(result.occupancy[i]),        # occupancy
-                revenue_i,                         # revenue
-                profit_i,                          # profit
-                vacancy_rate,                      # vacancy_rate
-                market_mean_price,                 # market_mean_price
-                int(result.moves),                 # moves
-                expiry_risk,                       # expiry_risk
-                hub_rec_action,                    # hub_recommendation_action
-                hub_rec_price,                     # hub_recommended_price
-                int(actions[agent]),               # landlord_action
-                complied,                          # complied
-                hub_reward,                        # hub_reward
-            ))
-
-        if not env.agents:
-            break
-
-    return rows
-
-
-def _run_direct_pricing_episode(
-    config: SimulationConfig,
-    hub_model: PPO,
-    seed: int,
-) -> list[tuple]:
-    """
-    Run one Treatment episode with direct hub pricing and return panel rows.
-
-    The hub directly controls all landlord prices — no landlord policies.
-    Hub actions are applied as price multipliers. Compliance is always 1.0
-    (hub action = landlord action by definition).
-    """
-    from src.environment.hub_direct_env import HubDirectPricingEnv
-
-    N = config.num_landlords
-    units = config.units_per_landlord
-
-    env = HubDirectPricingEnv(config=config)
-    obs, _ = env.reset(seed=seed)
-    rows: list[tuple] = []
-
-    for t in range(config.num_steps):
-        action, _ = hub_model.predict(obs, deterministic=True)
-        obs, reward, terminated, truncated, info = env.step(action)
-
-        result = env._last_result
-        assert result is not None
-        assert env._engine is not None
-        market_mean_price = float(np.mean(env._prices))
-        vacancy_rate = float(result.vacancies / config.num_tenants)
-
-        for i in range(N):
-            revenue_i = float(result.revenue[i])
-            cost_i = float(config.marginal_cost * units)
-            profit_i = revenue_i - cost_i
-            expiring = env._engine.get_expiring_leases(i)
-            tenant_count = float(result.occupancy[i]) * units
-            expiry_risk = float(expiring / (tenant_count + 1.0))
-
-            rows.append((
-                t, i,                              # timestep, landlord_id
-                float(env._prices[i]),             # price
-                float(result.occupancy[i]),        # occupancy
-                revenue_i,                         # revenue
-                profit_i,                          # profit
-                vacancy_rate,                      # vacancy_rate
-                market_mean_price,                 # market_mean_price
-                int(result.moves),                 # moves
-                expiry_risk,                       # expiry_risk
-                int(action[i]),                    # hub_recommendation_action (= actual action)
-                float(env._prices[i]),             # hub_recommended_price (= actual price)
-                int(action[i]),                    # landlord_action (= hub action)
-                1.0,                               # complied (always 1.0 in direct mode)
-                float(reward),                     # hub_reward
-            ))
-
-        if truncated:
-            break
-
-    return rows
-
-
-def _run_partial_adoption_episode(
-    config: SimulationConfig,
-    hub_model: PPO,
-    frozen_ippo: PPO,
-    num_adopted: int,
-    seed: int,
-) -> list[tuple]:
-    """
-    Run one Treatment episode with partial hub adoption and return panel rows.
-
-    The hub controls landlords 0..K-1, frozen IPPO controls K..N-1.
-    Hub actions are applied directly as price multipliers for adopted landlords.
-    Compliance is 1.0 for adopted landlords, N/A for independent ones.
-    """
-    from src.environment.hub_partial_env import HubPartialAdoptionEnv
-
-    N = config.num_landlords
+    # partial
     K = num_adopted
+    is_adopted = i < K
+    if is_adopted:
+        return int(action[i]), float(env._prices[i]), int(action[i]), 1.0, float(reward)
+    return None, None, None, None, None
+
+
+def _run_episode(
+    config: SimulationConfig,
+    mode: str,
+    control_model: PPO | None = None,
+    hub_model: PPO | None = None,
+    landlord_model: PPO | None = None,
+    frozen_ippo: PPO | None = None,
+    num_adopted: int | None = None,
+    seed: int = 0,
+) -> list[tuple]:
+    """
+    Run one evaluation episode and return panel rows.
+
+    Args:
+        mode: "control", "two_level", "direct", or "partial".
+    """
+    N = config.num_landlords
     units = config.units_per_landlord
 
-    env = HubPartialAdoptionEnv(
-        config=config,
-        frozen_ippo=frozen_ippo,
-        num_adopted=K,
-    )
-    obs, _ = env.reset(seed=seed)
+    # --- Create environment ---
+    is_multi_agent = mode in ("control", "two_level")
+
+    if mode == "control":
+        env = HousingMarketEnv(config=config)
+        model = control_model
+    elif mode == "two_level":
+        hub_policy = create_frozen_hub_policy(hub_model, N)
+        env = HubSpokeHousingMarketEnv(config=config, hub_policy=hub_policy)
+        model = landlord_model
+    elif mode == "direct":
+        from src.environment.hub_direct_env import HubDirectPricingEnv
+        env = HubDirectPricingEnv(config=config)
+        model = hub_model
+    else:  # partial
+        from src.environment.hub_partial_env import HubPartialAdoptionEnv
+        env = HubPartialAdoptionEnv(
+            config=config, frozen_ippo=frozen_ippo, num_adopted=num_adopted,
+        )
+        model = hub_model
+
+    # --- Reset ---
+    if is_multi_agent:
+        observations, _ = env.reset(seed=seed)
+    else:
+        obs, _ = env.reset(seed=seed)
+
     rows: list[tuple] = []
 
     for t in range(config.num_steps):
-        action, _ = hub_model.predict(obs, deterministic=True)
-        obs, reward, terminated, truncated, info = env.step(action)
+        # --- Step ---
+        if is_multi_agent:
+            actions = {}
+            for i, agent in enumerate(env.agents):
+                a, _ = model.predict(observations[agent], deterministic=True)
+                actions[agent] = int(a)
+            observations, rewards, terminated, truncated, infos = env.step(actions)
+            action = actions  # for _extract_hub_fields
+            reward = None
+        else:
+            action, _ = model.predict(obs, deterministic=True)
+            obs, reward, terminated, truncated, infos = env.step(action)
 
+        # --- Extract common metrics ---
         result = env._last_result
         assert result is not None
         assert env._engine is not None
@@ -288,39 +148,41 @@ def _run_partial_adoption_episode(
             tenant_count = float(result.occupancy[i]) * units
             expiry_risk = float(expiring / (tenant_count + 1.0))
 
-            is_adopted = i < K
-            if is_adopted:
-                hub_action = int(action[i])
-                hub_price = float(env._prices[i])
-                complied = 1.0
-                hub_reward = float(reward)
-            else:
-                hub_action = None
-                hub_price = None
-                complied = None
-                hub_reward = None
+            hub_rec, hub_price, ll_action, complied, hub_rew = _extract_hub_fields(
+                mode, i, env, action, infos, reward, num_adopted,
+            )
 
             rows.append((
-                t, i,                              # timestep, landlord_id
-                float(env._prices[i]),             # price
-                float(result.occupancy[i]),        # occupancy
-                revenue_i,                         # revenue
-                profit_i,                          # profit
-                vacancy_rate,                      # vacancy_rate
-                market_mean_price,                 # market_mean_price
-                int(result.moves),                 # moves
-                expiry_risk,                       # expiry_risk
-                hub_action,                        # hub_recommendation_action
-                hub_price,                         # hub_recommended_price
-                hub_action if is_adopted else None, # landlord_action
-                complied,                          # complied
-                hub_reward,                        # hub_reward
+                t, i,
+                float(env._prices[i]),
+                float(result.occupancy[i]),
+                revenue_i,
+                profit_i,
+                vacancy_rate,
+                market_mean_price,
+                int(result.moves),
+                expiry_risk,
+                hub_rec,
+                hub_price,
+                ll_action,
+                complied,
+                hub_rew,
             ))
 
-        if truncated:
-            break
+        # --- Check termination ---
+        if is_multi_agent:
+            if not env.agents:
+                break
+        else:
+            if truncated:
+                break
 
     return rows
+
+
+# Backward-compatible alias used by simulate.py
+def _run_control_episode(config, control_model, seed):
+    return _run_episode(config, "control", control_model=control_model, seed=seed)
 
 
 def run_experiment(
@@ -396,7 +258,7 @@ def run_experiment(
 
         # --- Control ---
         print(f"    Running Control...")
-        control_rows = _run_control_episode(config, control_model, seed)
+        control_rows = _run_episode(config, "control", control_model=control_model, seed=seed)
         for row in control_rows:
             all_rows.append((
                 experiment_id, ep, *row[:2],
@@ -407,20 +269,15 @@ def run_experiment(
 
         # --- Treatment ---
         print(f"    Running Treatment ({treatment_mode})...")
-        if treatment_mode == "partial":
-            K = num_adopted if num_adopted is not None else N // 2
-            treatment_rows = _run_partial_adoption_episode(
-                config, hub_model, frozen_ippo_for_eval, K, seed,
-            )
-        elif treatment_mode == "direct":
-            treatment_rows = _run_direct_pricing_episode(
-                config, hub_model, seed,
-            )
-        else:
-            assert landlord_model is not None
-            treatment_rows = _run_treatment_episode(
-                config, hub_model, landlord_model, seed,
-            )
+        K = num_adopted if num_adopted is not None else N // 2
+        treatment_rows = _run_episode(
+            config, treatment_mode,
+            hub_model=hub_model,
+            landlord_model=landlord_model,
+            frozen_ippo=frozen_ippo_for_eval,
+            num_adopted=K,
+            seed=seed,
+        )
         for row in treatment_rows:
             all_rows.append((
                 experiment_id, ep, *row[:2],

@@ -384,3 +384,153 @@ def plot_consumer_surplus(
     ax.grid(alpha=0.3)
     fig.tight_layout()
     return fig
+
+
+# ===========================================================================
+# D: Experiment-Level Plots (training logs and paired evaluations)
+# ===========================================================================
+
+
+def plot_training_metrics(plots_dir, training_log: list[dict], N: int,
+                          treatment_mode: str = "two_level") -> None:
+    """Generate training_metrics.png from an alternating-optimization training log."""
+    from pathlib import Path
+    plots_dir = Path(plots_dir)
+
+    if not training_log:
+        return
+
+    plots_dir.mkdir(parents=True, exist_ok=True)
+
+    epochs = [e.get("outer_epoch", i) for i, e in enumerate(training_log)]
+
+    if treatment_mode == "partial":
+        # Partial adoption: price spread, hub reward, adopted vs independent prices
+        fig, axes = plt.subplots(1, 3, figsize=(14, 4))
+
+        # Adopted vs Independent prices
+        ax0 = axes[0]
+        adopted = [e.get("adopted_mean_price", float("nan")) for e in training_log]
+        indep = [e.get("independent_mean_price", float("nan")) for e in training_log]
+        ax0.plot(epochs, adopted, marker="o", markersize=4, linewidth=1.5,
+                 color="#E69F00", label="Adopted (hub)")
+        ax0.plot(epochs, indep, marker="s", markersize=4, linewidth=1.5,
+                 color="#56B4E9", label="Independent")
+        ax0.set_xlabel("Training epoch")
+        ax0.set_ylabel("Mean price ($)")
+        ax0.set_title("Adopted vs Independent Prices")
+        ax0.legend(fontsize=8)
+        ax0.grid(True, alpha=0.3)
+
+        # Hub reward
+        ax1 = axes[1]
+        rewards = [e.get("hub_mean_reward", float("nan")) for e in training_log]
+        ax1.plot(epochs, rewards, marker="o", markersize=4, linewidth=1.5, color="#56B4E9")
+        ax1.set_xlabel("Training epoch")
+        ax1.set_ylabel("Mean hub reward")
+        ax1.set_title("Hub Reward")
+        ax1.grid(True, alpha=0.3)
+
+        # Vacancy rate
+        ax2 = axes[2]
+        vacancy = [e.get("vacancy_rate", float("nan")) for e in training_log]
+        ax2.plot(epochs, vacancy, marker="o", markersize=4, linewidth=1.5, color="#009E73")
+        ax2.set_xlabel("Training epoch")
+        ax2.set_ylabel("Vacancy rate")
+        ax2.set_title("Vacancy Rate")
+        ax2.set_ylim(-0.05, 1.05)
+        ax2.grid(True, alpha=0.3)
+
+        fig.suptitle(f"Partial Adoption Training (N={N})", fontsize=12)
+    else:
+        # Two-level: compliance rate, hub reward, mean price
+        fig, axes = plt.subplots(1, 3, figsize=(14, 4))
+
+        ax0 = axes[0]
+        rates = [e.get("compliance_rate", float("nan")) for e in training_log]
+        ax0.plot(epochs, rates, marker="o", markersize=4, linewidth=1.5, color="#009E73")
+        ax0.set_xlabel("Training epoch")
+        ax0.set_ylabel("Compliance rate")
+        ax0.set_title("Compliance Rate")
+        ax0.set_ylim(-0.05, 1.05)
+        ax0.grid(True, alpha=0.3)
+
+        ax1 = axes[1]
+        rewards = [e.get("hub_mean_reward", float("nan")) for e in training_log]
+        ax1.plot(epochs, rewards, marker="o", markersize=4, linewidth=1.5, color="#56B4E9")
+        ax1.set_xlabel("Training epoch")
+        ax1.set_ylabel("Mean hub reward")
+        ax1.set_title("Hub Reward")
+        ax1.grid(True, alpha=0.3)
+
+        ax2 = axes[2]
+        prices = [e.get("mean_price", float("nan")) for e in training_log]
+        ax2.plot(epochs, prices, marker="o", markersize=4, linewidth=1.5, color="#E69F00")
+        ax2.set_xlabel("Training epoch")
+        ax2.set_ylabel("Mean price ($)")
+        ax2.set_title("Mean Price")
+        ax2.grid(True, alpha=0.3)
+
+        fig.suptitle(f"Training Metrics (N={N})", fontsize=12)
+
+    fig.tight_layout(rect=[0, 0, 1, 0.94])
+    fig.savefig(str(plots_dir / "training_metrics.png"), dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
+def plot_experiment_price_trajectories(plots_dir, db_path,
+                                       experiment_id: str, N: int,
+                                       marginal_cost: float) -> None:
+    """Generate price_trajectories.png from paired eval data in DuckDB."""
+    import duckdb
+    from pathlib import Path
+    plots_dir = Path(plots_dir)
+
+    plots_dir.mkdir(parents=True, exist_ok=True)
+
+    conn = duckdb.connect(str(db_path), read_only=True)
+
+    fig, ax = plt.subplots(figsize=(12, 6))
+
+    for cond, cmap_name, label_prefix in [
+        ("control", "Blues", "Control"),
+        ("treatment", "YlOrRd", "Treatment"),
+    ]:
+        rows = conn.execute(
+            "SELECT timestep, landlord_id, AVG(price) AS mean_price "
+            "FROM experiment_panel "
+            "WHERE experiment_id = ? AND condition = ? "
+            "GROUP BY timestep, landlord_id "
+            "ORDER BY landlord_id, timestep",
+            [experiment_id, cond],
+        ).fetchall()
+        if not rows:
+            continue
+
+        # Group by landlord_id
+        landlords: dict[int, tuple[list, list]] = {}
+        for t, ll_id, price in rows:
+            if ll_id not in landlords:
+                landlords[ll_id] = ([], [])
+            landlords[ll_id][0].append(t)
+            landlords[ll_id][1].append(price)
+
+        cmap = plt.get_cmap(cmap_name)
+        n_ll = len(landlords)
+        colors = [cmap(v) for v in np.linspace(0.3, 0.9, max(n_ll, 1))]
+        for idx, (ll_id, (ts, prices)) in enumerate(sorted(landlords.items())):
+            ax.plot(ts, prices, color=colors[idx], linewidth=1.0, alpha=0.8,
+                    label=f"{label_prefix} LL {ll_id}")
+
+    ax.axhline(y=marginal_cost, color="gray", linestyle="--", alpha=0.6,
+               label=f"Marginal cost (${marginal_cost:.0f})")
+    ax.set_xlabel("Timestep")
+    ax.set_ylabel("Price ($)")
+    ax.set_title(f"Price Trajectories: Control vs Treatment (N={N})")
+    ax.legend(fontsize=6, ncol=4, loc="upper right")
+    ax.grid(True, alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(str(plots_dir / "price_trajectories.png"), dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+    conn.close()

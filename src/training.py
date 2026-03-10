@@ -17,7 +17,6 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Callable
 from typing import Any, Optional, Union
@@ -501,18 +500,10 @@ def make_env(
 
 
 # ---------------------------------------------------------------------------
-# Training configuration
+# Training configuration (canonical definition in src/config.py)
 # ---------------------------------------------------------------------------
 
-@dataclass
-class TrainingConfig:
-    """PPO training hyperparameters (separate from simulation config)."""
-    episodes: int = 500
-    learning_rate: float = 3e-4
-    batch_size: int = 64
-    n_epochs: int = 3
-    gamma: float = 0.99
-    net_arch: tuple[int, ...] = (64, 64)
+from src.config import TrainingConfig  # noqa: F811 — re-export for backward compat
 
 
 # ---------------------------------------------------------------------------

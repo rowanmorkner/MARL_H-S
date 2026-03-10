@@ -72,56 +72,7 @@ BASE_CONFIG = {
 }
 
 
-def _build_configs(config: dict):
-    from src.config import SimulationConfig
-    from src.training import TrainingConfig
-
-    sim_config = SimulationConfig(
-        num_landlords=config["num_landlords"],
-        num_tenants=config["num_tenants"],
-        num_steps=config["num_steps"],
-        seed=config["seed"],
-        initial_rent=config["initial_rent"],
-        marginal_cost=config["marginal_cost"],
-        avg_yearly_income=config["avg_yearly_income"],
-        moving_cost=config["moving_cost"],
-        affordability_ratio=config["affordability_ratio"],
-        lease_term_months=config["lease_term_months"],
-        excess_supply_ratio=config["excess_supply_ratio"],
-        initial_price_noise=config["initial_price_noise"],
-        price_sensitivity=config["price_sensitivity"],
-        outside_option_quality=config["outside_option_quality"],
-        outside_option_cost=config["outside_option_cost"],
-        incumbency_bonus=config["incumbency_bonus"],
-        soft_affordability_threshold=config["soft_affordability_threshold"],
-        burden_steepness=config["burden_steepness"],
-        brand_pref_weight=config["brand_pref_weight"],
-        logit_temperature=config["logit_temperature"],
-        quality_baseline=config["quality_baseline"],
-        hub_reward_variant=config["hub_reward_variant"],
-        hub_reward_alpha=config["hub_reward_alpha"],
-        hub_compliance_threshold=config["hub_compliance_threshold"],
-        hub_compliance_beta=config["hub_compliance_beta"],
-        landlord_compliance_bonus=config["landlord_compliance_bonus"],
-        hub_info_advantage=config["hub_info_advantage"],
-    )
-
-    control_train_config = TrainingConfig(
-        episodes=config["control_episodes"],
-        learning_rate=config["control_lr"],
-    )
-
-    treatment_episodes = max(
-        1,
-        config["landlord_steps"] // (config["num_steps"] * config["num_landlords"]),
-    )
-    treatment_train_config = TrainingConfig(
-        episodes=treatment_episodes,
-        learning_rate=config["treatment_lr"],
-        batch_size=config["treatment_batch_size"],
-    )
-
-    return sim_config, control_train_config, treatment_train_config
+from src.config import configs_from_dict as _build_configs
 
 
 def main():
