@@ -319,7 +319,7 @@ class TestDiagnosticReport:
 
     def test_report_from_synthetic_data(self):
         """generate_report produces readable output with go/no-go signals."""
-        from scripts.diagnostic_report import generate_report
+        from scripts.archive.diagnostic_report import generate_report
 
         # Build synthetic panel DataFrame
         n_landlords = 3
@@ -393,7 +393,7 @@ class TestDiagnosticReport:
 
     def test_empty_data(self):
         """generate_report handles empty DataFrame gracefully."""
-        from scripts.diagnostic_report import generate_report
+        from scripts.archive.diagnostic_report import generate_report
 
         report = generate_report(pd.DataFrame())
         assert "No data" in report
