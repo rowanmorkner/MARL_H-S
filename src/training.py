@@ -529,6 +529,10 @@ def train_ippo(
     env_class: Optional[type] = None,
     env_kwargs: Optional[dict[str, Any]] = None,
     landlord_model: Optional[PPO] = None,
+    zoo_warmstart: bool = False,
+    zoo_finetune_ratio: float = 0.2,
+    dashboard: bool = True,
+    extra_callbacks: Optional[list] = None,
 ) -> dict:
     """
     Train an IPPO model, save it, and return metrics.
@@ -545,11 +549,35 @@ def train_ippo(
       env_kwargs: Extra kwargs for env constructor (e.g. hub_policy).
       landlord_model: Existing PPO model to continue training. If None,
           creates a new model from scratch.
+      zoo_warmstart: If True, attempt to load pretrained IPPO weights from
+          the model zoo, then fine-tune for zoo_finetune_ratio of the
+          original episodes. Falls back to full training if zoo is empty.
+      zoo_finetune_ratio: Fraction of episodes to train when warm-starting
+          from zoo (default: 0.2 = 20%).
 
     Returns:
       Dict with keys: model_path, total_timesteps, training_time_s,
                       mean_reward_per_step, total_eval_reward, landlord_model.
     """
+    # Try zoo warm-start: load pretrained weights and reduce training steps
+    if zoo_warmstart and landlord_model is None:
+        from src.model_zoo import load_ippo_from_zoo
+        zoo_model = load_ippo_from_zoo(sim_config.num_landlords)
+        if zoo_model is not None:
+            landlord_model = zoo_model
+            original_episodes = train_config.episodes
+            finetune_episodes = max(1, int(original_episodes * zoo_finetune_ratio))
+            print(f"  [zoo] Warm-starting IPPO: {original_episodes} -> "
+                  f"{finetune_episodes} episodes ({zoo_finetune_ratio:.0%} fine-tune)")
+            train_config = TrainingConfig(
+                episodes=finetune_episodes,
+                learning_rate=train_config.learning_rate,
+                batch_size=train_config.batch_size,
+                n_epochs=train_config.n_epochs,
+                gamma=train_config.gamma,
+                net_arch=train_config.net_arch,
+            )
+
     # Total timesteps = episodes * steps_per_episode * num_agents
     total_timesteps = (
         train_config.episodes * sim_config.num_steps * sim_config.num_landlords
@@ -633,6 +661,19 @@ def train_ippo(
                 verbose=verbose,
             ))
 
+    # Live dashboard callback
+    if extra_callbacks:
+        callbacks.extend(extra_callbacks)
+        model.verbose = 0
+    elif dashboard:
+        from src.dashboard import DashboardCallback
+        phase_name = "Control IPPO" if env_class is None else "IPPO Training"
+        callbacks.append(DashboardCallback(
+            total_timesteps=total_timesteps,
+            phase_name=phase_name,
+        ))
+        model.verbose = 0  # Dashboard replaces SB3 output
+
     # Train
     t0 = time.perf_counter()
     model.learn(
@@ -694,6 +735,16 @@ def train_ippo(
     total_eval_reward /= num_vec_envs
     mean_reward_per_step = total_eval_reward / max(eval_steps, 1)
 
+    # Auto-populate zoo with trained IPPO (if saved to disk)
+    if save_dir is not None:
+        from src.model_zoo import save_to_zoo
+        save_to_zoo(
+            model=model, model_type="ippo",
+            num_landlords=sim_config.num_landlords,
+            eval_reward=total_eval_reward,
+            training_steps=total_timesteps,
+        )
+
     return {
         "landlord_model": model,
         "model_path": model_path_str,
@@ -720,6 +771,7 @@ def train_hub(
     tensorboard_dir: Optional[Path] = None,
     num_vec_envs: int = 1,
     hub_policy_kwargs: Optional[dict] = None,
+    callback: Optional[Any] = None,
 ) -> dict:
     """
     Train the Hub PPO policy against frozen landlord policies.
@@ -795,7 +847,7 @@ def train_hub(
 
     # Train
     t0 = time.perf_counter()
-    hub_model.learn(total_timesteps=total_timesteps)
+    hub_model.learn(total_timesteps=total_timesteps, callback=callback)
     training_time_s = time.perf_counter() - t0
 
     # Save model if directory provided
@@ -848,6 +900,7 @@ def train_hub_direct(
     tensorboard_dir: Optional[Path] = None,
     num_vec_envs: int = 1,
     hub_policy_kwargs: Optional[dict] = None,
+    dashboard: bool = True,
 ) -> dict:
     """
     Train a hub that directly controls all landlord prices.
@@ -907,8 +960,18 @@ def train_hub_direct(
     else:
         hub_model.set_env(env)
 
+    # Dashboard callback
+    _hub_direct_cb = None
+    if dashboard:
+        from src.dashboard import DashboardCallback
+        _hub_direct_cb = DashboardCallback(
+            total_timesteps=total_timesteps,
+            phase_name="Direct Hub Pricing",
+        )
+        hub_model.verbose = 0
+
     t0 = time.perf_counter()
-    hub_model.learn(total_timesteps=total_timesteps)
+    hub_model.learn(total_timesteps=total_timesteps, callback=_hub_direct_cb)
     training_time_s = time.perf_counter() - t0
 
     model_path_str = None
@@ -964,6 +1027,7 @@ def train_hub_partial(
     num_vec_envs: int = 1,
     hub_policy_kwargs: Optional[dict] = None,
     frozen_ippo_policy: Optional[_PickleSafeIPPOPolicy] = None,
+    callback: Optional[Any] = None,
 ) -> dict:
     """
     Train a hub that controls K of N landlords, with the rest using frozen IPPO.
@@ -1050,7 +1114,7 @@ def train_hub_partial(
         hub_model.set_env(env)
 
     t0 = time.perf_counter()
-    hub_model.learn(total_timesteps=total_timesteps)
+    hub_model.learn(total_timesteps=total_timesteps, callback=callback)
     training_time_s = time.perf_counter() - t0
 
     model_path_str = None
@@ -1302,11 +1366,22 @@ def train_partial_two_level(
         json.dump(config_dict, f, indent=2, default=str)
 
     # -----------------------------------------------------------------------
-    # 1. Initialize policies
+    # 1. Initialize policies (zoo warm-start if available)
     # -----------------------------------------------------------------------
-    # Load control IPPO as the starting independent policy
+    from src.model_zoo import load_ippo_from_zoo, load_hub_from_zoo, save_to_zoo
+
+    # Try zoo warm-start for hub model
+    hub_model: Optional[PPO] = load_hub_from_zoo(
+        target_k=K, target_n=N, sim_config=sim_config,
+        model_type="hub_partial", hub_policy_kwargs=hub_policy_kwargs,
+    )
+    if hub_model is not None:
+        print("  Hub warm-started from zoo")
+    else:
+        print("  Hub: training from scratch (no zoo match)")
+
+    # IPPO: use control model (already trained for this market)
     ippo_model = PPO.load(str(control_model_path), device="cpu")
-    hub_model: Optional[PPO] = None
 
     training_log: list[dict] = []
     converged = False
@@ -1317,16 +1392,17 @@ def train_partial_two_level(
     # -----------------------------------------------------------------------
     # 2. Alternating optimization loop
     # -----------------------------------------------------------------------
+    from src.dashboard import DashboardCallback
+
     for epoch in range(outer_epochs):
         epoch_start = time.perf_counter()
-        print(f"{'=' * 60}")
-        print(f"OUTER EPOCH {epoch + 1}/{outer_epochs}")
-        print(f"{'=' * 60}")
+
+        # Last epoch's metrics for dashboard display
+        last_epoch_metrics = training_log[-1] if training_log else {}
 
         # -------------------------------------------------------------------
         # 2a. PHASE A: Freeze hub -> train independent IPPO
         # -------------------------------------------------------------------
-        print(f"\n  [Phase A] Training independent IPPO ({ippo_steps:,} steps)...")
 
         # Build frozen hub callable (None on first epoch -> hold action)
         frozen_hub_callable = None
@@ -1367,21 +1443,28 @@ def train_partial_two_level(
 
         # Ensure batch_size is correct for this buffer
         ippo_model.batch_size = effective_batch_size
+        ippo_model.verbose = 0  # Dashboard replaces SB3 output
+
+        phase_a_dashboard = DashboardCallback(
+            total_timesteps=ippo_steps,
+            phase_name="Phase A: Independent IPPO",
+            epoch_num=epoch + 1,
+            total_epochs=outer_epochs,
+            epoch_metrics=last_epoch_metrics,
+        )
 
         t_ippo_start = time.perf_counter()
-        ippo_model.learn(total_timesteps=ippo_steps)
+        ippo_model.learn(total_timesteps=ippo_steps, callback=phase_a_dashboard)
         ippo_time = time.perf_counter() - t_ippo_start
 
         vec_env.close()
 
         # Save IPPO checkpoint
         ippo_model.save(str(save_dir / f"ippo_epoch_{epoch}"))
-        print(f"    IPPO training: {ippo_time:.1f}s")
 
         # -------------------------------------------------------------------
         # 2b. PHASE B: Freeze IPPO -> train hub
         # -------------------------------------------------------------------
-        print(f"\n  [Phase B] Training Hub ({hub_steps:,} steps)...")
 
         # Create pickle-safe frozen IPPO for hub training
         freeze_policy(ippo_model)
@@ -1391,6 +1474,14 @@ def train_partial_two_level(
         # Thaw hub model for training
         if hub_model is not None:
             thaw_policy(hub_model)
+
+        phase_b_dashboard = DashboardCallback(
+            total_timesteps=hub_steps,
+            phase_name="Phase B: Hub Pricing",
+            epoch_num=epoch + 1,
+            total_epochs=outer_epochs,
+            epoch_metrics=last_epoch_metrics,
+        )
 
         hub_results = train_hub_partial(
             sim_config=sim_config,
@@ -1405,13 +1496,12 @@ def train_partial_two_level(
             tensorboard_dir=tensorboard_dir,
             num_vec_envs=num_envs,
             hub_policy_kwargs=hub_policy_kwargs,
+            callback=phase_b_dashboard,
         )
         hub_model = hub_results["hub_model"]
 
         # Save hub checkpoint
         hub_model.save(str(save_dir / f"hub_epoch_{epoch}"))
-        print(f"    Hub training: {hub_results['training_time_s']}s, "
-              f"eval_reward={hub_results['mean_eval_reward']:.4f}")
 
         # -------------------------------------------------------------------
         # 2c. Evaluate epoch
@@ -1438,15 +1528,26 @@ def train_partial_two_level(
         }
         training_log.append(epoch_record)
 
-        print(f"\n  Epoch {epoch + 1} metrics:")
-        print(f"    adopted_price   = ${epoch_metrics['adopted_mean_price']:.2f}")
-        print(f"    indep_price     = ${epoch_metrics['independent_mean_price']:.2f}")
-        print(f"    price_spread    = {epoch_metrics['price_spread']:.4f}")
-        print(f"    mean_price      = ${epoch_metrics['mean_price']:.2f}")
-        print(f"    price_cv        = {epoch_metrics['price_cv']:.4f}")
-        print(f"    vacancy_rate    = {epoch_metrics['vacancy_rate']:.4f}")
-        print(f"    hhi             = {epoch_metrics['hhi']:.4f}")
-        print(f"    epoch_time      = {epoch_time:.1f}s")
+        # Rich epoch summary
+        from rich.console import Console
+        from rich.table import Table as RichTable
+        _console = Console()
+        summary = RichTable(
+            title=f"[bold]Epoch {epoch + 1}/{outer_epochs} Summary[/]",
+            show_edge=True, border_style="green", padding=(0, 1),
+        )
+        summary.add_column("Metric", style="bold")
+        summary.add_column("Value", justify="right")
+        summary.add_row("Adopted Price", f"${epoch_metrics['adopted_mean_price']:,.2f}")
+        summary.add_row("Independent Price", f"${epoch_metrics['independent_mean_price']:,.2f}")
+        summary.add_row("Price Spread", f"{epoch_metrics['price_spread']:+.1%}")
+        summary.add_row("Mean Price", f"${epoch_metrics['mean_price']:,.2f}")
+        summary.add_row("Price CV", f"{epoch_metrics['price_cv']:.4f}")
+        summary.add_row("Vacancy Rate", f"{epoch_metrics['vacancy_rate']:.1%}")
+        summary.add_row("HHI", f"{epoch_metrics['hhi']:.4f}")
+        summary.add_row("Hub Reward", f"{hub_results['mean_eval_reward']:.4f}")
+        summary.add_row("Epoch Time", f"{epoch_time:.1f}s")
+        _console.print(summary)
 
         # Save training log (crash-safe)
         with open(save_dir / "training_log.json", "w") as f:
@@ -1475,11 +1576,29 @@ def train_partial_two_level(
             break
 
     # -----------------------------------------------------------------------
-    # 3. Save final models
+    # 3. Save final models + update zoo for future runs
     # -----------------------------------------------------------------------
     ippo_model.save(str(save_dir / "ippo_model"))
     if hub_model is not None:
         hub_model.save(str(save_dir / "hub_model"))
+
+        # Auto-populate zoo so future runs at this K/N warm-start
+        final_reward = training_log[-1]["hub_mean_reward"] if training_log else 0.0
+        hub_arch = "attention" if hub_policy_kwargs and "features_extractor_class" in hub_policy_kwargs else "mlp"
+        save_to_zoo(
+            model=hub_model, model_type="hub_partial",
+            num_landlords=N, num_adopted=K,
+            architecture=hub_arch,
+            eval_reward=final_reward,
+            training_steps=hub_steps * len(training_log),
+        )
+        save_to_zoo(
+            model=ippo_model, model_type="ippo",
+            num_landlords=N,
+            eval_reward=final_reward,
+            training_steps=ippo_steps * len(training_log),
+        )
+        print(f"  Updated zoo with hub K={K}/N={N} and IPPO N={N}")
 
     total_time = time.perf_counter() - total_start
 

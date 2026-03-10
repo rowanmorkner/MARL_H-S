@@ -19,7 +19,7 @@ import duckdb
 from .config import SimulationConfig
 
 _PROJECT_ROOT = Path(__file__).parent.parent
-_DEFAULT_DB_PATH = _PROJECT_ROOT / "data" / "marl.duckdb"
+_DEFAULT_DB_PATH = _PROJECT_ROOT / "results" / "all_experiments.duckdb"
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS runs (

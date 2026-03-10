@@ -252,16 +252,15 @@ def train_two_level(
     converged = False
     converge_reason = ""
 
+    from src.dashboard import DashboardCallback
+
     for epoch in range(outer_epochs):
         epoch_start = time.perf_counter()
-        print(f"{'=' * 60}")
-        print(f"OUTER EPOCH {epoch + 1}/{outer_epochs}")
-        print(f"{'=' * 60}")
+        last_epoch_metrics = training_log[-1] if training_log else {}
 
         # -------------------------------------------------------------------
         # 2a. FREEZE Hub -> train landlord IPPO
         # -------------------------------------------------------------------
-        print(f"\n  [Phase A] Training landlords ({landlord_steps:,} steps)...")
 
         # Build frozen hub policy (None on first epoch -> Hub env uses default "Hold")
         hub_policy_fn = None
@@ -273,6 +272,14 @@ def train_two_level(
             thaw_policy(landlord_model)
 
         # save_dir=None: skip internal saves — we save checkpoints explicitly below
+        phase_a_cb = DashboardCallback(
+            total_timesteps=landlord_steps,
+            phase_name="Phase A: Landlord IPPO",
+            epoch_num=epoch + 1,
+            total_epochs=outer_epochs,
+            epoch_metrics=last_epoch_metrics,
+        )
+
         landlord_results = train_ippo(
             sim_config=sim_config,
             train_config=train_config,
@@ -283,24 +290,31 @@ def train_two_level(
             env_class=HubSpokeHousingMarketEnv,
             env_kwargs={"hub_policy": hub_policy_fn},
             landlord_model=landlord_model,
+            dashboard=False,
+            extra_callbacks=[phase_a_cb],
         )
         landlord_model = landlord_results["landlord_model"]
 
         # Save landlord checkpoint
         landlord_model.save(str(save_dir / f"landlord_epoch_{epoch}"))
-        print(f"    Landlord training: {landlord_results['training_time_s']}s, "
-              f"eval_reward={landlord_results['total_eval_reward']:.4f}")
 
         # -------------------------------------------------------------------
         # 2b. FREEZE landlords -> train Hub PPO
         # -------------------------------------------------------------------
-        print(f"\n  [Phase B] Training Hub ({hub_steps:,} steps)...")
 
         frozen_landlord = create_frozen_landlord_policies(landlord_model)
 
         # Thaw hub model so it can be trained again
         if hub_model is not None:
             thaw_policy(hub_model)
+
+        phase_b_cb = DashboardCallback(
+            total_timesteps=hub_steps,
+            phase_name="Phase B: Hub PPO",
+            epoch_num=epoch + 1,
+            total_epochs=outer_epochs,
+            epoch_metrics=last_epoch_metrics,
+        )
 
         # save_dir=None: skip internal saves — we save checkpoints explicitly below
         hub_results = train_hub(
@@ -315,13 +329,12 @@ def train_two_level(
             tensorboard_dir=tensorboard_dir,
             num_vec_envs=num_envs,
             hub_policy_kwargs=hub_policy_kwargs,
+            callback=phase_b_cb,
         )
         hub_model = hub_results["hub_model"]
 
         # Save hub checkpoint
         hub_model.save(str(save_dir / f"hub_epoch_{epoch}"))
-        print(f"    Hub training: {hub_results['training_time_s']}s, "
-              f"eval_reward={hub_results['mean_eval_reward']:.4f}")
 
         # -------------------------------------------------------------------
         # 2c. Compute epoch metrics

@@ -8,6 +8,7 @@ __pycache__/
 *.Rproj.user/
 .claude/worktrees/
 data/
+graphs/
 models/
 tb_logs/
 results/

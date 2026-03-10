@@ -200,7 +200,10 @@ class HousingMarketEnv(ParallelEnv):
       # Truncate at episode length limit
       truncated[agent] = self._step_count >= self._config.num_steps
 
-      infos[agent] = {}
+      infos[agent] = {
+          "mean_price": float(np.mean(self._prices)),
+          "vacancy_rate": float(self._last_result.vacancies / self._config.num_tenants),
+      }
 
     # If episode is truncated, clear the agent list
     if self._step_count >= self._config.num_steps:

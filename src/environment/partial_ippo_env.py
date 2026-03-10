@@ -180,7 +180,12 @@ class PartialAdoptionIPPOEnv(ParallelEnv):
 
             terminated[agent] = False
             truncated[agent] = self._step_count >= self._config.num_steps
-            infos[agent] = {}
+            infos[agent] = {
+                "mean_price": float(np.mean(self._prices)),
+                "adopted_mean_price": float(np.mean(self._prices[:K])),
+                "independent_mean_price": float(np.mean(self._prices[K:])),
+                "vacancy_rate": float(self._last_result.vacancies / self._config.num_tenants),
+            }
 
         if self._step_count >= self._config.num_steps:
             self.agents = []
