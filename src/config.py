@@ -81,6 +81,15 @@ class SimulationConfig:
         return self.units_per_landlord * self.num_landlords
 
     @property
+    def price_norm(self) -> float:
+        """Normalization constant for price observations: 2 * initial_rent.
+
+        Maps typical prices to ~0.5 in [0, 1] instead of ~0.1 when using
+        price_ceiling (which is far above typical operating range).
+        """
+        return 2.0 * self.initial_rent
+
+    @property
     def target_occupancy(self) -> float:
         """Agent target occupancy = 1 - vacancy rate."""
         return 1.0 - self.target_vacancy_rate

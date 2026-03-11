@@ -84,6 +84,8 @@ class HousingMarketEnv(ParallelEnv):
     expected_cost = self._config.marginal_cost * self._config.units_per_landlord
     self._reward_norm: float = max(expected_revenue - expected_cost, 1.0)
 
+    self._price_norm: float = self._config.price_norm
+
     # Pre-build spaces (one per agent, but all identical).
     # Stored as instance attributes instead of @lru_cache to keep
     # the method signatures compatible with ParallelEnv.
@@ -276,8 +278,8 @@ class HousingMarketEnv(ParallelEnv):
     # occupancy is already tenants/units_per_landlord from the engine
     my_occupancy = float(result.occupancy[agent_idx])
 
-    # Dim 1: my_avg_rent_norm — current price / price ceiling
-    my_rent_norm = self._prices[agent_idx] / self._price_ceiling
+    # Dim 1: my_avg_rent_norm — current price / (2 * initial_rent)
+    my_rent_norm = self._prices[agent_idx] / self._price_norm
 
     # Dim 2: my_expiry_risk — fraction of my tenants with expiring leases
     expiring = self._cached_expiring_leases[agent_idx]
@@ -286,8 +288,8 @@ class HousingMarketEnv(ParallelEnv):
     my_expiry_risk = expiring / (my_tenant_count + 1.0)
 
     # REVIEW(perf): np.mean(self._prices) is identical for all agents — compute once outside loop.
-    # Dim 3: market_mean_price_norm — mean of all prices / ceiling
-    market_mean_norm = float(np.mean(self._prices)) / self._price_ceiling
+    # Dim 3: market_mean_price_norm — mean of all prices / (2 * initial_rent)
+    market_mean_norm = float(np.mean(self._prices)) / self._price_norm
 
     # Dim 4: market_vacancy — fraction of tenants with no landlord
     market_vacancy = result.vacancies / num_tenants

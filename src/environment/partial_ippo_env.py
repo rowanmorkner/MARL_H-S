@@ -82,6 +82,7 @@ class PartialAdoptionIPPOEnv(ParallelEnv):
         expected_cost = self._config.marginal_cost * self._config.units_per_landlord
         self._reward_norm: float = max(expected_revenue - expected_cost, 1.0)
         self._revenue_norm: float = max(expected_revenue, 1.0)
+        self._price_norm: float = self._config.price_norm
 
         # Spaces — same 5-dim obs as HousingMarketEnv (control)
         self._obs_space = gymnasium.spaces.Box(
@@ -207,13 +208,13 @@ class PartialAdoptionIPPOEnv(ParallelEnv):
         units = self._config.units_per_landlord
 
         my_occupancy = float(result.occupancy[phys_idx])
-        my_rent_norm = self._prices[phys_idx] / self._price_ceiling
+        my_rent_norm = self._prices[phys_idx] / self._price_norm
 
         expiring = self._cached_expiring_leases[phys_idx]
         my_tenant_count = result.occupancy[phys_idx] * units
         my_expiry_risk = expiring / (my_tenant_count + 1.0)
 
-        market_mean_norm = float(np.mean(self._prices)) / self._price_ceiling
+        market_mean_norm = float(np.mean(self._prices)) / self._price_norm
         market_vacancy = result.vacancies / self._config.num_tenants
 
         obs = np.array(
@@ -232,12 +233,12 @@ class PartialAdoptionIPPOEnv(ParallelEnv):
         obs = np.zeros(4 * N + 3, dtype=np.float32)
 
         obs[0:4*N:4] = result.occupancy
-        obs[1:4*N:4] = self._prices / self._price_ceiling
+        obs[1:4*N:4] = self._prices / self._price_norm
         obs[2:4*N:4] = self._cached_expiring_leases / (result.occupancy * units + 1.0)
         obs[3:4*N:4] = result.revenue / self._revenue_norm
 
         obs[4*N + 0] = result.vacancies / self._config.num_tenants
-        obs[4*N + 1] = float(np.mean(self._prices)) / self._price_ceiling
+        obs[4*N + 1] = float(np.mean(self._prices)) / self._price_norm
         obs[4*N + 2] = float(np.sum(result.revenue)) / (self._revenue_norm * N)
 
         return np.clip(obs, 0.0, 1.0)

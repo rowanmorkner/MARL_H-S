@@ -105,6 +105,8 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
     # Revenue normalization for hub observations
     self._revenue_norm: float = max(expected_revenue, 1.0)
 
+    self._price_norm: float = self._config.price_norm
+
     # Information asymmetry: when hub_info_advantage is True, landlords
     # lose market-level stats (mean price, vacancy) and rely on the hub
     # recommendation as their only market intelligence — matching the
@@ -333,7 +335,7 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
 
     # Private data (always included)
     my_occupancy = float(result.occupancy[agent_idx])
-    my_rent_norm = self._prices[agent_idx] / self._price_ceiling
+    my_rent_norm = self._prices[agent_idx] / self._price_norm
     expiring = self._cached_expiring_leases[agent_idx]
     my_tenant_count = result.occupancy[agent_idx] * units
     my_expiry_risk = expiring / (my_tenant_count + 1.0)
@@ -350,7 +352,7 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
       )
     else:
       # 6-dim: own data + market stats + hub rec
-      market_mean_norm = float(np.mean(self._prices)) / self._price_ceiling
+      market_mean_norm = float(np.mean(self._prices)) / self._price_norm
       market_vacancy = result.vacancies / self._config.num_tenants
       obs = np.array(
         [my_occupancy, my_rent_norm, my_expiry_risk,
@@ -379,7 +381,7 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
     for i in range(N):
       base = i * 4
       hub_obs[base + 0] = result.occupancy[i]                          # occupancy_i
-      hub_obs[base + 1] = self._prices[i] / self._price_ceiling        # price_norm_i
+      hub_obs[base + 1] = self._prices[i] / self._price_norm            # price_norm_i
       expiring = self._cached_expiring_leases[i]
       tenant_count = result.occupancy[i] * units
       hub_obs[base + 2] = expiring / (tenant_count + 1.0)              # expiry_risk_i
@@ -387,7 +389,7 @@ class HubSpokeHousingMarketEnv(ParallelEnv):
 
     # Market globals (3 dims)
     hub_obs[4 * N + 0] = result.vacancies / self._config.num_tenants   # market_vacancy
-    hub_obs[4 * N + 1] = float(np.mean(self._prices)) / self._price_ceiling  # mean_price_norm
+    hub_obs[4 * N + 1] = float(np.mean(self._prices)) / self._price_norm     # mean_price_norm
     total_revenue = float(np.sum(result.revenue))
     hub_obs[4 * N + 2] = total_revenue / (self._revenue_norm * N)      # total_revenue_norm
 

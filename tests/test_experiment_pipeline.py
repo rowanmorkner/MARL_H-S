@@ -271,7 +271,7 @@ class TestRunExperiment:
             )
 
             # Run experiment
-            from scripts.run_experiment import run_experiment
+            from src.scripts.run_experiment import run_experiment
             db_path = Path(tmpdir) / "test.duckdb"
             total_rows = run_experiment(
                 control_model_path=control_path,
@@ -319,7 +319,7 @@ class TestDiagnosticReport:
 
     def test_report_from_synthetic_data(self):
         """generate_report produces readable output with go/no-go signals."""
-        from scripts.archive.diagnostic_report import generate_report
+        from src.scripts.archive.diagnostic_report import generate_report
 
         # Build synthetic panel DataFrame
         n_landlords = 3
@@ -393,7 +393,7 @@ class TestDiagnosticReport:
 
     def test_empty_data(self):
         """generate_report handles empty DataFrame gracefully."""
-        from scripts.archive.diagnostic_report import generate_report
+        from src.scripts.archive.diagnostic_report import generate_report
 
         report = generate_report(pd.DataFrame())
         assert "No data" in report

@@ -235,19 +235,15 @@ def insert_market_rows(
     """
     if not rows:
         return
-    # REVIEW(perf): executemany is row-by-row insertion — orders of magnitude slower than
-    # DuckDB bulk insert. Use conn.execute("INSERT INTO ... SELECT * FROM df") with a
-    # pandas DataFrame or pyarrow Table for 10-100x speedup on large datasets.
+    import pandas as pd
+
+    columns = [
+        "run_id", "timestep", "landlord_id", "price", "occupancy",
+        "revenue", "moves", "vacancies", "market_vacancy_rate",
+    ]
     full_rows = [(run_id, *row) for row in rows]
-    conn.executemany(
-        """
-        INSERT INTO market_history (
-            run_id, timestep, landlord_id, price, occupancy,
-            revenue, moves, vacancies, market_vacancy_rate
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        full_rows,
-    )
+    df = pd.DataFrame(full_rows, columns=columns)
+    conn.execute("INSERT INTO market_history SELECT * FROM df")
 
 
 def insert_tenant_rows(
@@ -261,16 +257,15 @@ def insert_tenant_rows(
     """
     if not rows:
         return
+    import pandas as pd
+
+    columns = [
+        "run_id", "timestep", "tenant_id", "income", "current_rent",
+        "landlord_id", "lease_timer", "brand_pref", "commute_cost",
+    ]
     full_rows = [(run_id, *row) for row in rows]
-    conn.executemany(
-        """
-        INSERT INTO tenant_history (
-            run_id, timestep, tenant_id, income, current_rent,
-            landlord_id, lease_timer, brand_pref, commute_cost
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        full_rows,
-    )
+    df = pd.DataFrame(full_rows, columns=columns)
+    conn.execute("INSERT INTO tenant_history SELECT * FROM df")
 
 
 def insert_panel_rows(
@@ -287,17 +282,18 @@ def insert_panel_rows(
     """
     if not rows:
         return
-    conn.executemany(
-        """
-        INSERT INTO experiment_panel (
-            experiment_id, episode_id, timestep, landlord_id, condition,
-            price, occupancy, revenue, profit, vacancy_rate, market_mean_price,
-            moves, expiry_risk, hub_recommendation_action, hub_recommended_price,
-            landlord_action, complied, hub_reward, num_landlords, seed
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        rows,
-    )
+    import pandas as pd
+
+    columns = [
+        "experiment_id", "episode_id", "timestep", "landlord_id", "condition",
+        "price", "occupancy", "revenue", "profit", "vacancy_rate",
+        "market_mean_price", "moves", "expiry_risk",
+        "hub_recommendation_action", "hub_recommended_price",
+        "landlord_action", "complied", "hub_reward",
+        "num_landlords", "seed",
+    ]
+    df = pd.DataFrame(rows, columns=columns)
+    conn.execute("INSERT INTO experiment_panel SELECT * FROM df")
 
 
 def insert_summary_stats(

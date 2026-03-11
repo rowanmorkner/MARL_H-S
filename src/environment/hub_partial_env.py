@@ -90,6 +90,7 @@ class HubPartialAdoptionEnv(gymnasium.Env):
         expected_cost = self._config.marginal_cost * self._config.units_per_landlord
         self._reward_norm: float = max(expected_revenue - expected_cost, 1.0)
         self._revenue_norm: float = max(expected_revenue, 1.0)
+        self._price_norm: float = self._config.price_norm
 
     def reset(
         self,
@@ -178,12 +179,12 @@ class HubPartialAdoptionEnv(gymnasium.Env):
 
         # Strided assignment: fill all N landlord features at once
         obs[0:4*N:4] = result.occupancy
-        obs[1:4*N:4] = self._prices / self._price_ceiling
+        obs[1:4*N:4] = self._prices / self._price_norm
         obs[2:4*N:4] = self._cached_expiring_leases / (result.occupancy * units + 1.0)
         obs[3:4*N:4] = result.revenue / self._revenue_norm
 
         obs[4 * N + 0] = result.vacancies / self._config.num_tenants
-        obs[4 * N + 1] = float(np.mean(self._prices)) / self._price_ceiling
+        obs[4 * N + 1] = float(np.mean(self._prices)) / self._price_norm
         obs[4 * N + 2] = float(np.sum(result.revenue)) / (self._revenue_norm * N)
 
         return np.clip(obs, 0.0, 1.0)
@@ -201,9 +202,9 @@ class HubPartialAdoptionEnv(gymnasium.Env):
         units = self._config.units_per_landlord
 
         occupancies = result.occupancy[K:]
-        price_norms = self._prices[K:] / self._price_ceiling
+        price_norms = self._prices[K:] / self._price_norm
         expiry_risks = self._cached_expiring_leases[K:] / (occupancies * units + 1.0)
-        market_mean = np.mean(self._prices) / self._price_ceiling
+        market_mean = np.mean(self._prices) / self._price_norm
         vacancy = result.vacancies / self._config.num_tenants
 
         n_indep = len(occupancies)

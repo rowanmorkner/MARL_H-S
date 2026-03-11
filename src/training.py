@@ -809,6 +809,10 @@ def train_hub(
             frozen_landlord_policies=frozen_landlord_policies,
         )
 
+    # Allow multi-threaded PyTorch for attention forward/backward pass.
+    import torch
+    torch.set_num_threads(max(4, os.cpu_count() // 4))
+
     tb_log = str(tensorboard_dir) if tensorboard_dir else None
 
     # Clamp batch_size so it doesn't exceed the rollout buffer size
@@ -927,6 +931,12 @@ def train_hub_direct(
         env = SubprocVecEnv(env_fns)
     else:
         env = HubDirectPricingEnv(config=sim_config)
+
+    # Allow multi-threaded PyTorch for attention forward/backward pass.
+    # Workers inherit OMP_NUM_THREADS=1; the main process can safely use
+    # more threads since rollout collection and gradient updates are sequential.
+    import torch
+    torch.set_num_threads(max(4, os.cpu_count() // 4))
 
     tb_log = str(tensorboard_dir) if tensorboard_dir else None
 
@@ -1080,6 +1090,10 @@ def train_hub_partial(
             frozen_ippo=safe_ippo,
             num_adopted=K,
         )
+
+    # Allow multi-threaded PyTorch for attention forward/backward pass.
+    import torch
+    torch.set_num_threads(max(4, os.cpu_count() // 4))
 
     tb_log = str(tensorboard_dir) if tensorboard_dir else None
 
@@ -1264,6 +1278,7 @@ def train_partial_two_level(
     hub_lr: float = 3e-4,
     batch_size: int = 2048,
     num_envs: int = 8,
+    hub_num_envs: Optional[int] = None,
     tensorboard_dir: Optional[Path] = None,
     hub_policy_kwargs: Optional[dict] = None,
     convergence_window: int = 5,
@@ -1291,7 +1306,10 @@ def train_partial_two_level(
         ippo_lr: Learning rate for independent IPPO.
         hub_lr: Learning rate for hub PPO.
         batch_size: Mini-batch size for both PPO models.
-        num_envs: Number of parallel environment copies.
+        num_envs: Number of parallel environment copies for IPPO.
+        hub_num_envs: Parallel env copies for hub training. Defaults to num_envs.
+            Hub envs are lightweight (single-agent), so this can be set much
+            higher than num_envs to compensate for lack of agent-level parallelism.
         tensorboard_dir: Optional TensorBoard logging directory.
         hub_policy_kwargs: SB3 policy_kwargs for the hub model.
         convergence_window: Epochs for convergence checks.
@@ -1485,7 +1503,7 @@ def train_partial_two_level(
             hub_model=hub_model,
             verbose=0,
             tensorboard_dir=tensorboard_dir,
-            num_vec_envs=num_envs,
+            num_vec_envs=hub_num_envs or num_envs,
             hub_policy_kwargs=hub_policy_kwargs,
             callback=phase_b_dashboard,
         )
