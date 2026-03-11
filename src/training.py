@@ -28,7 +28,26 @@ from stable_baselines3.common.vec_env import VecEnv
 from stable_baselines3.common.vec_env.base_vec_env import VecEnvIndices
 
 from src.config import SimulationConfig
+from src.distributions import BatchedMultiCategorical
 from src.environment import HousingMarketEnv
+
+
+# ---------------------------------------------------------------------------
+# Hub distribution speedup
+# ---------------------------------------------------------------------------
+
+def _inject_batched_distribution(hub_model: PPO) -> None:
+    """Replace SB3's slow MultiCategoricalDistribution with batched version.
+
+    SB3 creates N separate Categorical objects in a Python loop for
+    MultiDiscrete([5]*N).  This replaces it with a single batched
+    Categorical — ~10-17x faster for sample/log_prob/entropy.
+    """
+    import gymnasium
+    if isinstance(hub_model.action_space, gymnasium.spaces.MultiDiscrete):
+        nvec = list(hub_model.action_space.nvec)
+        if len(set(nvec)) == 1:  # all sub-spaces same size
+            hub_model.policy.action_dist = BatchedMultiCategorical(nvec)
 
 
 # ---------------------------------------------------------------------------
@@ -836,6 +855,7 @@ def train_hub(
             policy_kwargs=_policy_kwargs,
             tensorboard_log=tb_log,
         )
+        _inject_batched_distribution(hub_model)
     else:
         # Continue training an existing model on the new env
         hub_model.set_env(env)
@@ -958,6 +978,7 @@ def train_hub_direct(
             policy_kwargs=_policy_kwargs,
             tensorboard_log=tb_log,
         )
+        _inject_batched_distribution(hub_model)
     else:
         hub_model.set_env(env)
 
@@ -1115,6 +1136,7 @@ def train_hub_partial(
             policy_kwargs=_policy_kwargs,
             tensorboard_log=tb_log,
         )
+        _inject_batched_distribution(hub_model)
     else:
         hub_model.set_env(env)
 
