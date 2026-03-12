@@ -35,6 +35,8 @@ def _train_treatment(
     N = config["num_landlords"]
     treatment_mode = config.get("treatment_mode", "two_level")
 
+    hub_device = config.get("hub_device", "cpu")
+
     if treatment_mode == "partial":
         K = config.get("num_adopted", N // 2)
         print(f"PHASE 2: Train Treatment (Partial Adoption: {K}/{N}, "
@@ -61,6 +63,7 @@ def _train_treatment(
             reward_var_threshold=config["reward_var_threshold"],
             price_cv_threshold=config["price_cv_threshold"],
             verbose=1,
+            device=hub_device,
         )
 
         training_log = results.get("training_log", [])
@@ -86,6 +89,7 @@ def _train_treatment(
             tensorboard_dir=tb_dir,
             num_vec_envs=hub_n_envs,
             hub_policy_kwargs=hub_policy_kwargs,
+            device=hub_device,
         )
 
         training_log = []
@@ -98,6 +102,7 @@ def _train_treatment(
         print("PHASE 2: Train Treatment (Two-Level)")
         print("=" * 60)
 
+        hub_n_envs = config.get("hub_num_envs", config["num_envs"])
         results = train_two_level(
             sim_config=sim_config,
             train_config=treatment_train_config,
@@ -115,6 +120,8 @@ def _train_treatment(
             compliance_slope_threshold=config["compliance_slope_threshold"],
             price_cv_threshold=config["price_cv_threshold"],
             hub_policy_kwargs=hub_policy_kwargs,
+            device=hub_device,
+            hub_num_envs=hub_n_envs,
         )
 
         training_log = results.get("training_log", [])

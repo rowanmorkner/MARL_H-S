@@ -782,6 +782,7 @@ def train_hub(
     num_vec_envs: int = 1,
     hub_policy_kwargs: Optional[dict] = None,
     callback: Optional[Any] = None,
+    device: str = "cpu",
 ) -> dict:
     """
     Train the Hub PPO policy against frozen landlord policies.
@@ -809,19 +810,25 @@ def train_hub(
         Dict with keys: hub_model, model_path, total_timesteps,
                         training_time_s, mean_eval_reward.
     """
-    from stable_baselines3.common.vec_env import DummyVecEnv
+    from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
     from src.environment.hub_training_env import HubTrainingEnv
 
     # Build Hub training environment (optionally vectorized)
+    # Use SubprocVecEnv for actual parallelism. The frozen landlord
+    # policies are wrapped in _PickleSafeIPPOPolicy so they can be
+    # pickled and sent to subprocesses.
     if num_vec_envs > 1:
+        safe_policies = frozen_landlord_policies
+        if isinstance(frozen_landlord_policies, PPO):
+            safe_policies = _PickleSafeIPPOPolicy(frozen_landlord_policies)
         env_fns = [
             lambda: HubTrainingEnv(
                 config=sim_config,
-                frozen_landlord_policies=frozen_landlord_policies,
+                frozen_landlord_policies=safe_policies,
             )
             for _ in range(num_vec_envs)
         ]
-        env = DummyVecEnv(env_fns)
+        env = SubprocVecEnv(env_fns)
     else:
         env = HubTrainingEnv(
             config=sim_config,
@@ -851,7 +858,7 @@ def train_hub(
             gamma=0.99,
             ent_coef=0.01,  # Higher entropy for exploration of recommendation space
             verbose=verbose,
-            device="cpu",
+            device=device,
             policy_kwargs=_policy_kwargs,
             tensorboard_log=tb_log,
         )
@@ -916,6 +923,7 @@ def train_hub_direct(
     num_vec_envs: int = 1,
     hub_policy_kwargs: Optional[dict] = None,
     dashboard: bool = True,
+    device: str = "cpu",
 ) -> dict:
     """
     Train a hub that directly controls all landlord prices.
@@ -974,7 +982,7 @@ def train_hub_direct(
             gamma=0.99,
             ent_coef=0.01,
             verbose=verbose,
-            device="cpu",
+            device=device,
             policy_kwargs=_policy_kwargs,
             tensorboard_log=tb_log,
         )
@@ -1050,6 +1058,7 @@ def train_hub_partial(
     hub_policy_kwargs: Optional[dict] = None,
     frozen_ippo_policy: Optional[_PickleSafeIPPOPolicy] = None,
     callback: Optional[Any] = None,
+    device: str = "cpu",
 ) -> dict:
     """
     Train a hub that controls K of N landlords, with the rest using frozen IPPO.
@@ -1132,7 +1141,7 @@ def train_hub_partial(
             gamma=0.99,
             ent_coef=0.01,
             verbose=verbose,
-            device="cpu",
+            device=device,
             policy_kwargs=_policy_kwargs,
             tensorboard_log=tb_log,
         )
@@ -1307,6 +1316,7 @@ def train_partial_two_level(
     reward_var_threshold: float = 0.01,
     price_cv_threshold: float = 0.02,
     verbose: int = 1,
+    device: str = "cpu",
 ) -> dict:
     """
     Alternating optimization for partial adoption: hub + independent IPPO.
@@ -1528,6 +1538,7 @@ def train_partial_two_level(
             num_vec_envs=hub_num_envs or num_envs,
             hub_policy_kwargs=hub_policy_kwargs,
             callback=phase_b_dashboard,
+            device=device,
         )
         hub_model = hub_results["hub_model"]
 

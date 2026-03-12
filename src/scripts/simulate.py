@@ -69,7 +69,7 @@ CONFIG = {
     "num_adopted": 5,                 # K: number of hub-controlled landlords (partial mode only)
 
     # ── Control Training ──
-    "control_episodes": 50,         # total episodes for independent IPPO training
+    "control_episodes": 10_000,         # total episodes for independent IPPO training
     "control_lr": 3e-4,              # PPO learning rate for control group
     "control_batch_size": 1920,      # PPO mini-batch size for control group
 
@@ -77,11 +77,11 @@ CONFIG = {
     # Alternating optimization: freeze hub → train landlords → freeze landlords → train hub
     # Total compute ≈ outer_epochs × (landlord_steps + hub_steps)
     "outer_epochs": 15,               # number of alternating optimization rounds
-    "landlord_steps": 100_000,      # PPO timesteps per landlord training phase
+    "landlord_steps": 1_000_000,      # PPO timesteps per landlord training phase
     "hub_steps": 1_000_000,             # PPO timesteps per hub training phase
     "treatment_lr": 3e-4,            # landlord PPO learning rate in treatment
     "hub_lr": 3e-4,                  # hub PPO learning rate
-    "treatment_batch_size": 2880,     # hub PPO mini-batch size
+    "treatment_batch_size": 960,      # hub PPO mini-batch size (must divide n_steps × hub_num_envs)
 
     # ── Convergence (early stopping for alternating optimization) ──
     "convergence_window": 4,              # number of epochs to check over
@@ -96,9 +96,10 @@ CONFIG = {
 
     # ── Shared ──
     "num_envs": 16,                   # parallel env copies for IPPO rollout collection
-    "hub_num_envs": 48,               # parallel env copies for hub training (hub envs are
+    "hub_num_envs": 64,               # parallel env copies for hub training (hub envs are
                                       # single-agent, so can be much higher than num_envs)
-    "zoo_warmstart": False,            # load pretrained weights from models/zoo/
+    "hub_device": "cpu",               # "cpu" or "cuda" — GPU only helps with large attention models
+    "zoo_warmstart": True,            # load pretrained weights from models/zoo/
     "zoo_finetune_ratio": 0.20,       # fine-tune for x% of episodes when warm-starting
 
     # ── Evaluation ──
