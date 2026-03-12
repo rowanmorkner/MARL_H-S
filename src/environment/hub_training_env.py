@@ -217,8 +217,8 @@ class HubTrainingEnv(gymnasium.Env):
       for agent in observations:
         actions[agent] = int(np.random.randint(0, 5))
 
-    elif isinstance(self._frozen_policies, PPO):
-      # Shared SB3 model — deterministic during Hub training
+    elif hasattr(self._frozen_policies, 'predict'):
+      # PPO model or pickle-safe policy wrapper — both expose predict()
       # Batch all observations into a single forward pass for efficiency
       model = self._frozen_policies
       agent_names = sorted(observations.keys())

@@ -58,6 +58,10 @@ class SimulationConfig:
     hub_info_advantage: bool = True           # Treatment landlords lose market stats; hub rec is their only market intel
     landlord_compliance_bonus: float = 0.0    # Added to landlord reward × compliance_score (0 = off)
 
+    # Price bounds
+    price_floor: float = 500.0         # Minimum price landlords can charge
+    price_ceiling: float = 5000.0      # Maximum price landlords can charge
+
     # Price initialization
     initial_price_noise: float = 0.10  # ±fraction around initial_rent on reset (0.10 = ±10%)
 
@@ -75,6 +79,15 @@ class SimulationConfig:
     def total_units(self) -> int:
         """Total housing units across all landlords."""
         return self.units_per_landlord * self.num_landlords
+
+    @property
+    def price_norm(self) -> float:
+        """Normalization constant for price observations: 2 * initial_rent.
+
+        Maps typical prices to ~0.5 in [0, 1] instead of ~0.1 when using
+        price_ceiling (which is far above typical operating range).
+        """
+        return 2.0 * self.initial_rent
 
     @property
     def target_occupancy(self) -> float:
@@ -252,3 +265,59 @@ def sim_config_from_args(args: argparse.Namespace) -> SimulationConfig:
         hub_compliance_threshold=args.hub_compliance_threshold,
         hub_compliance_beta=args.hub_compliance_beta,
     )
+
+
+# ---------------------------------------------------------------------------
+# TrainingConfig — PPO hyperparameters (moved here from src/training.py
+# to avoid circular imports with configs_from_dict)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class TrainingConfig:
+    """PPO training hyperparameters (separate from simulation config)."""
+    episodes: int = 500
+    learning_rate: float = 3e-4
+    batch_size: int = 64
+    n_epochs: int = 3
+    gamma: float = 0.99
+    net_arch: tuple[int, ...] = (64, 64)
+
+
+# ---------------------------------------------------------------------------
+# Dict-based config builder (used by simulate.py, sweep_single.py)
+# ---------------------------------------------------------------------------
+
+_SIM_CONFIG_FIELDS = {f.name for f in SimulationConfig.__dataclass_fields__.values()}
+
+
+def configs_from_dict(config: dict) -> tuple[SimulationConfig, TrainingConfig, TrainingConfig]:
+    """Build SimulationConfig + two TrainingConfigs from a flat config dict.
+
+    Any key matching a SimulationConfig field is passed through; unrecognized
+    keys are silently ignored (they belong to training or sweep config).
+
+    Returns:
+        (sim_config, control_train_config, treatment_train_config)
+    """
+    sim_kwargs = {k: v for k, v in config.items() if k in _SIM_CONFIG_FIELDS}
+    sim_config = SimulationConfig(**sim_kwargs)
+
+    control_train_config = TrainingConfig(
+        episodes=config.get("control_episodes", 500),
+        learning_rate=config.get("control_lr", 3e-4),
+        batch_size=config.get("control_batch_size", 64),
+    )
+
+    # Landlord episodes for treatment: steps / (num_steps * num_landlords)
+    landlord_steps = config.get("landlord_steps", 100_000)
+    treatment_episodes = max(
+        1,
+        landlord_steps // (config.get("num_steps", 120) * config.get("num_landlords", 5)),
+    )
+    treatment_train_config = TrainingConfig(
+        episodes=treatment_episodes,
+        learning_rate=config.get("treatment_lr", 3e-4),
+        batch_size=config.get("treatment_batch_size", 2048),
+    )
+
+    return sim_config, control_train_config, treatment_train_config

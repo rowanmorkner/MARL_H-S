@@ -10,9 +10,6 @@ library(dplyr)
 
 setwd("/Users/rowanmorkner/gitHubAll/capstone/analysis")
 
-tenants <- read.csv("../marl_econ_project/data/raw/experiment1_tenant.csv")
-landlords <- read.csv("../marl_econ_project/data/raw/experiment1_market.csv")
-
 ```
 
 

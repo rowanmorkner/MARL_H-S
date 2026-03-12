@@ -188,3 +188,84 @@ The tenant decision model draws on the following economic literature:
 ## License
 
 MIT
+
+
+# ── Market Structure ──
+    "num_landlords": 10,
+    "num_tenants": 1000,
+    "num_steps": 120,
+    "seed": 42,
+
+    # ── Economics ──
+    
+    "price_floor": 500.0,
+    "price_ceiling": 10_000.0,
+    "initial_rent": 1000.0,
+    "marginal_cost": 350.0,
+    "avg_yearly_income": 65_000.0,
+    "moving_cost": 1500.0,
+    "affordability_ratio": 0.50,
+    "lease_term_months": 12,
+    "excess_supply_ratio": 0.20,
+    "initial_price_noise": 0.30,    # ±30% around initial_rent on reset
+    "price_sensitivity": 0.05,
+    "outside_option_quality": -2.0,
+    "outside_option_cost": 800.0,
+    "incumbency_bonus": 0.3,
+    "soft_affordability_threshold": 0.30,
+    "burden_steepness": 50.0,
+    "brand_pref_weight": 0.5,
+    "logit_temperature": 1.0,
+    "quality_baseline": 5.0,
+
+    # ── Hub ──
+    "hub_reward_variant": "linear", #
+    "hub_reward_alpha": 2.0,
+    "hub_compliance_threshold": 0.5,
+    "hub_compliance_beta": 0.5,
+    "landlord_compliance_bonus": 0.02,  # Small reward for following hub rec
+
+    # ── Treatment Mode ──
+    # "two_level": hub recommends, landlords decide (original MARL)
+    # "direct":    hub sets all prices directly (RealPage model)
+    # "partial":   hub controls K landlords, rest use frozen IPPO
+    "treatment_mode": "partial",
+    "num_adopted": 5,  # K: number of hub-controlled landlords (partial mode)
+
+    # ── Control Training ──
+    "control_episodes": 1000,
+    "control_lr": 3e-4,
+    "control_batch_size": 1920,
+
+    # ── Treatment Training ──
+    # With alternating optimization each epoch should be moderate;
+    # total compute ≈ outer_epochs × (landlord_steps + hub_steps)
+    "outer_epochs": 15,
+    "landlord_steps": 2_000_000,   # per-epoch: enough for independents to adapt
+    "hub_steps": 250_000,        # per-epoch: hub refines against updated IPPO
+    "treatment_lr": 3e-4,
+    "hub_lr": 3e-4,
+    "treatment_batch_size": 480, # hub buffer = 120×16 = 1920, 4 grad steps
+
+    # ── Convergence ──
+    "convergence_window": 4,     
+    "reward_var_threshold": 0.01,
+    "compliance_slope_threshold": 0.001,
+    "price_cv_threshold": 0.02,
+
+    # ── Hub Architecture ──
+    "hub_arch": "attention",  # "mlp" or "attention"
+    "hub_embed_dim": 32,
+    "hub_num_heads": 2,
+
+    # ── Shared ──
+    "num_envs": 16,
+    "zoo_warmstart": True,        # Load pretrained weights from models/zoo/
+    "zoo_finetune_ratio": 0.20,    # Fine-tune for x% of episodes when warm-starting
+
+    # ── Evaluation ──
+    "eval_episodes": 5,
+    "eval_steps": 120,
+
+    # ── Output ──
+    "tensorboard": True,

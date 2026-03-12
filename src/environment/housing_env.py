@@ -59,11 +59,9 @@ class HousingMarketEnv(ParallelEnv):
       dtype=np.float32,
     )
 
-    # REVIEW(zen): Magic numbers 500.0/5000.0 duplicated from BaseAgent — import from base.py
-    # or define shared constants to avoid drift between env and agent bounds.
-    # Price bounds (same as BaseAgent defaults)
-    self._price_floor: float = 500.0
-    self._price_ceiling: float = 5000.0
+    # Price bounds (from config)
+    self._price_floor: float = self._config.price_floor
+    self._price_ceiling: float = self._config.price_ceiling
 
     # Step counter for episode truncation
     self._step_count: int = 0
@@ -85,6 +83,8 @@ class HousingMarketEnv(ParallelEnv):
     )
     expected_cost = self._config.marginal_cost * self._config.units_per_landlord
     self._reward_norm: float = max(expected_revenue - expected_cost, 1.0)
+
+    self._price_norm: float = self._config.price_norm
 
     # Pre-build spaces (one per agent, but all identical).
     # Stored as instance attributes instead of @lru_cache to keep
@@ -202,7 +202,10 @@ class HousingMarketEnv(ParallelEnv):
       # Truncate at episode length limit
       truncated[agent] = self._step_count >= self._config.num_steps
 
-      infos[agent] = {}
+      infos[agent] = {
+          "mean_price": float(np.mean(self._prices)),
+          "vacancy_rate": float(self._last_result.vacancies / self._config.num_tenants),
+      }
 
     # If episode is truncated, clear the agent list
     if self._step_count >= self._config.num_steps:
@@ -275,8 +278,8 @@ class HousingMarketEnv(ParallelEnv):
     # occupancy is already tenants/units_per_landlord from the engine
     my_occupancy = float(result.occupancy[agent_idx])
 
-    # Dim 1: my_avg_rent_norm — current price / price ceiling
-    my_rent_norm = self._prices[agent_idx] / self._price_ceiling
+    # Dim 1: my_avg_rent_norm — current price / (2 * initial_rent)
+    my_rent_norm = self._prices[agent_idx] / self._price_norm
 
     # Dim 2: my_expiry_risk — fraction of my tenants with expiring leases
     expiring = self._cached_expiring_leases[agent_idx]
@@ -285,8 +288,8 @@ class HousingMarketEnv(ParallelEnv):
     my_expiry_risk = expiring / (my_tenant_count + 1.0)
 
     # REVIEW(perf): np.mean(self._prices) is identical for all agents — compute once outside loop.
-    # Dim 3: market_mean_price_norm — mean of all prices / ceiling
-    market_mean_norm = float(np.mean(self._prices)) / self._price_ceiling
+    # Dim 3: market_mean_price_norm — mean of all prices / (2 * initial_rent)
+    market_mean_norm = float(np.mean(self._prices)) / self._price_norm
 
     # Dim 4: market_vacancy — fraction of tenants with no landlord
     market_vacancy = result.vacancies / num_tenants

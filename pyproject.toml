@@ -20,6 +20,7 @@ dependencies = [
     "tensorboard>=2.14.0",
     "setuptools>=68.0,<71",
     "duckdb>=1.4.4",
+    "rich>=13.0.0",
 ]
 
 [project.optional-dependencies]
