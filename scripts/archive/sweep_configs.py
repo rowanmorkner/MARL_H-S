@@ -24,7 +24,7 @@ from datetime import datetime
 from itertools import product
 from pathlib import Path
 
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
@@ -173,8 +173,8 @@ def _config_label(n_ll: int, variant: str, bonus: float, info_adv: bool) -> str:
 
 def main() -> None:
     from src.training import TrainingConfig, train_ippo
-    from scripts.train_two_level import train_two_level
-    from scripts.run_experiment import run_experiment
+    from src.training import train_two_level
+    from src.evaluation import run_experiment
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     sweep_dir = _PROJECT_ROOT / "results" / f"sweep_{timestamp}"

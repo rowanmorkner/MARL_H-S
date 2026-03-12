@@ -31,6 +31,7 @@ BASE_CONFIG = {
     "num_steps": 120,
     "seed": 42,
     "initial_rent": 1000.0,
+    "initial_rent_spread": 0.50,
     "marginal_cost": 350.0,
     "avg_yearly_income": 65_000.0,
     "moving_cost": 1500.0,
@@ -109,8 +110,8 @@ def main():
         json.dump(config, f, indent=2, default=str)
 
     from src.training import train_ippo
-    from scripts.train_two_level import train_two_level
-    from scripts.run_experiment import run_experiment
+    from src.training import train_two_level
+    from src.evaluation import run_experiment
 
     print(f"{'=' * 60}")
     print(f"SWEEP JOB: {label}")

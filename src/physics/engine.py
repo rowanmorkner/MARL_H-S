@@ -409,13 +409,18 @@ class PhysicsEngine:
         sum_exp = np.where(sum_exp == 0, 1, sum_exp)  # avoid div-by-zero
         probs = exp_util / sum_exp
 
-        # Sample from categorical distribution (vectorized cumsum trick)
+        # Sample from categorical distribution via vectorized searchsorted.
+        # Add row offsets so each row occupies a non-overlapping range in the
+        # flattened array, enabling a single searchsorted call instead of an
+        # O(shoppers * options) argmax broadcast.
         cumprobs = np.cumsum(probs, axis=1)
-        # Guard against float32 rounding: cumprobs[-1] can be <1.0, which causes
-        # argmax to return 0 (all False). Force the last column to 1.0.
-        cumprobs[:, -1] = 1.0
+        cumprobs[:, -1] = 1.0  # guard against float32 rounding
         random_vals = self.rng.uniform(0, 1, num_shoppers).astype(np.float32)
-        choices = np.argmax(cumprobs >= random_vals[:, np.newaxis], axis=1).astype(np.int32)
+        n_opts = cumprobs.shape[1]
+        row_offsets = np.arange(num_shoppers, dtype=np.float32)
+        flat_cum = (cumprobs + row_offsets[:, np.newaxis]).ravel()
+        choices = (np.searchsorted(flat_cum, random_vals + row_offsets)
+                   - row_offsets.astype(np.int32) * n_opts).astype(np.int32)
 
         # Remap outside option (column num_landlords) to homeless marker (-1)
         choices[choices == self.num_landlords] = -1
@@ -504,54 +509,84 @@ class PhysicsEngine:
         if not np.any(over_mask):
             return
 
-        # REVIEW(perf): Nested Python loops below (for ll / for tenant_idx) violate the
-        # "zero Python loops in hot paths" design principle. Consider vectorized overflow:
-        # sort excess tenants by income, broadcast capacity check, assign in bulk.
-        # Build set of shoppers for fast lookup
-        shopper_set = set(shopper_indices.tolist())
+        # Vectorized: identify all shoppers at over-capacity landlords at once
+        is_shopper = np.zeros(self.num_tenants, dtype=np.bool_)
+        is_shopper[shopper_indices] = True
 
-        # Sort landlords by ascending price for overflow cascade
+        shopper_landlords = landlord_ids.copy()
+        shopper_landlords[~is_shopper] = -1  # mask non-shoppers
+
+        # Collect all evictable shoppers across all over-capacity landlords
+        over_landlords = np.where(over_mask)[0]
+        # Boolean mask: is a shopper AND at an over-capacity landlord
+        at_over = np.isin(shopper_landlords, over_landlords) & is_shopper
+        evictable_indices = np.where(at_over)[0]
+
+        if len(evictable_indices) == 0:
+            return
+
+        # Shuffle so eviction selection is random
+        self.rng.shuffle(evictable_indices)
+
+        # For each over-capacity landlord, determine how many to evict
+        evict_quota = np.zeros(self.num_landlords, dtype=np.int32)
+        evict_quota[over_landlords] = counts[over_landlords] - cap
+
+        # Select evictees: walk shuffled list, evict until each landlord's quota met
+        evict_mask = np.zeros(self.num_tenants, dtype=np.bool_)
+        for idx in evictable_indices:
+            ll = landlord_ids[idx]
+            if evict_quota[ll] > 0:
+                evict_mask[idx] = True
+                evict_quota[ll] -= 1
+
+        evict_indices = np.where(evict_mask)[0]
+        if len(evict_indices) == 0:
+            return
+
+        # Sort landlords by ascending price for overflow placement
         price_order = np.argsort(street_prices)
 
-        for ll in np.where(over_mask)[0]:
-            excess = counts[ll] - cap
+        # Compute max affordable rent for all evictees at once
+        evict_incomes = self.tenants[evict_indices, INCOME]
+        max_affordable = evict_incomes * (self._affordability_ratio / 12.0)
 
-            # Find shoppers at this landlord (new arrivals who can be displaced)
-            at_ll = np.where(landlord_ids == ll)[0]
-            shoppers_at_ll = np.array([idx for idx in at_ll if idx in shopper_set])
+        # Build affordability matrix: (num_evictees, num_landlords) boolean
+        affordable = street_prices[np.newaxis, :] <= max_affordable[:, np.newaxis]
 
-            if len(shoppers_at_ll) == 0:
-                continue
+        # Reorder columns by price_order so we try cheapest first
+        affordable_sorted = affordable[:, price_order]
 
-            # Randomly pick which shoppers to evict
-            num_evict = min(excess, len(shoppers_at_ll))
-            evict_indices = self.rng.choice(shoppers_at_ll, size=num_evict, replace=False)
+        # Exclude the landlord each evictee came from
+        evict_sources = landlord_ids[evict_indices]
+        # Map source landlord to its position in price_order
+        price_rank = np.empty(self.num_landlords, dtype=np.int32)
+        price_rank[price_order] = np.arange(self.num_landlords, dtype=np.int32)
+        source_ranks = price_rank[evict_sources]
+        affordable_sorted[np.arange(len(evict_indices)), source_ranks] = False
 
-            # Overflow cascade: place evicted tenants at cheapest landlord with space
-            for tenant_idx in evict_indices:
-                placed = False
-                income = self.tenants[tenant_idx, INCOME]
-                max_affordable = income * (self._affordability_ratio / 12.0)
-
-                for alt_ll in price_order:
-                    if alt_ll == ll:
-                        continue
-                    if counts[alt_ll] < cap and street_prices[alt_ll] <= max_affordable:
-                        # Place tenant at alternative landlord
-                        self.tenants[tenant_idx, LANDLORD_ID] = float(alt_ll)
-                        self.tenants[tenant_idx, CURRENT_RENT] = street_prices[alt_ll]
-                        self.tenants[tenant_idx, LEASE_TIMER] = self._lease_term_months
-                        counts[alt_ll] += 1
-                        counts[ll] -= 1
-                        placed = True
-                        break
-
-                if not placed:
-                    # No space anywhere — tenant becomes homeless
-                    self.tenants[tenant_idx, LANDLORD_ID] = -1
-                    self.tenants[tenant_idx, CURRENT_RENT] = 0.0
-                    self.tenants[tenant_idx, LEASE_TIMER] = 1
-                    counts[ll] -= 1
+        # Greedy placement: iterate evictees, place at cheapest available landlord
+        # Uses counts array to track remaining capacity in real time.
+        # The outer loop is over evictees (not landlords×tenants), which is
+        # much smaller than the old nested loop.
+        sorted_counts = counts[price_order].copy()
+        for i, tidx in enumerate(evict_indices):
+            placed = False
+            for j in range(self.num_landlords):
+                if affordable_sorted[i, j] and sorted_counts[j] < cap:
+                    alt_ll = price_order[j]
+                    self.tenants[tidx, LANDLORD_ID] = float(alt_ll)
+                    self.tenants[tidx, CURRENT_RENT] = street_prices[alt_ll]
+                    self.tenants[tidx, LEASE_TIMER] = self._lease_term_months
+                    sorted_counts[j] += 1
+                    counts[evict_sources[i]] -= 1
+                    placed = True
+                    break
+            if not placed:
+                self.tenants[tidx, LANDLORD_ID] = -1
+                self.tenants[tidx, CURRENT_RENT] = 0.0
+                self.tenants[tidx, LEASE_TIMER] = 1
+                counts[evict_sources[i]] -= 1
 
     def _compute_metrics(
         self,

@@ -290,9 +290,12 @@ def main():
     # Initialize physics engine
     engine = PhysicsEngine(config)
 
-    # Randomize starting prices +/-10% to create immediate price dispersion
+    # Sample episode rent from log-uniform range and add per-landlord noise
+    from src.environment import sample_episode_rent
     rng = np.random.default_rng(config.seed)
-    initial_prices = config.initial_rent * rng.uniform(0.90, 1.10, config.num_landlords)
+    episode_rent = sample_episode_rent(rng, config)
+    spread = config.initial_price_noise
+    initial_prices = episode_rent * rng.uniform(1.0 - spread, 1.0 + spread, config.num_landlords)
 
     # Create agents
     agents = _create_agents(config, initial_prices, stochastic=args.stochastic)

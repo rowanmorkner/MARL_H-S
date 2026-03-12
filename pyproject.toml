@@ -21,6 +21,7 @@ dependencies = [
     "setuptools>=68.0,<71",
     "duckdb>=1.4.4",
     "rich>=13.0.0",
+    "statsmodels>=0.14.6",
 ]
 
 [project.optional-dependencies]
@@ -28,4 +29,4 @@ modal = ["modal>=0.64.0"]
 dev = ["pytest>=7.0.0", "ipykernel>=6.0.0"]
 
 [tool.setuptools.packages.find]
-include = ["src*"]
+include = ["src*", "scripts*"]

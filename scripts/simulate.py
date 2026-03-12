@@ -24,7 +24,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 CONFIG = {
     # ── Market Structure ──
-    "num_landlords": [20,30,50],              # N competing landlord agents
+    "num_landlords": [10,20],    # N competing landlord agents
     "num_tenants": 1000,              # total tenant population
     "num_steps": 120,                 # episode length in months (120 = 10 years)
     "seed": 42,                       # RNG seed for reproducibility
@@ -32,14 +32,15 @@ CONFIG = {
     # ── Economics ──
     "price_floor": 10.0,             # min rent landlords can charge ($/mo)
     "price_ceiling": 10_000.0,        # max rent landlords can charge ($/mo)
-    "initial_rent": 1000.0,           # starting rent for all landlords ($/mo)
+    "initial_rent": [500, 1000, 1500, 2000],  # list to sweep rent levels
+    "initial_rent_spread": 0.50,      # ±fraction for per-episode rent randomization (0 = deterministic)
+    "initial_price_noise": 0.50,      # ±fraction per-landlord dispersion around episode rent
     "marginal_cost": 350.0,           # landlord operating cost per unit ($/mo)
     "avg_yearly_income": 65_000.0,    # mean tenant income for log-normal distribution
     "moving_cost": 1500.0,            # one-time cost tenants pay to switch landlords ($)
     "affordability_ratio": 0.50,      # hard ceiling: max rent-to-income ratio (monthly)
     "lease_term_months": 3,          # standard lease duration; tenants can't move until expiry
     "excess_supply_ratio": 0.02,      # total units = tenants × (1 + ratio); higher = more vacancy
-    "initial_price_noise": 0.50,      # ±fraction around initial_rent on reset for dispersion
 
     # ── Tenant Decision Model (McFadden conditional logit) ──
     "price_sensitivity": 0.05,        # β on price/income; lower = more price-inelastic tenants
@@ -54,7 +55,7 @@ CONFIG = {
 
     # ── Hub (Algorithmic Pricing Coordinator) ──
     # Set to False to run control-only (no hub training or paired evaluation)
-    "hub": True,
+    "hub": False,
     "hub_reward_variant": "linear",       # hub reward function: "linear"|"power_law"|"compliance_bonus"|"profit_delta"
     "hub_reward_alpha": 2.0,              # exponent for power_law reward variant
     "hub_compliance_threshold": 0.5,      # min compliance rate for compliance_bonus variant
@@ -69,7 +70,7 @@ CONFIG = {
     "num_adopted": 5,                 # K: number of hub-controlled landlords (partial mode only)
 
     # ── Control Training ──
-    "control_episodes": 10_000,         # total episodes for independent IPPO training
+    "control_episodes": [5000],  # episodes for independent IPPO training
     "control_lr": 3e-4,              # PPO learning rate for control group
     "control_batch_size": 1920,      # PPO mini-batch size for control group
 
@@ -118,7 +119,7 @@ CONFIG = {
     # Ctrl+C during a sweep prints the exact value to paste here.
     # You can edit swept values before resuming — completed runs are
     # matched by parameter values, not grid index.
-    "sweep_resume": "results/sweep_20260310_204624",
+    "sweep_resume": None
 }
 
 

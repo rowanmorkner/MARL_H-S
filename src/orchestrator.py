@@ -24,13 +24,14 @@ def _train_treatment(
     control_model_path: Path,
     tb_dir: Path | None,
     hub_policy_kwargs: dict | None,
+    dashboard=None,
 ) -> tuple[dict, list[dict]]:
     """Dispatch to the correct treatment training function based on mode.
 
     Returns (treatment_results, training_log).
     """
     from src.training import train_hub_direct, train_partial_two_level
-    from scripts.train_two_level import train_two_level
+    from src.training import train_two_level
 
     N = config["num_landlords"]
     treatment_mode = config.get("treatment_mode", "two_level")
@@ -39,9 +40,6 @@ def _train_treatment(
 
     if treatment_mode == "partial":
         K = config.get("num_adopted", N // 2)
-        print(f"PHASE 2: Train Treatment (Partial Adoption: {K}/{N}, "
-              f"{config['outer_epochs']} epochs)")
-        print("=" * 60)
 
         hub_n_envs = config.get("hub_num_envs", config["num_envs"])
         results = train_partial_two_level(
@@ -64,19 +62,13 @@ def _train_treatment(
             price_cv_threshold=config["price_cv_threshold"],
             verbose=1,
             device=hub_device,
+            dashboard=dashboard,
         )
 
         training_log = results.get("training_log", [])
-        print(f"\n  Converged: {results['converged']}")
-        if results.get("converge_reason"):
-            print(f"  Reason: {results['converge_reason']}")
 
     elif treatment_mode == "direct":
-        print("PHASE 2: Train Treatment (Direct Hub Pricing)")
-        print("=" * 60)
-
         direct_steps = config["hub_steps"] * config["outer_epochs"]
-        print(f"  Total timesteps: {direct_steps:,}")
 
         hub_n_envs = config.get("hub_num_envs", config["num_envs"])
         results = train_hub_direct(
@@ -90,18 +82,13 @@ def _train_treatment(
             num_vec_envs=hub_n_envs,
             hub_policy_kwargs=hub_policy_kwargs,
             device=hub_device,
+            dashboard=dashboard,
         )
 
         training_log = []
-        print(f"\n  Training time: {results['training_time_s']:.1f}s")
-        print(f"  Eval reward: {results['mean_eval_reward']:.4f}")
-        print(f"  Eval mean price: ${results['eval_mean_price']:.2f}")
 
     else:
         # two_level
-        print("PHASE 2: Train Treatment (Two-Level)")
-        print("=" * 60)
-
         hub_n_envs = config.get("hub_num_envs", config["num_envs"])
         results = train_two_level(
             sim_config=sim_config,
@@ -122,19 +109,17 @@ def _train_treatment(
             hub_policy_kwargs=hub_policy_kwargs,
             device=hub_device,
             hub_num_envs=hub_n_envs,
+            dashboard=dashboard,
         )
 
         training_log = results.get("training_log", [])
-        print(f"\n  Converged: {results['converged']}")
-        if results.get("converge_reason"):
-            print(f"  Reason: {results['converge_reason']}")
 
     return results, training_log
 
 
 def run_single(config: dict, results_dir: Path, timestamp: str,
                db_path: Path | None = None) -> dict:
-    """Run a single experiment configuration: train → evaluate → plot.
+    """Run a single experiment configuration: train -> evaluate -> plot.
 
     Args:
         config: Flat config dict (same format as simulate.py CONFIG).
@@ -145,8 +130,9 @@ def run_single(config: dict, results_dir: Path, timestamp: str,
     Returns:
         Summary dict with training times, eval reward, convergence info, errors.
     """
+    from src.dashboard import SimulationDashboard
     from src.training import train_ippo
-    from scripts.run_experiment import run_experiment
+    from src.evaluation import run_experiment
 
     summary = {
         "control_eval_reward": None,
@@ -195,142 +181,123 @@ def run_single(config: dict, results_dir: Path, timestamp: str,
             net_arch=[64, 64],
         )
 
-    print("=" * 60)
-    if hub_enabled:
-        print(f"SIMULATE: N={N} landlords, mode={treatment_mode}")
-    else:
-        print(f"SIMULATE: N={N} landlords, control only (no hub)")
-    print("=" * 60)
-    print(f"  Results dir: {results_dir}")
-    print()
-
-    # ==================================================================
-    # PHASE 1 — Train Control (IPPO)
-    # ==================================================================
-    print("=" * 60)
-    print("PHASE 1: Train Control (IPPO)")
-    print("=" * 60)
-    t0 = time.perf_counter()
-
-    control_results = train_ippo(
-        sim_config=sim_config,
-        train_config=control_train_config,
-        save_dir=control_dir,
-        verbose=1,
-        tensorboard_dir=tb_dir,
-        num_vec_envs=config["num_envs"],
-        zoo_warmstart=config.get("zoo_warmstart", False),
-        zoo_finetune_ratio=config.get("zoo_finetune_ratio", 0.2),
+    # Create the single persistent dashboard
+    dash = SimulationDashboard(
+        num_landlords=N,
+        treatment_mode=treatment_mode if hub_enabled else "control_only",
+        num_tenants=config.get("num_tenants", 1000),
+        num_adopted=config.get("num_adopted") if treatment_mode == "partial" else None,
     )
 
-    t1 = time.perf_counter()
-    summary["control_training_time_s"] = round(t1 - t0, 1)
-    summary["control_eval_reward"] = control_results["total_eval_reward"]
-    print(f"\n  Control training: {t1 - t0:.1f}s")
-    print(f"  Eval reward: {control_results['total_eval_reward']:.4f}")
-    print(f"  Model saved: {control_results['model_path']}")
-
-    control_model_path = control_dir / "ippo_model.zip"
-
-    training_log = []
-
-    if hub_enabled:
+    with dash:
         # ==============================================================
-        # PHASE 2 — Train Treatment
+        # PHASE 1 — Train Control (IPPO)
         # ==============================================================
-        print()
-        print("=" * 60)
-        t2 = time.perf_counter()
+        t0 = time.perf_counter()
 
-        treatment_results, training_log = _train_treatment(
-            config=config,
+        control_results = train_ippo(
             sim_config=sim_config,
-            treatment_train_config=treatment_train_config,
-            treatment_dir=treatment_dir,
-            control_model_path=control_model_path,
-            tb_dir=tb_dir,
-            hub_policy_kwargs=hub_policy_kwargs,
+            train_config=control_train_config,
+            save_dir=control_dir,
+            verbose=0,
+            tensorboard_dir=tb_dir,
+            num_vec_envs=config["num_envs"],
+            zoo_warmstart=config.get("zoo_warmstart", False),
+            zoo_finetune_ratio=config.get("zoo_finetune_ratio", 0.2),
+            dashboard=dash,
         )
 
-        t3 = time.perf_counter()
-        summary["treatment_training_time_s"] = round(t3 - t2, 1)
-        summary["converged"] = treatment_results.get("converged")
-        summary["converge_reason"] = treatment_results.get("converge_reason")
+        t1 = time.perf_counter()
+        control_time = t1 - t0
+        summary["control_training_time_s"] = round(control_time, 1)
+        summary["control_eval_reward"] = control_results["total_eval_reward"]
+        dash.set_timing(control_time=control_time)
 
-        # Save training metrics plot
-        if training_log:
-            plot_training_metrics(plots_dir, training_log, N, treatment_mode)
-            print(f"  Training metrics saved to {plots_dir / 'training_metrics.png'}")
+        control_model_path = control_dir / "ippo_model.zip"
 
-    # ==================================================================
-    # PHASE 3 — Evaluate
-    # ==================================================================
-    print()
-    print("=" * 60)
+        training_log = []
 
-    eval_sim_config, _, _ = configs_from_dict(config)
-    eval_sim_config.num_steps = config.get("eval_steps", 120)
+        if hub_enabled:
+            # ==========================================================
+            # PHASE 2 — Train Treatment
+            # ==========================================================
+            t2 = time.perf_counter()
 
-    if db_path is None:
-        db_path = _PROJECT_ROOT / "results" / "all_experiments.duckdb"
-    experiment_id = f"sim_{N}ll_{timestamp}"
+            treatment_results, training_log = _train_treatment(
+                config=config,
+                sim_config=sim_config,
+                treatment_train_config=treatment_train_config,
+                treatment_dir=treatment_dir,
+                control_model_path=control_model_path,
+                tb_dir=tb_dir,
+                hub_policy_kwargs=hub_policy_kwargs,
+                dashboard=dash,
+            )
 
-    if hub_enabled:
-        print("PHASE 3: Paired Evaluation")
-        print("=" * 60)
+            t3 = time.perf_counter()
+            treatment_time = t3 - t2
+            summary["treatment_training_time_s"] = round(treatment_time, 1)
+            summary["converged"] = treatment_results.get("converged")
+            summary["converge_reason"] = treatment_results.get("converge_reason")
+            dash.set_timing(treatment_time=treatment_time)
 
-        total_rows = run_experiment(
-            control_model_path=str(control_model_path),
-            treatment_dir=str(treatment_dir),
-            config=eval_sim_config,
-            episodes=config["eval_episodes"],
-            experiment_id=experiment_id,
+            # Save training metrics plot
+            if training_log:
+                plot_training_metrics(plots_dir, training_log, N, treatment_mode)
+
+        # ==============================================================
+        # PHASE 3 — Evaluate
+        # ==============================================================
+        dash.set_phase("Evaluating")
+        dash.set_status("evaluating")
+
+        eval_sim_config, _, _ = configs_from_dict(config)
+        eval_sim_config.num_steps = config.get("eval_steps", 120)
+
+        if db_path is None:
+            db_path = _PROJECT_ROOT / "results" / "all_experiments.duckdb"
+        experiment_id = f"sim_{N}ll_{timestamp}"
+
+        if hub_enabled:
+            total_rows = run_experiment(
+                control_model_path=str(control_model_path),
+                treatment_dir=str(treatment_dir),
+                config=eval_sim_config,
+                episodes=config["eval_episodes"],
+                experiment_id=experiment_id,
+                db_path=db_path,
+                treatment_mode=treatment_mode,
+                num_adopted=config.get("num_adopted"),
+            )
+        else:
+            total_rows = run_experiment(
+                control_model_path=str(control_model_path),
+                treatment_dir=str(control_dir),
+                config=eval_sim_config,
+                episodes=config["eval_episodes"],
+                experiment_id=experiment_id,
+                db_path=db_path,
+                treatment_mode="control_only",
+            )
+
+        # ==============================================================
+        # PHASE 4 — Visualize
+        # ==============================================================
+        dash.set_phase("Generating Plots")
+
+        plot_experiment_price_trajectories(
+            plots_dir=plots_dir,
             db_path=db_path,
-            treatment_mode=treatment_mode,
-            num_adopted=config.get("num_adopted"),
-        )
-        print(f"\n  {total_rows} panel rows written to {db_path}")
-    else:
-        print("PHASE 2: Control-Only Evaluation")
-        print("=" * 60)
-
-        total_rows = run_experiment(
-            control_model_path=str(control_model_path),
-            treatment_dir=str(control_dir),  # dummy; not used in control-only
-            config=eval_sim_config,
-            episodes=config["eval_episodes"],
             experiment_id=experiment_id,
-            db_path=db_path,
-            treatment_mode="control_only",
+            N=N,
+            marginal_cost=config["marginal_cost"],
         )
-        print(f"\n  {total_rows} panel rows written to {db_path}")
 
-    # ==================================================================
-    # PHASE 4 — Visualize
-    # ==================================================================
-    print()
-    print("=" * 60)
-    print(f"PHASE {'4' if hub_enabled else '3'}: Price Trajectories")
-    print("=" * 60)
-
-    plot_experiment_price_trajectories(
-        plots_dir=plots_dir,
-        db_path=db_path,
-        experiment_id=experiment_id,
-        N=N,
-        marginal_cost=config["marginal_cost"],
-    )
-    print(f"  Figures saved to {plots_dir}/")
-
-    # ==================================================================
-    # Summary
-    # ==================================================================
+    # After dashboard stops, it prints a final summary panel.
+    # Add file paths to the returned summary.
     summary["total_time_s"] = round(time.perf_counter() - run_t0, 1)
     summary["experiment_id"] = experiment_id
-    print()
-    print("=" * 60)
-    print("DONE")
-    print("=" * 60)
+
     print(f"  Results: {results_dir}")
     print(f"  Plots:   {plots_dir / 'price_trajectories.png'}")
     if hub_enabled and training_log:

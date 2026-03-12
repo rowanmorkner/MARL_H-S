@@ -88,7 +88,8 @@ def main():
     print(f"  Episode length: {sim_config.num_steps} months")
     print(f"\nEconomic parameters:")
     print(f"  Avg yearly income: ${sim_config.avg_yearly_income:,.0f}")
-    print(f"  Initial rent: ${sim_config.initial_rent:,.0f}/mo")
+    lo, hi = sim_config.initial_rent_range
+    print(f"  Initial rent: ${sim_config.initial_rent:,.0f}/mo (range: ${lo:,.0f}-${hi:,.0f})")
     print(f"  Marginal cost: ${sim_config.marginal_cost:,.0f}/mo")
     print(f"  Moving cost: ${sim_config.moving_cost:,.0f}")
     print(f"  Affordability ratio: {sim_config.affordability_ratio}")
