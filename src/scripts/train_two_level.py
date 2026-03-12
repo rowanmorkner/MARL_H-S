@@ -61,6 +61,7 @@ def train_two_level(
     hub_policy_kwargs: dict | None = None,
     device: str = "cpu",
     hub_num_envs: int | None = None,
+    dashboard=None,
 ) -> dict:
     """
     Run the two-level alternating optimization training loop.
@@ -162,11 +163,10 @@ def train_two_level(
     converged = False
     converge_reason = ""
 
-    from src.dashboard import DashboardCallback
+    from src.dashboard import DashboardCallback, SimulationDashboard
 
     for epoch in range(outer_epochs):
         epoch_start = time.perf_counter()
-        last_epoch_metrics = training_log[-1] if training_log else {}
 
         # -------------------------------------------------------------------
         # 2a. FREEZE Hub -> train landlord IPPO
@@ -181,15 +181,21 @@ def train_two_level(
         if landlord_model is not None:
             thaw_policy(landlord_model)
 
-        # save_dir=None: skip internal saves — we save checkpoints explicitly below
-        phase_a_cb = DashboardCallback(
-            total_timesteps=landlord_steps,
-            phase_name="Phase A: Landlord IPPO",
-            epoch_num=epoch + 1,
-            total_epochs=outer_epochs,
-            epoch_metrics=last_epoch_metrics,
-        )
+        # Create dashboard callback for this phase
+        if isinstance(dashboard, SimulationDashboard):
+            phase_a_cb = dashboard.make_callback(
+                landlord_steps, "Phase A: Landlord IPPO",
+                epoch=epoch + 1, total_epochs=outer_epochs,
+            )
+        else:
+            phase_a_cb = DashboardCallback(
+                total_timesteps=landlord_steps,
+                phase_name="Phase A: Landlord IPPO",
+                epoch_num=epoch + 1,
+                total_epochs=outer_epochs,
+            )
 
+        # save_dir=None: skip internal saves — we save checkpoints explicitly below
         landlord_results = train_ippo(
             sim_config=sim_config,
             train_config=train_config,
@@ -218,13 +224,18 @@ def train_two_level(
         if hub_model is not None:
             thaw_policy(hub_model)
 
-        phase_b_cb = DashboardCallback(
-            total_timesteps=hub_steps,
-            phase_name="Phase B: Hub PPO",
-            epoch_num=epoch + 1,
-            total_epochs=outer_epochs,
-            epoch_metrics=last_epoch_metrics,
-        )
+        if isinstance(dashboard, SimulationDashboard):
+            phase_b_cb = dashboard.make_callback(
+                hub_steps, "Phase B: Hub PPO",
+                epoch=epoch + 1, total_epochs=outer_epochs,
+            )
+        else:
+            phase_b_cb = DashboardCallback(
+                total_timesteps=hub_steps,
+                phase_name="Phase B: Hub PPO",
+                epoch_num=epoch + 1,
+                total_epochs=outer_epochs,
+            )
 
         # save_dir=None: skip internal saves — we save checkpoints explicitly below
         hub_results = train_hub(
@@ -270,12 +281,9 @@ def train_two_level(
         }
         training_log.append(epoch_record)
 
-        print(f"\n  Epoch {epoch + 1} metrics:")
-        print(f"    compliance_rate = {epoch_metrics['compliance_rate']:.4f}")
-        print(f"    mean_price      = ${epoch_metrics['mean_price']:.2f}")
-        print(f"    price_cv        = {epoch_metrics['price_cv']:.4f}")
-        print(f"    vacancy_rate    = {epoch_metrics['vacancy_rate']:.4f}")
-        print(f"    landlord_rew_std= {epoch_metrics['landlord_reward_std']:.4f}")
+        # Feed epoch result to dashboard history table
+        if isinstance(dashboard, SimulationDashboard):
+            dashboard.add_epoch_result(epoch_record)
         print(f"    hhi             = {epoch_metrics['hhi']:.4f}")
         print(f"    epoch_time      = {epoch_time:.1f}s")
 

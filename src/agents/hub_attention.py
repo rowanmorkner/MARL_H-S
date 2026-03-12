@@ -31,8 +31,9 @@ class HubAttentionExtractor(BaseFeaturesExtractor):
         self.attention = nn.MultiheadAttention(embed_dim, num_heads, batch_first=True)
         self.globals_proj = nn.Linear(3, 3)
 
-        # JIT-compile the core forward path for faster execution
-        self._compiled_core = torch.compile(self._core_forward, disable=not _torch_compile_available())
+        # torch.compile disabled: inductor backend conflicts with supersuit's
+        # __getattr__ hook during graph serialization (ImportError: 'torch')
+        self._compiled_core = self._core_forward
 
     def _core_forward(self, landlord_feats: torch.Tensor, market_globals: torch.Tensor) -> torch.Tensor:
         x = self.landlord_proj(landlord_feats)
@@ -45,11 +46,3 @@ class HubAttentionExtractor(BaseFeaturesExtractor):
         landlord_feats = obs[:, :self._n_feats].reshape(-1, self.num_landlords, 4)
         market_globals = obs[:, self._n_feats:]
         return self._compiled_core(landlord_feats, market_globals)
-
-
-def _torch_compile_available() -> bool:
-    """Check if torch.compile is usable (PyTorch 2.0+ with a working backend)."""
-    try:
-        return hasattr(torch, "compile") and torch.__version__ >= "2.0"
-    except Exception:
-        return False

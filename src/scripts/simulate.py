@@ -118,7 +118,7 @@ CONFIG = {
     # Ctrl+C during a sweep prints the exact value to paste here.
     # You can edit swept values before resuming — completed runs are
     # matched by parameter values, not grid index.
-    "sweep_resume": "results/sweep_20260310_204624",
+    "sweep_resume": None
 }
 
 

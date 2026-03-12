@@ -541,7 +541,7 @@ def train_ippo(
     landlord_model: Optional[PPO] = None,
     zoo_warmstart: bool = False,
     zoo_finetune_ratio: float = 0.2,
-    dashboard: bool = True,
+    dashboard: Any = True,
     extra_callbacks: Optional[list] = None,
 ) -> dict:
     """
@@ -676,12 +676,15 @@ def train_ippo(
         callbacks.extend(extra_callbacks)
         model.verbose = 0
     elif dashboard:
-        from src.dashboard import DashboardCallback
+        from src.dashboard import DashboardCallback, SimulationDashboard
         phase_name = "Control IPPO" if env_class is None else "IPPO Training"
-        callbacks.append(DashboardCallback(
-            total_timesteps=total_timesteps,
-            phase_name=phase_name,
-        ))
+        if isinstance(dashboard, SimulationDashboard):
+            callbacks.append(dashboard.make_callback(total_timesteps, phase_name))
+        else:
+            callbacks.append(DashboardCallback(
+                total_timesteps=total_timesteps,
+                phase_name=phase_name,
+            ))
         model.verbose = 0  # Dashboard replaces SB3 output
 
     # Train
@@ -973,7 +976,7 @@ def train_hub_direct(
     tensorboard_dir: Optional[Path] = None,
     num_vec_envs: int = 1,
     hub_policy_kwargs: Optional[dict] = None,
-    dashboard: bool = True,
+    dashboard: Any = True,
     device: str = "cpu",
 ) -> dict:
     """
@@ -994,6 +997,7 @@ def train_hub_direct(
         tensorboard_dir: If provided, enable TensorBoard logging.
         num_vec_envs: Number of parallel env copies via SubprocVecEnv.
         hub_policy_kwargs: SB3 policy_kwargs for the hub model.
+        dashboard: True for standalone dashboard, SimulationDashboard for shared, False for none.
 
     Returns:
         Dict with keys: hub_model, model_path, total_timesteps,
@@ -1014,11 +1018,14 @@ def train_hub_direct(
     # Dashboard callback
     cb = None
     if dashboard:
-        from src.dashboard import DashboardCallback
-        cb = DashboardCallback(
-            total_timesteps=total_timesteps,
-            phase_name="Direct Hub Pricing",
-        )
+        from src.dashboard import DashboardCallback, SimulationDashboard
+        if isinstance(dashboard, SimulationDashboard):
+            cb = dashboard.make_callback(total_timesteps, "Direct Hub Pricing")
+        else:
+            cb = DashboardCallback(
+                total_timesteps=total_timesteps,
+                phase_name="Direct Hub Pricing",
+            )
         hub_model.verbose = 0
 
     model_path_str, training_time_s = _train_and_save_hub(
@@ -1267,6 +1274,7 @@ def train_partial_two_level(
     price_cv_threshold: float = 0.02,
     verbose: int = 1,
     device: str = "cpu",
+    dashboard: Any = None,
 ) -> dict:
     """
     Alternating optimization for partial adoption: hub + independent IPPO.
@@ -1297,6 +1305,7 @@ def train_partial_two_level(
         convergence_window: Epochs for convergence checks.
         reward_var_threshold: Convergence threshold for reward variance.
         price_cv_threshold: Convergence threshold for price CV.
+        dashboard: SimulationDashboard instance for shared dashboard, or None.
         verbose: SB3 verbosity (0=silent, 1=info).
 
     Returns:
@@ -1383,13 +1392,10 @@ def train_partial_two_level(
     # -----------------------------------------------------------------------
     # 2. Alternating optimization loop
     # -----------------------------------------------------------------------
-    from src.dashboard import DashboardCallback
+    from src.dashboard import DashboardCallback, SimulationDashboard
 
     for epoch in range(outer_epochs):
         epoch_start = time.perf_counter()
-
-        # Last epoch's metrics for dashboard display
-        last_epoch_metrics = training_log[-1] if training_log else {}
 
         # -------------------------------------------------------------------
         # 2a. PHASE A: Freeze hub -> train independent IPPO
@@ -1436,16 +1442,21 @@ def train_partial_two_level(
         ippo_model.batch_size = effective_batch_size
         ippo_model.verbose = 0  # Dashboard replaces SB3 output
 
-        phase_a_dashboard = DashboardCallback(
-            total_timesteps=ippo_steps,
-            phase_name="Phase A: Independent IPPO",
-            epoch_num=epoch + 1,
-            total_epochs=outer_epochs,
-            epoch_metrics=last_epoch_metrics,
-        )
+        if isinstance(dashboard, SimulationDashboard):
+            phase_a_cb = dashboard.make_callback(
+                ippo_steps, "Phase A: Independent IPPO",
+                epoch=epoch + 1, total_epochs=outer_epochs,
+            )
+        else:
+            phase_a_cb = DashboardCallback(
+                total_timesteps=ippo_steps,
+                phase_name="Phase A: Independent IPPO",
+                epoch_num=epoch + 1,
+                total_epochs=outer_epochs,
+            )
 
         t_ippo_start = time.perf_counter()
-        ippo_model.learn(total_timesteps=ippo_steps, callback=phase_a_dashboard)
+        ippo_model.learn(total_timesteps=ippo_steps, callback=phase_a_cb)
         ippo_time = time.perf_counter() - t_ippo_start
 
         vec_env.close()
@@ -1466,13 +1477,18 @@ def train_partial_two_level(
         if hub_model is not None:
             thaw_policy(hub_model)
 
-        phase_b_dashboard = DashboardCallback(
-            total_timesteps=hub_steps,
-            phase_name="Phase B: Hub Pricing",
-            epoch_num=epoch + 1,
-            total_epochs=outer_epochs,
-            epoch_metrics=last_epoch_metrics,
-        )
+        if isinstance(dashboard, SimulationDashboard):
+            phase_b_cb = dashboard.make_callback(
+                hub_steps, "Phase B: Hub Pricing",
+                epoch=epoch + 1, total_epochs=outer_epochs,
+            )
+        else:
+            phase_b_cb = DashboardCallback(
+                total_timesteps=hub_steps,
+                phase_name="Phase B: Hub Pricing",
+                epoch_num=epoch + 1,
+                total_epochs=outer_epochs,
+            )
 
         hub_results = train_hub_partial(
             sim_config=sim_config,
@@ -1487,7 +1503,7 @@ def train_partial_two_level(
             tensorboard_dir=tensorboard_dir,
             num_vec_envs=hub_num_envs or num_envs,
             hub_policy_kwargs=hub_policy_kwargs,
-            callback=phase_b_dashboard,
+            callback=phase_b_cb,
             device=device,
         )
         hub_model = hub_results["hub_model"]
@@ -1520,26 +1536,9 @@ def train_partial_two_level(
         }
         training_log.append(epoch_record)
 
-        # Rich epoch summary
-        from rich.console import Console
-        from rich.table import Table as RichTable
-        _console = Console()
-        summary = RichTable(
-            title=f"[bold]Epoch {epoch + 1}/{outer_epochs} Summary[/]",
-            show_edge=True, border_style="green", padding=(0, 1),
-        )
-        summary.add_column("Metric", style="bold")
-        summary.add_column("Value", justify="right")
-        summary.add_row("Adopted Price", f"${epoch_metrics['adopted_mean_price']:,.2f}")
-        summary.add_row("Independent Price", f"${epoch_metrics['independent_mean_price']:,.2f}")
-        summary.add_row("Price Spread", f"{epoch_metrics['price_spread']:+.1%}")
-        summary.add_row("Mean Price", f"${epoch_metrics['mean_price']:,.2f}")
-        summary.add_row("Price CV", f"{epoch_metrics['price_cv']:.4f}")
-        summary.add_row("Vacancy Rate", f"{epoch_metrics['vacancy_rate']:.1%}")
-        summary.add_row("HHI", f"{epoch_metrics['hhi']:.4f}")
-        summary.add_row("Hub Reward", f"{hub_results['mean_eval_reward']:.4f}")
-        summary.add_row("Epoch Time", f"{epoch_time:.1f}s")
-        _console.print(summary)
+        # Feed epoch result to dashboard (updates the history table)
+        if isinstance(dashboard, SimulationDashboard):
+            dashboard.add_epoch_result(epoch_record)
 
         # Save training log (crash-safe)
         with open(save_dir / "training_log.json", "w") as f:
