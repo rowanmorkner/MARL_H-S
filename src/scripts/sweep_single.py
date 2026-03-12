@@ -31,6 +31,7 @@ BASE_CONFIG = {
     "num_steps": 120,
     "seed": 42,
     "initial_rent": 1000.0,
+    "initial_rent_spread": 0.50,
     "marginal_cost": 350.0,
     "avg_yearly_income": 65_000.0,
     "moving_cost": 1500.0,

@@ -39,6 +39,8 @@ CONFIG = {
     # ── Market Overrides (optional, sweepable) ──
     # These override the training config for eval. Use lists to sweep.
     # Leave as None to use whatever the model was trained with.
+    "initial_rent": None,             # center rent level; use list to sweep rent levels
+    "initial_rent_spread": 0.0,       # 0 = deterministic rent (good for eval); >0 = randomize
     "num_tenants": None,
     "price_sensitivity": None,
     "outside_option_quality": None,
@@ -160,6 +162,14 @@ def _build_sim_config(training_config: dict, eval_overrides: dict, config: dict)
     for key, val in training_config.items():
         if key in field_names:
             kwargs[key] = val
+
+    # Backward compat: old training configs may have initial_rent_range tuple
+    if "initial_rent_range" in training_config and "initial_rent_spread" not in training_config:
+        lo, hi = training_config["initial_rent_range"]
+        center = (lo + hi) / 2.0
+        spread = (hi - lo) / (2.0 * center) if center > 0 else 0.0
+        kwargs.setdefault("initial_rent", center)
+        kwargs["initial_rent_spread"] = spread
 
     # Apply eval overrides (non-None values from CONFIG)
     for key, val in config.items():

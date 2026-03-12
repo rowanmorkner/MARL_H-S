@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 
 def sample_episode_rent(rng: np.random.Generator, config: SimulationConfig) -> float:
-    """Sample initial_rent from log-uniform distribution over config.initial_rent_range."""
+    """Sample episode rent from log-uniform distribution over config.initial_rent_range."""
     lo, hi = config.initial_rent_range
     if lo >= hi:
         return lo  # degenerate range → deterministic

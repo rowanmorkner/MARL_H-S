@@ -32,14 +32,15 @@ CONFIG = {
     # ── Economics ──
     "price_floor": 10.0,             # min rent landlords can charge ($/mo)
     "price_ceiling": 10_000.0,        # max rent landlords can charge ($/mo)
-    "initial_rent": 1000.0,           # starting rent for all landlords ($/mo)
+    "initial_rent": 1000.0,           # center rent level ($/mo); per-episode rent sampled around this
+    "initial_rent_spread": 0.50,      # ±fraction for per-episode rent randomization (0 = deterministic)
+    "initial_price_noise": 0.50,      # ±fraction per-landlord dispersion around episode rent
     "marginal_cost": 350.0,           # landlord operating cost per unit ($/mo)
     "avg_yearly_income": 65_000.0,    # mean tenant income for log-normal distribution
     "moving_cost": 1500.0,            # one-time cost tenants pay to switch landlords ($)
     "affordability_ratio": 0.50,      # hard ceiling: max rent-to-income ratio (monthly)
     "lease_term_months": 3,          # standard lease duration; tenants can't move until expiry
     "excess_supply_ratio": 0.02,      # total units = tenants × (1 + ratio); higher = more vacancy
-    "initial_price_noise": 0.50,      # ±fraction around initial_rent on reset for dispersion
 
     # ── Tenant Decision Model (McFadden conditional logit) ──
     "price_sensitivity": 0.05,        # β on price/income; lower = more price-inelastic tenants

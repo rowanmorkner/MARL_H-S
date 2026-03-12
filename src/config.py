@@ -63,8 +63,8 @@ class SimulationConfig:
     price_ceiling: float = 5000.0      # Maximum price landlords can charge
 
     # Price initialization
-    initial_price_noise: float = 0.10  # ±fraction around initial_rent on reset (0.10 = ±10%)
-    initial_rent_range: tuple[float, float] = (600.0, 1500.0)  # Log-uniform bounds for per-episode rent sampling
+    initial_price_noise: float = 0.10  # ±fraction around initial_rent on reset (per-landlord dispersion)
+    initial_rent_spread: float = 0.50  # ±fraction for per-episode rent randomization (domain randomization)
 
     # Reproducibility
     seed: int = 42
@@ -91,6 +91,19 @@ class SimulationConfig:
         regardless of initial_rent sampling.
         """
         return log(self.price_ceiling)
+
+    @property
+    def initial_rent_range(self) -> tuple[float, float]:
+        """Log-uniform bounds for per-episode rent sampling, derived from initial_rent ± spread.
+
+        With initial_rent=1000 and initial_rent_spread=0.50:
+            range = (500, 1500) — log-uniform sampling across rent levels.
+        With initial_rent_spread=0:
+            range = (1000, 1000) — deterministic (useful for eval at specific rent).
+        """
+        lo = self.initial_rent * (1.0 - self.initial_rent_spread)
+        hi = self.initial_rent * (1.0 + self.initial_rent_spread)
+        return (max(lo, self.price_floor), min(hi, self.price_ceiling))
 
     @property
     def target_occupancy(self) -> float:
@@ -186,12 +199,11 @@ def add_simulation_args(parser: argparse.ArgumentParser) -> None:
 
     parser.add_argument(
         "--initial-price-noise", type=float, default=d.initial_price_noise,
-        help=f"±fraction around initial_rent on reset (default: {d.initial_price_noise})",
+        help=f"±fraction around initial_rent for per-landlord dispersion (default: {d.initial_price_noise})",
     )
     parser.add_argument(
-        "--initial-rent-range", type=float, nargs=2, default=list(d.initial_rent_range),
-        metavar=("LOW", "HIGH"),
-        help=f"Log-uniform bounds for per-episode initial rent sampling (default: {d.initial_rent_range})",
+        "--initial-rent-spread", type=float, default=d.initial_rent_spread,
+        help=f"±fraction for per-episode rent randomization; 0 = deterministic (default: {d.initial_rent_spread})",
     )
 
     # Tenant decision model parameters
@@ -261,7 +273,7 @@ def sim_config_from_args(args: argparse.Namespace) -> SimulationConfig:
         lease_term_months=args.lease_term,
         excess_supply_ratio=args.excess_supply,
         initial_price_noise=args.initial_price_noise,
-        initial_rent_range=tuple(args.initial_rent_range),
+        initial_rent_spread=args.initial_rent_spread,
         price_sensitivity=args.price_sensitivity,
         outside_option_quality=args.outside_option_quality,
         outside_option_cost=args.outside_option_cost,
@@ -309,6 +321,13 @@ def configs_from_dict(config: dict) -> tuple[SimulationConfig, TrainingConfig, T
         (sim_config, control_train_config, treatment_train_config)
     """
     sim_kwargs = {k: v for k, v in config.items() if k in _SIM_CONFIG_FIELDS}
+    # Backward compat: convert old initial_rent_range tuple to initial_rent + spread
+    if "initial_rent_range" in config and "initial_rent_spread" not in config:
+        lo, hi = config["initial_rent_range"]
+        center = (lo + hi) / 2.0
+        spread = (hi - lo) / (2.0 * center) if center > 0 else 0.0
+        sim_kwargs.setdefault("initial_rent", center)
+        sim_kwargs["initial_rent_spread"] = spread
     sim_config = SimulationConfig(**sim_kwargs)
 
     control_train_config = TrainingConfig(
