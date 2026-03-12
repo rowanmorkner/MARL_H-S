@@ -28,4 +28,4 @@ modal = ["modal>=0.64.0"]
 dev = ["pytest>=7.0.0", "ipykernel>=6.0.0"]
 
 [tool.setuptools.packages.find]
-include = ["src*"]
+include = ["src*", "scripts*"]

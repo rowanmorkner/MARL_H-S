@@ -32,7 +32,7 @@ import sys
 import time
 from pathlib import Path
 
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 _MODELS_DIR = _PROJECT_ROOT / "models"
 _TB_DIR = _PROJECT_ROOT / "tb_logs" / "sweep_landlords"
 

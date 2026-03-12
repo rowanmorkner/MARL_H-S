@@ -42,8 +42,7 @@ from src.environment.housing_env import HousingMarketEnv
 
 # Import ConvergenceChecker from src and _evaluate_epoch from the training script
 from src.convergence import ConvergenceChecker
-sys.path.insert(0, str(Path(__file__).parent.parent / "src" / "scripts"))
-from train_two_level import _evaluate_epoch
+from scripts.train_two_level import _evaluate_epoch
 
 
 # ---------------------------------------------------------------------------

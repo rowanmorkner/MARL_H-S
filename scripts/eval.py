@@ -5,7 +5,7 @@ Evaluation sweep: load trained models and evaluate across parameter combinations
 Point this at a sweep directory (or single run directory) containing trained
 models, configure the eval parameters below, and run:
 
-    uv run python src/scripts/eval.py
+    uv run python scripts/eval.py
 
 No training happens — just evaluation. Results go to DuckDB + summary CSV.
 """
@@ -17,7 +17,7 @@ import traceback
 from datetime import datetime
 from pathlib import Path
 
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
@@ -39,7 +39,7 @@ CONFIG = {
     # ── Market Overrides (optional, sweepable) ──
     # These override the training config for eval. Use lists to sweep.
     # Leave as None to use whatever the model was trained with.
-    "initial_rent": None,             # center rent level; use list to sweep rent levels
+    "initial_rent": [500, 1000, 1500, 2000, 3000],  # list to sweep rent levels
     "initial_rent_spread": 0.0,       # 0 = deterministic rent (good for eval); >0 = randomize
     "num_tenants": None,
     "price_sensitivity": None,
@@ -55,7 +55,7 @@ CONFIG = {
     # Set True to also evaluate treatment models (hub) if they exist.
     # When False, only evaluates control (IPPO) models.
     "eval_treatment": False,
-    "treatment_mode": "partial",      # used when eval_treatment=True
+    "treatment_mode": None,           # used when eval_treatment=True
     "num_adopted": None,              # used for partial mode; None = use training config
 
     # ── Output ──

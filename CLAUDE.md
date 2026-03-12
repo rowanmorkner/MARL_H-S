@@ -20,16 +20,19 @@ uv run pytest tests/ -v
 uv run pytest tests/test_physics.py -v -k "test_name"
 
 # Train control group (IPPO, independent landlords)
-uv run python src/scripts/train_ippo.py --episodes 500
+uv run python scripts/train_ippo.py --episodes 500
 
 # Train treatment group (Hub + landlords, alternating optimization)
-uv run python src/scripts/train_two_level.py
+uv run python scripts/train_two_level.py
 
 # Run full experiment (edit CONFIG dict in file, then run)
-uv run python src/scripts/simulate.py
+uv run python scripts/simulate.py
+
+# Evaluate trained models (edit CONFIG dict in file, then run)
+uv run python scripts/eval.py
 
 # Collect simulation data with a trained model
-uv run python src/scripts/collect_data.py --model ippo_1
+uv run python scripts/collect_data.py --model ippo_1
 
 # TensorBoard monitoring
 uv run tensorboard --logdir tb_logs
@@ -70,7 +73,7 @@ The `treatment_mode` config field controls the experimental condition:
 
 `src/config.py` defines `SimulationConfig` dataclass with all tunable parameters. CLI arg helpers (`add_simulation_args`, `sim_config_from_args`) keep train/collect scripts in sync. Note: adding a new config field requires updating three places (dataclass, arg parser, arg-to-config mapping).
 
-`src/scripts/simulate.py` uses a CONFIG dict instead of CLI args — edit the dict and run.
+`scripts/simulate.py` uses a CONFIG dict instead of CLI args — edit the dict and run.
 
 ### Data Layer
 
@@ -98,4 +101,4 @@ The tenant decision model uses McFadden conditional logit with: price sensitivit
 - Domain randomization: per-landlord quality is re-drawn each episode reset.
 - Price initialization: randomized ±noise around `initial_rent` on reset to create immediate dispersion.
 - Batched distributions: Hub policies use `BatchedMultiCategorical` (in `src/distributions.py`) instead of SB3's default `MultiCategoricalDistribution` for performance. Injected via `_inject_batched_distribution()` in `training.py`.
-- Scripts live in `src/scripts/`; obsolete scripts are archived in `src/scripts/archive/`.
+- Scripts live in `scripts/`; obsolete scripts are archived in `scripts/archive/`.
