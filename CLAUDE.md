@@ -16,6 +16,7 @@ uv sync --all-extras
 uv run pytest tests/ -v
 
 # Run a single test
+
 uv run pytest tests/test_physics.py -v -k "test_name"
 
 # Train control group (IPPO, independent landlords)

@@ -6,8 +6,8 @@ shared CLI arg helpers so train_ippo.py and collect_data.py stay in sync.
 """
 
 import argparse
-from dataclasses import dataclass
-from math import ceil
+from dataclasses import dataclass, field
+from math import ceil, log
 # REVIEW(perf): numpy imported only for np.log in income_log_mean property — use math.log instead.
 import numpy as np
 
@@ -64,6 +64,7 @@ class SimulationConfig:
 
     # Price initialization
     initial_price_noise: float = 0.10  # ±fraction around initial_rent on reset (0.10 = ±10%)
+    initial_rent_range: tuple[float, float] = (500.0, 4000.0)  # Log-uniform bounds for per-episode rent sampling
 
     # Reproducibility
     seed: int = 42
@@ -82,12 +83,14 @@ class SimulationConfig:
 
     @property
     def price_norm(self) -> float:
-        """Normalization constant for price observations: 2 * initial_rent.
+        """Normalization constant for log-price observations: log(price_ceiling).
 
-        Maps typical prices to ~0.5 in [0, 1] instead of ~0.1 when using
-        price_ceiling (which is far above typical operating range).
+        With log-price normalization, obs = log(price) / log(price_ceiling),
+        mapping any price in [1, price_ceiling] to [0, 1]. Scale-invariant
+        since actions are multiplicative (±%). Constant across episodes
+        regardless of initial_rent sampling.
         """
-        return 2.0 * self.initial_rent
+        return log(self.price_ceiling)
 
     @property
     def target_occupancy(self) -> float:
@@ -185,6 +188,11 @@ def add_simulation_args(parser: argparse.ArgumentParser) -> None:
         "--initial-price-noise", type=float, default=d.initial_price_noise,
         help=f"±fraction around initial_rent on reset (default: {d.initial_price_noise})",
     )
+    parser.add_argument(
+        "--initial-rent-range", type=float, nargs=2, default=list(d.initial_rent_range),
+        metavar=("LOW", "HIGH"),
+        help=f"Log-uniform bounds for per-episode initial rent sampling (default: {d.initial_rent_range})",
+    )
 
     # Tenant decision model parameters
     parser.add_argument(
@@ -253,6 +261,7 @@ def sim_config_from_args(args: argparse.Namespace) -> SimulationConfig:
         lease_term_months=args.lease_term,
         excess_supply_ratio=args.excess_supply,
         initial_price_noise=args.initial_price_noise,
+        initial_rent_range=tuple(args.initial_rent_range),
         price_sensitivity=args.price_sensitivity,
         outside_option_quality=args.outside_option_quality,
         outside_option_cost=args.outside_option_cost,

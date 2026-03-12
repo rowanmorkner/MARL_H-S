@@ -766,6 +766,114 @@ def train_ippo(
 
 
 # ---------------------------------------------------------------------------
+# Hub training helpers (shared by train_hub, train_hub_direct, train_hub_partial)
+# ---------------------------------------------------------------------------
+
+def _make_gymnasium_vec_env(
+    env_class: type,
+    num_vec_envs: int,
+    env_kwargs: dict[str, Any],
+) -> Any:
+    """Build Gymnasium env, optionally wrapped in SubprocVecEnv for parallelism."""
+    if num_vec_envs > 1:
+        from stable_baselines3.common.vec_env import SubprocVecEnv
+        env_fns = [
+            lambda kw=env_kwargs: env_class(**kw)
+            for _ in range(num_vec_envs)
+        ]
+        return SubprocVecEnv(env_fns)
+    return env_class(**env_kwargs)
+
+
+def _setup_hub_ppo(
+    env: Any,
+    sim_config: SimulationConfig,
+    hub_model: Optional[PPO],
+    learning_rate: float,
+    batch_size: int,
+    num_vec_envs: int,
+    verbose: int = 0,
+    device: str = "cpu",
+    hub_policy_kwargs: Optional[dict] = None,
+    tensorboard_dir: Optional[Path] = None,
+) -> PPO:
+    """Create or reuse a hub PPO model with batched distribution injection."""
+    import torch
+    torch.set_num_threads(max(4, os.cpu_count() // 4))
+
+    tb_log = str(tensorboard_dir) if tensorboard_dir else None
+    buffer_size = sim_config.num_steps * max(num_vec_envs, 1)
+    effective_batch_size = min(batch_size, buffer_size)
+
+    if hub_model is None:
+        _policy_kwargs = hub_policy_kwargs or dict(net_arch=[64, 64])
+        hub_model = PPO(
+            "MlpPolicy",
+            env,
+            learning_rate=learning_rate,
+            n_steps=sim_config.num_steps,
+            batch_size=effective_batch_size,
+            gamma=0.99,
+            ent_coef=0.01,
+            verbose=verbose,
+            device=device,
+            policy_kwargs=_policy_kwargs,
+            tensorboard_log=tb_log,
+        )
+        _inject_batched_distribution(hub_model)
+    else:
+        hub_model.set_env(env)
+
+    return hub_model
+
+
+def _train_and_save_hub(
+    hub_model: PPO,
+    total_timesteps: int,
+    save_dir: Optional[Path] = None,
+    callback: Any = None,
+) -> tuple[Optional[str], float]:
+    """Train hub model and optionally save. Returns (model_path, training_time_s)."""
+    t0 = time.perf_counter()
+    hub_model.learn(total_timesteps=total_timesteps, callback=callback)
+    training_time_s = time.perf_counter() - t0
+
+    model_path_str = None
+    if save_dir is not None:
+        save_dir.mkdir(parents=True, exist_ok=True)
+        model_path = save_dir / "hub_model"
+        hub_model.save(str(model_path))
+        model_path_str = str(model_path) + ".zip"
+
+    return model_path_str, training_time_s
+
+
+def _eval_gymnasium_episode(
+    model: PPO,
+    env: Any,
+    info_keys: Optional[list[str]] = None,
+) -> tuple[float, dict[str, list[float]]]:
+    """Run one deterministic eval episode.
+
+    Returns (total_reward, {key: [per_step_values]}).
+    The caller is responsible for aggregation (mean, etc.).
+    """
+    obs, _info = env.reset()
+    total_reward = 0.0
+    collected: dict[str, list[float]] = {k: [] for k in (info_keys or [])}
+    done = False
+    while not done:
+        action, _ = model.predict(np.asarray(obs), deterministic=True)
+        obs, reward, terminated, truncated, info = env.step(action)
+        total_reward += reward
+        for k in collected:
+            collected[k].append(info.get(k, 0.0))
+        done = terminated or truncated
+    env.close()
+    return total_reward, collected
+
+
+# ---------------------------------------------------------------------------
 # Hub PPO training (single-agent, standard Gymnasium — no SuperSuit needed)
 # ---------------------------------------------------------------------------
 
@@ -802,100 +910,40 @@ def train_hub(
             a new model from scratch.
         verbose: SB3 verbosity level (0=silent, 1=info).
         tensorboard_dir: If provided, enable TensorBoard logging.
-        num_vec_envs: Number of parallel HubTrainingEnv copies via DummyVecEnv.
-            Uses DummyVecEnv (not SubprocVecEnv) because frozen_landlord_policies
-            may contain unpicklable PPO models with SynchronizedArray objects.
+        num_vec_envs: Number of parallel HubTrainingEnv copies via SubprocVecEnv.
 
     Returns:
         Dict with keys: hub_model, model_path, total_timesteps,
                         training_time_s, mean_eval_reward.
     """
-    from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
     from src.environment.hub_training_env import HubTrainingEnv
 
-    # Build Hub training environment (optionally vectorized)
-    # Use SubprocVecEnv for actual parallelism. The frozen landlord
-    # policies are wrapped in _PickleSafeIPPOPolicy so they can be
-    # pickled and sent to subprocesses.
-    if num_vec_envs > 1:
+    # Wrap PPO policies for subprocess safety when using parallelism
+    if num_vec_envs > 1 and isinstance(frozen_landlord_policies, PPO):
+        safe_policies = _PickleSafeIPPOPolicy(frozen_landlord_policies)
+    else:
         safe_policies = frozen_landlord_policies
-        if isinstance(frozen_landlord_policies, PPO):
-            safe_policies = _PickleSafeIPPOPolicy(frozen_landlord_policies)
-        env_fns = [
-            lambda: HubTrainingEnv(
-                config=sim_config,
-                frozen_landlord_policies=safe_policies,
-            )
-            for _ in range(num_vec_envs)
-        ]
-        env = SubprocVecEnv(env_fns)
-    else:
-        env = HubTrainingEnv(
-            config=sim_config,
-            frozen_landlord_policies=frozen_landlord_policies,
-        )
 
-    # Allow multi-threaded PyTorch for attention forward/backward pass.
-    import torch
-    torch.set_num_threads(max(4, os.cpu_count() // 4))
+    env = _make_gymnasium_vec_env(
+        HubTrainingEnv, num_vec_envs,
+        env_kwargs=dict(config=sim_config, frozen_landlord_policies=safe_policies),
+    )
 
-    tb_log = str(tensorboard_dir) if tensorboard_dir else None
+    hub_model = _setup_hub_ppo(
+        env, sim_config, hub_model, learning_rate, batch_size,
+        num_vec_envs, verbose, device, hub_policy_kwargs, tensorboard_dir,
+    )
 
-    # Clamp batch_size so it doesn't exceed the rollout buffer size
-    buffer_size = sim_config.num_steps * (num_vec_envs if num_vec_envs > 1 else 1)
-    effective_batch_size = min(batch_size, buffer_size)
+    model_path_str, training_time_s = _train_and_save_hub(
+        hub_model, total_timesteps, save_dir, callback,
+    )
 
-    # Create or reuse the Hub PPO model
-    if hub_model is None:
-        _policy_kwargs = hub_policy_kwargs or dict(net_arch=[64, 64])
-        # n_steps = episode length so each rollout is one full episode
-        hub_model = PPO(
-            "MlpPolicy",
-            env,
-            learning_rate=learning_rate,
-            n_steps=sim_config.num_steps,
-            batch_size=effective_batch_size,
-            gamma=0.99,
-            ent_coef=0.01,  # Higher entropy for exploration of recommendation space
-            verbose=verbose,
-            device=device,
-            policy_kwargs=_policy_kwargs,
-            tensorboard_log=tb_log,
-        )
-        _inject_batched_distribution(hub_model)
-    else:
-        # Continue training an existing model on the new env
-        hub_model.set_env(env)
-
-    # Train
-    t0 = time.perf_counter()
-    hub_model.learn(total_timesteps=total_timesteps, callback=callback)
-    training_time_s = time.perf_counter() - t0
-
-    # Save model if directory provided
-    model_path_str = None
-    if save_dir is not None:
-        save_dir.mkdir(parents=True, exist_ok=True)
-        model_path = save_dir / "hub_model"
-        hub_model.save(str(model_path))
-        model_path_str = str(model_path) + ".zip"
-
-    # Quick eval: run one episode and measure total Hub reward.
-    # Use a separate single env for evaluation (DummyVecEnv returns arrays).
+    # Eval: single env with original (unwrapped) policies
     eval_env = HubTrainingEnv(
         config=sim_config,
         frozen_landlord_policies=frozen_landlord_policies,
     )
-    obs, info = eval_env.reset()
-    total_eval_reward = 0.0
-    done = False
-    while not done:
-        action, _ = hub_model.predict(np.asarray(obs), deterministic=True)
-        obs, reward, terminated, truncated, info = eval_env.step(action)
-        total_eval_reward += reward
-        done = terminated or truncated
-
-    eval_env.close()
+    total_eval_reward, _ = _eval_gymnasium_episode(hub_model, eval_env)
     env.close()
 
     return {
@@ -941,93 +989,47 @@ def train_hub_direct(
         hub_model: Existing PPO model to continue training. If None, creates new.
         verbose: SB3 verbosity level (0=silent, 1=info).
         tensorboard_dir: If provided, enable TensorBoard logging.
-        num_vec_envs: Number of parallel env copies via DummyVecEnv.
+        num_vec_envs: Number of parallel env copies via SubprocVecEnv.
         hub_policy_kwargs: SB3 policy_kwargs for the hub model.
 
     Returns:
         Dict with keys: hub_model, model_path, total_timesteps,
                         training_time_s, mean_eval_reward, eval_mean_price.
     """
-    from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
     from src.environment.hub_direct_env import HubDirectPricingEnv
 
-    if num_vec_envs > 1:
-        env_fns = [
-            lambda: HubDirectPricingEnv(config=sim_config)
-            for _ in range(num_vec_envs)
-        ]
-        env = SubprocVecEnv(env_fns)
-    else:
-        env = HubDirectPricingEnv(config=sim_config)
+    env = _make_gymnasium_vec_env(
+        HubDirectPricingEnv, num_vec_envs,
+        env_kwargs=dict(config=sim_config),
+    )
 
-    # Allow multi-threaded PyTorch for attention forward/backward pass.
-    # Workers inherit OMP_NUM_THREADS=1; the main process can safely use
-    # more threads since rollout collection and gradient updates are sequential.
-    import torch
-    torch.set_num_threads(max(4, os.cpu_count() // 4))
-
-    tb_log = str(tensorboard_dir) if tensorboard_dir else None
-
-    buffer_size = sim_config.num_steps * (num_vec_envs if num_vec_envs > 1 else 1)
-    effective_batch_size = min(batch_size, buffer_size)
-
-    if hub_model is None:
-        _policy_kwargs = hub_policy_kwargs or dict(net_arch=[64, 64])
-        hub_model = PPO(
-            "MlpPolicy",
-            env,
-            learning_rate=learning_rate,
-            n_steps=sim_config.num_steps,
-            batch_size=effective_batch_size,
-            gamma=0.99,
-            ent_coef=0.01,
-            verbose=verbose,
-            device=device,
-            policy_kwargs=_policy_kwargs,
-            tensorboard_log=tb_log,
-        )
-        _inject_batched_distribution(hub_model)
-    else:
-        hub_model.set_env(env)
+    hub_model = _setup_hub_ppo(
+        env, sim_config, hub_model, learning_rate, batch_size,
+        num_vec_envs, verbose, device, hub_policy_kwargs, tensorboard_dir,
+    )
 
     # Dashboard callback
-    _hub_direct_cb = None
+    cb = None
     if dashboard:
         from src.dashboard import DashboardCallback
-        _hub_direct_cb = DashboardCallback(
+        cb = DashboardCallback(
             total_timesteps=total_timesteps,
             phase_name="Direct Hub Pricing",
         )
         hub_model.verbose = 0
 
-    t0 = time.perf_counter()
-    hub_model.learn(total_timesteps=total_timesteps, callback=_hub_direct_cb)
-    training_time_s = time.perf_counter() - t0
-
-    model_path_str = None
-    if save_dir is not None:
-        save_dir.mkdir(parents=True, exist_ok=True)
-        model_path = save_dir / "hub_model"
-        hub_model.save(str(model_path))
-        model_path_str = str(model_path) + ".zip"
+    model_path_str, training_time_s = _train_and_save_hub(
+        hub_model, total_timesteps, save_dir, cb,
+    )
 
     # Eval: one episode
     eval_env = HubDirectPricingEnv(config=sim_config)
-    obs, info = eval_env.reset()
-    total_eval_reward = 0.0
-    mean_prices: list[float] = []
-    done = False
-    while not done:
-        action, _ = hub_model.predict(np.asarray(obs), deterministic=True)
-        obs, reward, terminated, truncated, info = eval_env.step(action)
-        total_eval_reward += reward
-        mean_prices.append(info.get("mean_price", 0.0))
-        done = terminated or truncated
-
-    eval_env.close()
+    total_eval_reward, collected = _eval_gymnasium_episode(
+        hub_model, eval_env, info_keys=["mean_price"],
+    )
     env.close()
 
-    eval_mean_price = float(np.mean(mean_prices)) if mean_prices else 0.0
+    eval_mean_price = float(np.mean(collected["mean_price"])) if collected["mean_price"] else 0.0
 
     return {
         "hub_model": hub_model,
@@ -1078,7 +1080,7 @@ def train_hub_partial(
         hub_model: Existing PPO model to continue training.
         verbose: SB3 verbosity level.
         tensorboard_dir: TensorBoard logging directory.
-        num_vec_envs: Number of parallel env copies via DummyVecEnv.
+        num_vec_envs: Number of parallel env copies via SubprocVecEnv.
         hub_policy_kwargs: SB3 policy_kwargs for the hub model.
         frozen_ippo_policy: Pre-built pickle-safe IPPO policy object.
             Alternative to frozen_ippo_path for use in alternating training.
@@ -1088,7 +1090,6 @@ def train_hub_partial(
                         training_time_s, mean_eval_reward,
                         eval_adopted_mean_price, eval_independent_mean_price.
     """
-    from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
     from src.environment.hub_partial_env import HubPartialAdoptionEnv
 
     N = sim_config.num_landlords
@@ -1104,86 +1105,32 @@ def train_hub_partial(
     else:
         raise ValueError("Must provide either frozen_ippo_path or frozen_ippo_policy")
 
-    if num_vec_envs > 1:
-        env_fns = [
-            lambda ippo=safe_ippo: HubPartialAdoptionEnv(
-                config=sim_config,
-                frozen_ippo=ippo,
-                num_adopted=K,
-            )
-            for _ in range(num_vec_envs)
-        ]
-        env = SubprocVecEnv(env_fns)
-    else:
-        env = HubPartialAdoptionEnv(
-            config=sim_config,
-            frozen_ippo=safe_ippo,
-            num_adopted=K,
-        )
+    env = _make_gymnasium_vec_env(
+        HubPartialAdoptionEnv, num_vec_envs,
+        env_kwargs=dict(config=sim_config, frozen_ippo=safe_ippo, num_adopted=K),
+    )
 
-    # Allow multi-threaded PyTorch for attention forward/backward pass.
-    import torch
-    torch.set_num_threads(max(4, os.cpu_count() // 4))
+    hub_model = _setup_hub_ppo(
+        env, sim_config, hub_model, learning_rate, batch_size,
+        num_vec_envs, verbose, device, hub_policy_kwargs, tensorboard_dir,
+    )
 
-    tb_log = str(tensorboard_dir) if tensorboard_dir else None
-
-    buffer_size = sim_config.num_steps * (num_vec_envs if num_vec_envs > 1 else 1)
-    effective_batch_size = min(batch_size, buffer_size)
-
-    if hub_model is None:
-        _policy_kwargs = hub_policy_kwargs or dict(net_arch=[64, 64])
-        hub_model = PPO(
-            "MlpPolicy",
-            env,
-            learning_rate=learning_rate,
-            n_steps=sim_config.num_steps,
-            batch_size=effective_batch_size,
-            gamma=0.99,
-            ent_coef=0.01,
-            verbose=verbose,
-            device=device,
-            policy_kwargs=_policy_kwargs,
-            tensorboard_log=tb_log,
-        )
-        _inject_batched_distribution(hub_model)
-    else:
-        hub_model.set_env(env)
-
-    t0 = time.perf_counter()
-    hub_model.learn(total_timesteps=total_timesteps, callback=callback)
-    training_time_s = time.perf_counter() - t0
-
-    model_path_str = None
-    if save_dir is not None:
-        save_dir.mkdir(parents=True, exist_ok=True)
-        model_path = save_dir / "hub_model"
-        hub_model.save(str(model_path))
-        model_path_str = str(model_path) + ".zip"
+    model_path_str, training_time_s = _train_and_save_hub(
+        hub_model, total_timesteps, save_dir, callback,
+    )
 
     # Eval: one episode
     eval_env = HubPartialAdoptionEnv(
-        config=sim_config,
-        frozen_ippo=safe_ippo,
-        num_adopted=K,
+        config=sim_config, frozen_ippo=safe_ippo, num_adopted=K,
     )
-    obs, info = eval_env.reset()
-    total_eval_reward = 0.0
-    adopted_prices: list[float] = []
-    independent_prices: list[float] = []
-    done = False
-    while not done:
-        action, _ = hub_model.predict(np.asarray(obs), deterministic=True)
-        obs, reward, terminated, truncated, info = eval_env.step(action)
-        total_eval_reward += reward
-        adopted_prices.append(info.get("adopted_mean_price", 0.0))
-        independent_prices.append(info.get("independent_mean_price", 0.0))
-        done = terminated or truncated
-
-    eval_env.close()
+    total_eval_reward, collected = _eval_gymnasium_episode(
+        hub_model, eval_env,
+        info_keys=["adopted_mean_price", "independent_mean_price"],
+    )
     env.close()
 
-    eval_adopted = float(np.mean(adopted_prices)) if adopted_prices else 0.0
-    eval_independent = float(np.mean(independent_prices)) if independent_prices else 0.0
+    eval_adopted = float(np.mean(collected["adopted_mean_price"])) if collected["adopted_mean_price"] else 0.0
+    eval_independent = float(np.mean(collected["independent_mean_price"])) if collected["independent_mean_price"] else 0.0
 
     return {
         "hub_model": hub_model,
