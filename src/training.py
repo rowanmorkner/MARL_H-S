@@ -807,6 +807,9 @@ def _setup_hub_ppo(
 
     if hub_model is None:
         _policy_kwargs = hub_policy_kwargs or dict(net_arch=[64, 64])
+        # Share the feature extractor between actor and critic to avoid
+        # running the (expensive) attention forward pass twice per step.
+        _policy_kwargs.setdefault("share_features_extractor", True)
         hub_model = PPO(
             "MlpPolicy",
             env,
