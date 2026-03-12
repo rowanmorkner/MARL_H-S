@@ -24,7 +24,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 CONFIG = {
     # ── Market Structure ──
-    "num_landlords": [5,7,10,20],    # N competing landlord agents
+    "num_landlords": [10,20],    # N competing landlord agents
     "num_tenants": 1000,              # total tenant population
     "num_steps": 120,                 # episode length in months (120 = 10 years)
     "seed": 42,                       # RNG seed for reproducibility
@@ -32,7 +32,7 @@ CONFIG = {
     # ── Economics ──
     "price_floor": 10.0,             # min rent landlords can charge ($/mo)
     "price_ceiling": 10_000.0,        # max rent landlords can charge ($/mo)
-    "initial_rent": 1000.0,           # center rent level ($/mo); per-episode rent sampled around this
+    "initial_rent": [500, 1000, 1500, 2000],  # list to sweep rent levels
     "initial_rent_spread": 0.50,      # ±fraction for per-episode rent randomization (0 = deterministic)
     "initial_price_noise": 0.50,      # ±fraction per-landlord dispersion around episode rent
     "marginal_cost": 350.0,           # landlord operating cost per unit ($/mo)
@@ -70,7 +70,7 @@ CONFIG = {
     "num_adopted": 5,                 # K: number of hub-controlled landlords (partial mode only)
 
     # ── Control Training ──
-    "control_episodes": [500,1000,2000,5000,10000],  # episodes for independent IPPO training
+    "control_episodes": [5000],  # episodes for independent IPPO training
     "control_lr": 3e-4,              # PPO learning rate for control group
     "control_batch_size": 1920,      # PPO mini-batch size for control group
 

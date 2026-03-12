@@ -42,7 +42,7 @@ from src.environment.housing_env import HousingMarketEnv
 
 # Import ConvergenceChecker from src and _evaluate_epoch from the training script
 from src.convergence import ConvergenceChecker
-from scripts.train_two_level import _evaluate_epoch
+from src.training import _evaluate_epoch
 
 
 # ---------------------------------------------------------------------------

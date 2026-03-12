@@ -21,6 +21,7 @@ dependencies = [
     "setuptools>=68.0,<71",
     "duckdb>=1.4.4",
     "rich>=13.0.0",
+    "statsmodels>=0.14.6",
 ]
 
 [project.optional-dependencies]

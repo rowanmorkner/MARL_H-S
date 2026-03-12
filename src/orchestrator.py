@@ -31,7 +31,7 @@ def _train_treatment(
     Returns (treatment_results, training_log).
     """
     from src.training import train_hub_direct, train_partial_two_level
-    from scripts.train_two_level import train_two_level
+    from src.training import train_two_level
 
     N = config["num_landlords"]
     treatment_mode = config.get("treatment_mode", "two_level")
@@ -132,7 +132,7 @@ def run_single(config: dict, results_dir: Path, timestamp: str,
     """
     from src.dashboard import SimulationDashboard
     from src.training import train_ippo
-    from scripts.run_experiment import run_experiment
+    from src.evaluation import run_experiment
 
     summary = {
         "control_eval_reward": None,

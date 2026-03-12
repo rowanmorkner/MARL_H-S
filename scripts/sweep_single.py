@@ -110,8 +110,8 @@ def main():
         json.dump(config, f, indent=2, default=str)
 
     from src.training import train_ippo
-    from scripts.train_two_level import train_two_level
-    from scripts.run_experiment import run_experiment
+    from src.training import train_two_level
+    from src.evaluation import run_experiment
 
     print(f"{'=' * 60}")
     print(f"SWEEP JOB: {label}")

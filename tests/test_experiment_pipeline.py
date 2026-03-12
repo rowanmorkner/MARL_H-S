@@ -271,7 +271,7 @@ class TestRunExperiment:
             )
 
             # Run experiment
-            from scripts.run_experiment import run_experiment
+            from src.evaluation import run_experiment
             db_path = Path(tmpdir) / "test.duckdb"
             total_rows = run_experiment(
                 control_model_path=control_path,

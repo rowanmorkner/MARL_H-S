@@ -30,7 +30,7 @@ CONFIG = {
     # Path to a sweep directory or single run directory containing trained models.
     # Sweep dir: auto-discovers all run_*/control/ippo_model.zip
     # Single run: looks for control/ippo_model.zip directly
-    "model_dir": "results/sweep_20260312_021217",
+    "model_dir": "results/sweep_20260312_041113",
 
     # ── Evaluation Parameters ──
     "eval_episodes": 10,              # episodes per model per config
@@ -189,7 +189,7 @@ def _build_sim_config(training_config: dict, eval_overrides: dict, config: dict)
 
 
 def main() -> None:
-    from scripts.run_experiment import run_experiment
+    from src.evaluation import run_experiment
 
     config = CONFIG
     model_dir = Path(config["model_dir"])
