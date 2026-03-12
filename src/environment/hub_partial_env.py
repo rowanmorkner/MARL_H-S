@@ -108,6 +108,10 @@ class HubPartialAdoptionEnv(HousingEnvCore, gymnasium.Env):
 
         return obs, float(reward), False, self._is_truncated, info
 
+    def set_frozen_ippo(self, policy: Any) -> None:
+        """Hot-swap the frozen IPPO policy without recreating the env."""
+        self._frozen_ippo = policy
+
     def _build_info(
         self,
         per_landlord_profit: Optional[NDArray[np.float32]] = None,

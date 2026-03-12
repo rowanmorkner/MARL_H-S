@@ -98,6 +98,32 @@ def thaw_policy(model: PPO) -> PPO:
     return model
 
 
+def _deepcopy_policy(policy):
+    """Deep-copy a policy nn.Module, handling non-leaf tensors.
+
+    After model.learn(), the policy can contain non-leaf tensors (with grad_fn)
+    from the computation graph. Standard deepcopy raises RuntimeError on these.
+    We temporarily patch Tensor.__deepcopy__ to detach+clone non-leaf tensors.
+    """
+    import copy
+    import torch
+
+    original = torch.Tensor.__deepcopy__
+
+    def _patched(self, memo):
+        if not self.is_leaf:
+            cloned = self.detach().clone()
+            memo[id(self)] = cloned
+            return cloned
+        return original(self, memo)
+
+    torch.Tensor.__deepcopy__ = _patched
+    try:
+        return copy.deepcopy(policy)
+    finally:
+        torch.Tensor.__deepcopy__ = original
+
+
 def warm_start_landlord_model(
     control_model_path: Union[str, Path],
     treatment_env: VecEnv,
@@ -191,52 +217,61 @@ def warm_start_landlord_model(
 
 
 class _PickleSafeHubPolicy:
-    """Pickle-safe hub policy that serializes model weights as bytes.
+    """Pickle-safe hub policy using a deep-copied policy network.
 
     The live PPO model contains SynchronizedArray objects (from its rollout
     buffers) that cannot be pickled for subprocess-based vectorized envs.
-    This class stores the model weights as a bytes buffer and lazily
-    reconstructs a lightweight PPO model on first call in each process.
+
+    Instead of the old approach (PPO.save → bytes → PPO.load per subprocess),
+    we deep-copy just the policy nn.Module — which IS pickle-safe — and use
+    direct torch forward pass for inference.  This eliminates the ~2-5s
+    PPO.load() overhead per subprocess.
     """
 
     def __init__(self, hub_model: PPO, num_landlords: int):
-        import io
+        import torch
         self._num_landlords = num_landlords
 
-        # Save model to a temp file, then read back as bytes.
-        # We move the policy to CPU before saving so subprocesses can
-        # load without initializing CUDA (forked processes can't re-init).
-        original_device = hub_model.device
-        hub_model.policy.to("cpu")
-        hub_model.device = "cpu"  # type: ignore[assignment]
-        buf = io.BytesIO()
-        hub_model.save(buf)
-        self._model_bytes = buf.getvalue()
-        # Restore original device
-        hub_model.policy.to(original_device)
-        hub_model.device = original_device  # type: ignore[assignment]
+        # Deep-copy just the policy (nn.Module) — no optimizer/buffer overhead.
+        # The policy is pickle-safe; only the PPO's rollout buffer is not.
+        policy = _deepcopy_policy(hub_model.policy)
+        policy.to("cpu")
+        policy.set_training_mode(False)
+        for p in policy.parameters():
+            p.requires_grad_(False)
+        self._policy = policy
 
-        # Cache for the loaded model (populated lazily per-process)
-        self._model: Optional[PPO] = None
-
-    def _ensure_loaded(self) -> PPO:
-        if self._model is None:
-            import io
-            buf = io.BytesIO(self._model_bytes)
-            self._model = PPO.load(buf, device="cpu")
-            self._model.policy.set_training_mode(False)
-        return self._model
+        # Check if action space is MultiDiscrete (hub) for vectorized argmax
+        import gymnasium
+        self._multi_discrete = isinstance(hub_model.action_space, gymnasium.spaces.MultiDiscrete)
+        if self._multi_discrete:
+            self._nvec = list(hub_model.action_space.nvec)
 
     def __call__(self, hub_obs: np.ndarray) -> np.ndarray:
-        model = self._ensure_loaded()
-        action, _ = model.predict(hub_obs, deterministic=True)
-        return np.asarray(action, dtype=np.int64)
-
-    def __getstate__(self):
-        # Exclude the cached model from pickling
-        state = self.__dict__.copy()
-        state["_model"] = None
-        return state
+        import torch
+        policy = self._policy
+        obs_tensor = torch.as_tensor(
+            np.asarray(hub_obs, dtype=np.float32), dtype=torch.float32,
+        )
+        if obs_tensor.dim() == 1:
+            obs_tensor = obs_tensor.unsqueeze(0)
+            squeeze = True
+        else:
+            squeeze = False
+        with torch.no_grad():
+            features = policy.extract_features(obs_tensor, policy.pi_features_extractor)
+            latent_pi = policy.mlp_extractor.forward_actor(features)
+            logits = policy.action_net(latent_pi)
+            if self._multi_discrete:
+                # MultiDiscrete: logits is (batch, sum(nvec)), split and argmax each
+                splits = torch.split(logits, self._nvec, dim=-1)
+                actions = torch.stack([s.argmax(dim=-1) for s in splits], dim=-1)
+            else:
+                actions = logits.argmax(dim=-1)
+        result = actions.cpu().numpy()
+        if squeeze:
+            result = result.squeeze(0)
+        return np.asarray(result, dtype=np.int64)
 
 
 def create_frozen_hub_policy(
@@ -274,52 +309,35 @@ def create_frozen_hub_policy(
 
 
 class _PickleSafeIPPOPolicy:
-    """Pickle-safe frozen IPPO policy for use inside env step loops.
+    """Pickle-safe frozen IPPO policy using a deep-copied policy network.
 
     The live PPO model contains SynchronizedArray objects (from its rollout
-    buffers) that cannot be pickled. This class stores the model weights as
-    a bytes buffer and lazily reconstructs a lightweight PPO model on first
-    call.
+    buffers) that cannot be pickled. Instead of serializing the full PPO
+    model and doing PPO.load() per subprocess (~2-5s each), we deep-copy
+    just the policy nn.Module — which IS pickle-safe.
 
     Uses direct torch forward pass instead of SB3's predict() wrapper for
     ~4x faster inference (0.07ms vs 0.30ms per batch-10 call).
     """
 
     def __init__(self, ippo_model: PPO):
-        import io
+        import torch
 
-        # Save model to bytes for pickle-safe transport.
-        original_device = ippo_model.device
-        ippo_model.policy.to("cpu")
-        ippo_model.device = "cpu"  # type: ignore[assignment]
-        buf = io.BytesIO()
-        ippo_model.save(buf)
-        self._model_bytes = buf.getvalue()
-        # Restore original device
-        ippo_model.policy.to(original_device)
-        ippo_model.device = original_device  # type: ignore[assignment]
-
-        # Cache for the loaded policy (populated lazily per-process)
-        self._policy = None
-
-    def _ensure_loaded(self):
-        if self._policy is None:
-            import io
-            import torch
-            buf = io.BytesIO(self._model_bytes)
-            model = PPO.load(buf, device="cpu")
-            model.policy.set_training_mode(False)
-            self._policy = model.policy
-            self._torch = torch
-        return self._policy
+        # Deep-copy just the policy (nn.Module) — no optimizer/buffer overhead.
+        policy = _deepcopy_policy(ippo_model.policy)
+        policy.to("cpu")
+        policy.set_training_mode(False)
+        for p in policy.parameters():
+            p.requires_grad_(False)
+        self._policy = policy
 
     def predict(
         self,
         observation: np.ndarray,
         deterministic: bool = True,
     ) -> tuple[np.ndarray, None]:
-        policy = self._ensure_loaded()
-        torch = self._torch
+        import torch
+        policy = self._policy
         obs_tensor = torch.as_tensor(observation, dtype=torch.float32)
         with torch.no_grad():
             features = policy.extract_features(obs_tensor, policy.pi_features_extractor)
@@ -330,13 +348,6 @@ class _PickleSafeIPPOPolicy:
             else:
                 actions = torch.distributions.Categorical(logits=logits).sample().numpy()
         return actions, None
-
-    def __getstate__(self):
-        # Exclude cached policy from pickling
-        state = self.__dict__.copy()
-        state["_policy"] = None
-        state["_torch"] = None
-        return state
 
 
 def create_frozen_landlord_policies(
@@ -769,6 +780,44 @@ def train_ippo(
 
 
 # ---------------------------------------------------------------------------
+# In-process frozen policy update helpers
+# ---------------------------------------------------------------------------
+
+def _update_phase_a_frozen_hub(vec_env_adapter: 'SB3VecEnvAdapter', new_policy) -> None:
+    """Update the frozen hub policy in all sub-envs of a Phase A env (in-process).
+
+    Walks the SuperSuit wrapper stack:
+      SB3VecEnvAdapter._vec_env → ConcatVecEnv.vec_envs[i] → MarkovVectorEnv.par_env
+    """
+    concat = vec_env_adapter._vec_env
+    for markov_vec in concat.vec_envs:
+        # MarkovVectorEnv wraps SingleVecEnv in some cases
+        par_env = getattr(markov_vec, 'par_env', None)
+        if par_env is None:
+            # SingleVecEnv wrapping
+            inner = getattr(markov_vec, 'vec_envs', [markov_vec])
+            for v in inner:
+                pe = getattr(v, 'par_env', None)
+                if pe is not None:
+                    pe.set_frozen_hub_policy(new_policy)
+        else:
+            par_env.set_frozen_hub_policy(new_policy)
+
+
+def _update_phase_b_frozen_ippo(env, new_policy) -> None:
+    """Update the frozen IPPO policy in all sub-envs of a Phase B env (in-process).
+
+    Handles: single HubPartialAdoptionEnv, DummyVecEnv, or SubprocVecEnv.
+    """
+    from stable_baselines3.common.vec_env import DummyVecEnv
+    if isinstance(env, DummyVecEnv):
+        for sub_env in env.envs:
+            sub_env.set_frozen_ippo(new_policy)
+    elif hasattr(env, 'set_frozen_ippo'):
+        env.set_frozen_ippo(new_policy)
+
+
+# ---------------------------------------------------------------------------
 # Hub training helpers (shared by train_hub, train_hub_direct, train_hub_partial)
 # ---------------------------------------------------------------------------
 
@@ -776,15 +825,26 @@ def _make_gymnasium_vec_env(
     env_class: type,
     num_vec_envs: int,
     env_kwargs: dict[str, Any],
+    in_process: bool = False,
 ) -> Any:
-    """Build Gymnasium env, optionally wrapped in SubprocVecEnv for parallelism."""
+    """Build Gymnasium env, optionally wrapped in VecEnv for parallelism.
+
+    Args:
+        in_process: If True, use DummyVecEnv (no subprocesses) instead of
+            SubprocVecEnv. Avoids ~30-60s subprocess startup overhead at the
+            cost of sequential env stepping.
+    """
     if num_vec_envs > 1:
-        from stable_baselines3.common.vec_env import SubprocVecEnv
         env_fns = [
             lambda kw=env_kwargs: env_class(**kw)
             for _ in range(num_vec_envs)
         ]
-        return SubprocVecEnv(env_fns)
+        if in_process:
+            from stable_baselines3.common.vec_env import DummyVecEnv
+            return DummyVecEnv(env_fns)
+        else:
+            from stable_baselines3.common.vec_env import SubprocVecEnv
+            return SubprocVecEnv(env_fns)
     return env_class(**env_kwargs)
 
 
@@ -1391,56 +1451,70 @@ def train_partial_two_level(
 
     # -----------------------------------------------------------------------
     # 2. Alternating optimization loop
+    #
+    # Performance: envs are created ONCE and persisted across epochs.
+    # Frozen policies are hot-swapped in-process via set_frozen_*() methods,
+    # eliminating the ~2min SubprocVecEnv teardown/rebuild cycle per epoch.
     # -----------------------------------------------------------------------
     from src.dashboard import DashboardCallback, SimulationDashboard
+    from src.environment.hub_partial_env import HubPartialAdoptionEnv
 
-    for epoch in range(outer_epochs):
+    _hub_num_envs = hub_num_envs or num_envs
+
+    # -- Create persistent Phase A env (in-process, no SubprocVecEnv) --
+    phase_a_env = make_env(
+        sim_config,
+        num_vec_envs=num_envs,
+        num_cpus=0,  # In-process: avoids SubprocVecEnv overhead
+        env_class=PartialAdoptionIPPOEnv,
+        env_kwargs={
+            "frozen_hub_policy": None,  # Updated per-epoch
+            "num_adopted": K,
+        },
+    )
+
+    # -- Create persistent Phase B env (in-process DummyVecEnv) --
+    phase_b_env = _make_gymnasium_vec_env(
+        HubPartialAdoptionEnv, _hub_num_envs,
+        env_kwargs=dict(config=sim_config, frozen_ippo=None, num_adopted=K),
+        in_process=True,
+    )
+
+    # Compute correct buffer_size for N-K agents (constant across epochs)
+    buffer_size = n_steps * n_indep * num_envs
+    effective_batch_size = min(batch_size, buffer_size)
+
+    # Set up IPPO model with the persistent env
+    if ippo_model.n_envs == phase_a_env.num_envs:
+        ippo_model.set_env(phase_a_env)
+    else:
+        import io
+        buf = io.BytesIO()
+        ippo_model.save(buf)
+        buf.seek(0)
+        ippo_model = PPO.load(buf, env=phase_a_env, device="cpu")
+        ippo_model.n_steps = n_steps
+    ippo_model.batch_size = effective_batch_size
+    ippo_model.verbose = 0  # Dashboard replaces SB3 output
+
+    try:
+      for epoch in range(outer_epochs):
         epoch_start = time.perf_counter()
 
         # -------------------------------------------------------------------
         # 2a. PHASE A: Freeze hub -> train independent IPPO
         # -------------------------------------------------------------------
 
-        # Build frozen hub callable (None on first epoch -> hold action)
+        # Hot-swap frozen hub in persistent Phase A env
         frozen_hub_callable = None
         if hub_model is not None:
             freeze_policy(hub_model)
             frozen_hub_callable = _PickleSafeHubPolicy(hub_model, K)
             thaw_policy(hub_model)
+        _update_phase_a_frozen_hub(phase_a_env, frozen_hub_callable)
 
         # Thaw IPPO so it can be trained
         thaw_policy(ippo_model)
-
-        # Build PartialAdoptionIPPOEnv for IPPO training
-        vec_env = make_env(
-            sim_config,
-            num_vec_envs=num_envs,
-            num_cpus=num_envs,  # SubprocVecEnv (hub policy is pickle-safe)
-            env_class=PartialAdoptionIPPOEnv,
-            env_kwargs={
-                "frozen_hub_policy": frozen_hub_callable,
-                "num_adopted": K,
-            },
-        )
-
-        # Compute correct buffer_size for N-K agents
-        buffer_size = n_steps * n_indep * num_envs
-        effective_batch_size = min(batch_size, buffer_size)
-
-        # Set up or reuse IPPO model
-        if ippo_model.n_envs == vec_env.num_envs:
-            ippo_model.set_env(vec_env)
-        else:
-            import io
-            buf = io.BytesIO()
-            ippo_model.save(buf)
-            buf.seek(0)
-            ippo_model = PPO.load(buf, env=vec_env, device="cpu")
-            ippo_model.n_steps = n_steps
-
-        # Ensure batch_size is correct for this buffer
-        ippo_model.batch_size = effective_batch_size
-        ippo_model.verbose = 0  # Dashboard replaces SB3 output
 
         if isinstance(dashboard, SimulationDashboard):
             phase_a_cb = dashboard.make_callback(
@@ -1459,8 +1533,6 @@ def train_partial_two_level(
         ippo_model.learn(total_timesteps=ippo_steps, callback=phase_a_cb)
         ippo_time = time.perf_counter() - t_ippo_start
 
-        vec_env.close()
-
         # Save IPPO checkpoint
         ippo_model.save(str(save_dir / f"ippo_epoch_{epoch}"))
 
@@ -1468,10 +1540,11 @@ def train_partial_two_level(
         # 2b. PHASE B: Freeze IPPO -> train hub
         # -------------------------------------------------------------------
 
-        # Create pickle-safe frozen IPPO for hub training
+        # Build frozen IPPO and hot-swap into persistent Phase B env
         freeze_policy(ippo_model)
         safe_ippo = _PickleSafeIPPOPolicy(ippo_model)
         thaw_policy(ippo_model)
+        _update_phase_b_frozen_ippo(phase_b_env, safe_ippo)
 
         # Thaw hub model for training
         if hub_model is not None:
@@ -1490,23 +1563,29 @@ def train_partial_two_level(
                 total_epochs=outer_epochs,
             )
 
-        hub_results = train_hub_partial(
-            sim_config=sim_config,
-            frozen_ippo_policy=safe_ippo,
-            total_timesteps=hub_steps,
-            num_adopted=K,
-            learning_rate=hub_lr,
-            batch_size=batch_size,
-            save_dir=None,  # Skip per-epoch saves
-            hub_model=hub_model,
-            verbose=0,
-            tensorboard_dir=tensorboard_dir,
-            num_vec_envs=hub_num_envs or num_envs,
+        # Train hub using the persistent env directly (skip train_hub_partial
+        # env creation overhead)
+        hub_model = _setup_hub_ppo(
+            phase_b_env, sim_config, hub_model, hub_lr, batch_size,
+            _hub_num_envs, verbose=0, device=device,
             hub_policy_kwargs=hub_policy_kwargs,
-            callback=phase_b_cb,
-            device=device,
+            tensorboard_dir=tensorboard_dir,
         )
-        hub_model = hub_results["hub_model"]
+        _, hub_training_time = _train_and_save_hub(
+            hub_model, hub_steps, save_dir=None, callback=phase_b_cb,
+        )
+
+        # Quick eval episode (single env, no subprocess overhead)
+        eval_env = HubPartialAdoptionEnv(
+            config=sim_config, frozen_ippo=safe_ippo, num_adopted=K,
+        )
+        total_eval_reward, collected = _eval_gymnasium_episode(
+            hub_model, eval_env,
+            info_keys=["adopted_mean_price", "independent_mean_price"],
+        )
+        hub_mean_eval_reward = round(
+            total_eval_reward / max(sim_config.num_steps, 1), 4,
+        )
 
         # Save hub checkpoint
         hub_model.save(str(save_dir / f"hub_epoch_{epoch}"))
@@ -1522,8 +1601,8 @@ def train_partial_two_level(
         epoch_record = {
             "outer_epoch": epoch,
             "ippo_training_time_s": round(ippo_time, 2),
-            "hub_mean_reward": hub_results["mean_eval_reward"],
-            "hub_training_time_s": hub_results["training_time_s"],
+            "hub_mean_reward": hub_mean_eval_reward,
+            "hub_training_time_s": round(hub_training_time, 2),
             "mean_price": epoch_metrics["mean_price"],
             "price_cv": epoch_metrics["price_cv"],
             "adopted_mean_price": epoch_metrics["adopted_mean_price"],
@@ -1565,6 +1644,12 @@ def train_partial_two_level(
         if converged:
             print(f"\n  ** CONVERGED: {converge_reason} **")
             break
+
+    finally:
+      # Clean up persistent envs
+      phase_a_env.close()
+      if hasattr(phase_b_env, 'close'):
+          phase_b_env.close()
 
     # -----------------------------------------------------------------------
     # 3. Save final models + update zoo for future runs

@@ -24,7 +24,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 CONFIG = {
     # ── Market Structure ──
-    "num_landlords": [20,30,50],              # N competing landlord agents
+    "num_landlords": [5,7,10,20],    # N competing landlord agents
     "num_tenants": 1000,              # total tenant population
     "num_steps": 120,                 # episode length in months (120 = 10 years)
     "seed": 42,                       # RNG seed for reproducibility
@@ -54,7 +54,7 @@ CONFIG = {
 
     # ── Hub (Algorithmic Pricing Coordinator) ──
     # Set to False to run control-only (no hub training or paired evaluation)
-    "hub": True,
+    "hub": False,
     "hub_reward_variant": "linear",       # hub reward function: "linear"|"power_law"|"compliance_bonus"|"profit_delta"
     "hub_reward_alpha": 2.0,              # exponent for power_law reward variant
     "hub_compliance_threshold": 0.5,      # min compliance rate for compliance_bonus variant
@@ -69,7 +69,7 @@ CONFIG = {
     "num_adopted": 5,                 # K: number of hub-controlled landlords (partial mode only)
 
     # ── Control Training ──
-    "control_episodes": 10_000,         # total episodes for independent IPPO training
+    "control_episodes": [500,1000,2000,5000,10000],  # episodes for independent IPPO training
     "control_lr": 3e-4,              # PPO learning rate for control group
     "control_batch_size": 1920,      # PPO mini-batch size for control group
 

@@ -147,6 +147,10 @@ class PartialAdoptionIPPOEnv(HousingEnvCore, ParallelEnv):
 
         return observations, rewards, terminated, truncated, infos
 
+    def set_frozen_hub_policy(self, policy: Any) -> None:
+        """Hot-swap the frozen hub policy without recreating the env."""
+        self._frozen_hub = policy
+
     def observation_space(self, agent: str) -> gymnasium.spaces.Box:
         return self._obs_space
 

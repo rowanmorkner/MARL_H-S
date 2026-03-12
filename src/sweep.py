@@ -43,6 +43,7 @@ KEY_ABBREV = {
     "initial_rent": "ir", "num_steps": "ns", "seed": "s",
     "hub_reward_variant": "rv", "treatment_mode": "tm", "num_adopted": "na",
     "outer_epochs": "oe", "control_episodes": "ce", "num_envs": "ne",
+    "eval_steps": "es", "eval_episodes": "ee",
     # fallback: first letter of each underscore-split word
 }
 
@@ -151,20 +152,25 @@ def _migrate_manifest_keys(manifest: dict) -> None:
         manifest["completed"] = migrated
 
 
+_DEFAULT_METRIC_COLS = [
+    "control_eval_reward", "control_training_time_s",
+    "treatment_training_time_s", "converged", "converge_reason",
+    "total_time_s", "error",
+]
+
+
 def write_sweep_summary(
     sweep_dir: Path,
     swept_keys: list[str],
     results: list[dict],
+    metric_cols: list[str] | None = None,
 ) -> None:
     """Write summary.csv with swept param columns + metric columns."""
     if not results:
         return
 
-    metric_cols = [
-        "control_eval_reward", "control_training_time_s",
-        "treatment_training_time_s", "converged", "converge_reason",
-        "total_time_s", "error",
-    ]
+    if metric_cols is None:
+        metric_cols = _DEFAULT_METRIC_COLS
     fieldnames = ["run_label"] + swept_keys + metric_cols
     csv_path = sweep_dir / "summary.csv"
 

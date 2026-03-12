@@ -64,7 +64,7 @@ class SimulationConfig:
 
     # Price initialization
     initial_price_noise: float = 0.10  # ±fraction around initial_rent on reset (0.10 = ±10%)
-    initial_rent_range: tuple[float, float] = (500.0, 4000.0)  # Log-uniform bounds for per-episode rent sampling
+    initial_rent_range: tuple[float, float] = (600.0, 1500.0)  # Log-uniform bounds for per-episode rent sampling
 
     # Reproducibility
     seed: int = 42
