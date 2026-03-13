@@ -50,6 +50,8 @@ CONFIG = {
     "initial_price_noise": None,
     "logit_temperature": None,
     "brand_pref_weight": None,
+    "nested_logit": None,             # None = use training config value
+    "nest_dissimilarity": None,       # None = use training config value
 
     # ── Treatment Evaluation ──
     # Set True to also evaluate treatment models (hub) if they exist.

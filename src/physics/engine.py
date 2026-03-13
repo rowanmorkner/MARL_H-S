@@ -52,7 +52,8 @@ class PhysicsEngine:
         '_price_sensitivity', '_outside_option_quality', '_outside_option_cost',
         '_incumbency_bonus', '_soft_affordability_threshold', '_burden_steepness',
         '_brand_pref_weight', '_brand_pref_income_corr', '_brand_pref_noise',
-        '_commute_weight', '_landlord_qualities', '_landlord_locations',
+        '_commute_weight', '_nested_logit', '_nest_dissimilarity',
+        '_landlord_qualities', '_landlord_locations',
         # Census-based income initialization
         '_city',
     )
@@ -88,6 +89,8 @@ class PhysicsEngine:
         self._brand_pref_income_corr = config.brand_pref_income_corr
         self._brand_pref_noise = config.brand_pref_noise
         self._commute_weight = config.commute_weight
+        self._nested_logit = config.nested_logit
+        self._nest_dissimilarity = config.nest_dissimilarity
         self._city = config.city
 
         # Per-landlord draws (re-drawn each episode for domain randomization)
@@ -240,7 +243,7 @@ class PhysicsEngine:
             # =================================================================
             # STAGE 4: Probabilistic choice via logit
             # =================================================================
-            choices = self._logit_choice(utilities, num_shoppers)
+            choices = self._logit_choice(utilities, num_shoppers, shoppers)
 
             # =================================================================
             # STAGE 5: Update tenant states
@@ -416,7 +419,8 @@ class PhysicsEngine:
     def _logit_choice(
         self,
         utilities: NDArray[np.float32],
-        num_shoppers: int
+        num_shoppers: int,
+        shoppers: NDArray[np.float32] | None = None,
     ) -> NDArray[np.int32]:
         """
         Convert utilities to probabilities and sample choices.
@@ -425,13 +429,20 @@ class PhysicsEngine:
         The last column (index num_landlords) is the outside option; choosing
         it is remapped to -1 (homeless).
 
+        When nested_logit is enabled and shoppers are provided, delegates to
+        _nested_logit_choice for housed tenants (stay/move nesting).
+
         Args:
             utilities: (num_shoppers, num_landlords + 1) utility matrix
             num_shoppers: number of active shoppers
+            shoppers: (num_shoppers, 6) tenant data (needed for nested logit)
 
         Returns:
             (num_shoppers,) array of chosen landlord IDs (-1 = homeless/outside option)
         """
+        if self._nested_logit and shoppers is not None:
+            return self._nested_logit_choice(utilities, num_shoppers, shoppers)
+
         # Numerically stable softmax
         utilities_scaled = utilities / self._logit_temperature
         max_util = np.max(utilities_scaled, axis=1, keepdims=True)
@@ -464,6 +475,127 @@ class PhysicsEngine:
 
         # Remap outside option (column num_landlords) to homeless marker (-1)
         choices[choices == self.num_landlords] = -1
+
+        return choices
+
+    def _nested_logit_choice(
+        self,
+        utilities: NDArray[np.float32],
+        num_shoppers: int,
+        shoppers: NDArray[np.float32],
+    ) -> NDArray[np.int32]:
+        """
+        Two-level nested logit: stay nest (renewal) vs move nest (all alternatives + exit).
+
+        Housed tenants first decide stay/move at the nest level, then conditional
+        on moving, choose among landlords + outside option. Homeless tenants use
+        flat logit over all options (no stay nest).
+
+        The dissimilarity parameter σ (nest_dissimilarity) controls within-nest
+        correlation: lower σ = alternatives in the move nest are more correlated
+        with each other than with the stay option, producing steeper renewal curves.
+        At σ=1 this collapses to the flat logit.
+        """
+        tau = self._logit_temperature
+        sigma = self._nest_dissimilarity
+        L = self.num_landlords
+
+        current_ll = shoppers[:, LANDLORD_ID].astype(np.int32)
+        housed_mask = current_ll >= 0
+        choices = np.zeros(num_shoppers, dtype=np.int32)
+
+        # ==============================================================
+        # HOMELESS TENANTS: flat logit over all L+1 options
+        # ==============================================================
+        homeless_idx = np.where(~housed_mask)[0]
+        if len(homeless_idx) > 0:
+            h_util = utilities[homeless_idx]
+            scaled = h_util / tau
+            max_u = np.max(scaled, axis=1, keepdims=True)
+            max_u = np.where(np.isneginf(max_u), 0, max_u)
+            exp_u = np.exp(scaled - max_u)
+            exp_u = np.where(np.isinf(scaled), 0, exp_u)
+            denom = np.sum(exp_u, axis=1, keepdims=True)
+            denom = np.where(denom == 0, 1, denom)
+            probs = exp_u / denom
+
+            n_h = len(homeless_idx)
+            cumprobs = np.cumsum(probs, axis=1)
+            cumprobs[:, -1] = 1.0
+            rand_vals = self.rng.uniform(0, 1, n_h).astype(np.float32)
+            n_opts = cumprobs.shape[1]
+            offsets = np.arange(n_h, dtype=np.float32)
+            flat_cum = (cumprobs + offsets[:, np.newaxis]).ravel()
+            h_choices = (np.searchsorted(flat_cum, rand_vals + offsets)
+                         - offsets.astype(np.int32) * n_opts).astype(np.int32)
+            h_choices[h_choices == L] = -1
+            choices[homeless_idx] = h_choices
+
+        # ==============================================================
+        # HOUSED TENANTS: nested stay/move logit
+        # ==============================================================
+        housed_idx = np.where(housed_mask)[0]
+        if len(housed_idx) > 0:
+            h_util = utilities[housed_idx]          # (N_h, L+1)
+            h_ll = current_ll[housed_idx]           # (N_h,)
+            N_h = len(housed_idx)
+            arange_h = np.arange(N_h)
+
+            # --- Stay utility (the renewal column, already overwritten by _compute_utilities) ---
+            V_stay = h_util[arange_h, h_ll]         # (N_h,)
+
+            # --- Move-nest utilities: exclude current landlord (it's the renewal) ---
+            move_util = h_util.copy()
+            move_util[arange_h, h_ll] = -np.inf
+
+            # --- Inclusive value of move nest: IV = σ · logsumexp(V_j / σ) ---
+            move_scaled = move_util / sigma
+            max_m = np.max(move_scaled, axis=1, keepdims=True)
+            max_m = np.where(np.isneginf(max_m), 0, max_m)
+            exp_m = np.exp(move_scaled - max_m)
+            exp_m = np.where(np.isinf(move_scaled), 0, exp_m)
+            sum_exp_m = np.sum(exp_m, axis=1)       # (N_h,)
+            sum_exp_m_safe = np.where(sum_exp_m == 0, 1, sum_exp_m)
+            IV_move = sigma * (np.log(sum_exp_m_safe) + max_m.squeeze())
+
+            # Handle all-zero case: if no move alternative is viable, IV_move = -inf
+            IV_move = np.where(sum_exp_m == 0, -np.inf, IV_move)
+
+            # --- Top-level nest choice: P(stay) vs P(move) ---
+            nest_vals = np.stack([V_stay, IV_move], axis=1) / tau  # (N_h, 2)
+            max_n = np.max(nest_vals, axis=1, keepdims=True)
+            max_n = np.where(np.isneginf(max_n), 0, max_n)
+            exp_n = np.exp(nest_vals - max_n)
+            exp_n = np.where(np.isinf(nest_vals), 0, exp_n)
+            sum_n = np.sum(exp_n, axis=1, keepdims=True)
+            sum_n = np.where(sum_n == 0, 1, sum_n)
+            p_stay = (exp_n[:, 0] / sum_n.squeeze())  # (N_h,)
+
+            # Sample nest: vectorized Bernoulli (stay if rand < p_stay)
+            rand_nest = self.rng.uniform(0, 1, N_h).astype(np.float32)
+            chose_move = rand_nest >= p_stay
+
+            # --- Stayers: keep current landlord ---
+            stayer_mask = ~chose_move
+            choices[housed_idx[stayer_mask]] = h_ll[stayer_mask]
+
+            # --- Movers: conditional choice within move nest ---
+            mover_local = np.where(chose_move)[0]
+            if len(mover_local) > 0:
+                # P(j | move) = exp(V_j / σ) / Σ exp(V_k / σ)
+                move_probs = exp_m[mover_local] / sum_exp_m_safe[mover_local, np.newaxis]
+                n_movers = len(mover_local)
+
+                cumprobs = np.cumsum(move_probs, axis=1)
+                cumprobs[:, -1] = 1.0
+                rand_vals = self.rng.uniform(0, 1, n_movers).astype(np.float32)
+                n_opts = cumprobs.shape[1]
+                offsets = np.arange(n_movers, dtype=np.float32)
+                flat_cum = (cumprobs + offsets[:, np.newaxis]).ravel()
+                m_choices = (np.searchsorted(flat_cum, rand_vals + offsets)
+                             - offsets.astype(np.int32) * n_opts).astype(np.int32)
+                m_choices[m_choices == L] = -1
+                choices[housed_idx[mover_local]] = m_choices
 
         return choices
 
@@ -700,35 +832,21 @@ class PhysicsEngine:
         prices: NDArray[np.float32],
     ) -> NDArray[np.float32]:
         """
-        Compute own-price elasticity for each tenant at their current landlord.
+        Compute own-price elasticity for each housed tenant at their current landlord.
 
-        Uses the logit closed-form:
-            ε_i = p_j · (1 - P_ij) · (∂V_ij/∂p_j) / τ
-
-        where ∂V/∂p includes both the base price coefficient and the soft
-        affordability burden derivative.
+        Flat logit:   ε = p · (1 - P_ij) · (∂V/∂p) / τ
+        Nested logit: ε = p · (1 - P_stay) · (∂V/∂p) / τ  (steeper: 2-nest vs L+1 alternatives)
 
         Args:
             prices: (num_landlords,) current prices (used as both street and renewal).
 
         Returns:
             (num_tenants,) float32 array of elasticities. Negative = elastic.
-            NaN for homeless tenants (no current landlord).
+            NaN for homeless tenants.
         """
-        # Compute utilities for ALL tenants as hypothetical shoppers
         utilities = self._compute_utilities(self.tenants, prices, prices)
+        tau = self._logit_temperature
 
-        # Softmax probabilities (same numerics as _logit_choice)
-        scaled = utilities / self._logit_temperature
-        max_u = np.max(scaled, axis=1, keepdims=True)
-        max_u = np.where(np.isneginf(max_u), 0, max_u)
-        exp_u = np.exp(scaled - max_u)
-        exp_u = np.where(np.isinf(scaled), 0, exp_u)
-        denom = np.sum(exp_u, axis=1, keepdims=True)
-        denom = np.where(denom == 0, 1, denom)
-        probs = exp_u / denom  # (num_tenants, num_landlords + 1)
-
-        # Per-tenant quantities
         landlord_ids = self.tenants[:, LANDLORD_ID].astype(np.int32)
         housed = landlord_ids >= 0
         elasticities = np.full(self.num_tenants, np.nan, dtype=np.float32)
@@ -739,25 +857,61 @@ class PhysicsEngine:
         housed_idx = np.where(housed)[0]
         ll_ids = landlord_ids[housed]
         ll_prices = prices[ll_ids]
+        N_h = len(housed_idx)
 
+        # ∂V/∂p: base price coefficient + burden derivative (shared by both paths)
         incomes = self.tenants[housed, INCOME]
         income_scale = incomes / 12000.0
         monthly_income = incomes / 12.0
-
-        # ∂V/∂p: base price coefficient + burden derivative
         beta = self._price_sensitivity
         dv_dp = -beta / income_scale
-
         burden = ll_prices / monthly_income
         excess = np.maximum(burden - self._soft_affordability_threshold, 0.0)
         dv_dp -= 2.0 * self._burden_steepness * excess / monthly_income
 
-        # P(current landlord | tenant)
-        p_ij = probs[housed_idx, ll_ids]
+        if not self._nested_logit:
+            # --- Flat logit: P_ij over all L+1 alternatives ---
+            scaled = utilities / tau
+            max_u = np.max(scaled, axis=1, keepdims=True)
+            max_u = np.where(np.isneginf(max_u), 0, max_u)
+            exp_u = np.exp(scaled - max_u)
+            exp_u = np.where(np.isinf(scaled), 0, exp_u)
+            denom = np.sum(exp_u, axis=1, keepdims=True)
+            denom = np.where(denom == 0, 1, denom)
+            probs = exp_u / denom
+            p_current = probs[housed_idx, ll_ids]
+        else:
+            # --- Nested logit: P_stay from 2-nest model ---
+            sigma = self._nest_dissimilarity
+            h_util = utilities[housed_idx]
+            arange_h = np.arange(N_h)
 
-        # ε = p · (1 - P_ij) · (∂V/∂p) / τ   (negative)
+            V_stay = h_util[arange_h, ll_ids]
+
+            move_util = h_util.copy()
+            move_util[arange_h, ll_ids] = -np.inf
+
+            move_scaled = move_util / sigma
+            max_m = np.max(move_scaled, axis=1, keepdims=True)
+            max_m = np.where(np.isneginf(max_m), 0, max_m)
+            exp_m = np.exp(move_scaled - max_m)
+            exp_m = np.where(np.isinf(move_scaled), 0, exp_m)
+            sum_exp_m = np.sum(exp_m, axis=1)
+            sum_exp_m_safe = np.where(sum_exp_m == 0, 1, sum_exp_m)
+            IV_move = sigma * (np.log(sum_exp_m_safe) + max_m.squeeze())
+            IV_move = np.where(sum_exp_m == 0, -np.inf, IV_move)
+
+            nest_vals = np.stack([V_stay, IV_move], axis=1) / tau
+            max_n = np.max(nest_vals, axis=1, keepdims=True)
+            max_n = np.where(np.isneginf(max_n), 0, max_n)
+            exp_n = np.exp(nest_vals - max_n)
+            exp_n = np.where(np.isinf(nest_vals), 0, exp_n)
+            sum_n = np.sum(exp_n, axis=1, keepdims=True)
+            sum_n = np.where(sum_n == 0, 1, sum_n)
+            p_current = exp_n[:, 0] / sum_n.squeeze()  # P(stay)
+
         elasticities[housed] = (
-            ll_prices * (1.0 - p_ij) * dv_dp / self._logit_temperature
+            ll_prices * (1.0 - p_current) * dv_dp / tau
         ).astype(np.float32)
 
         return elasticities

@@ -45,9 +45,9 @@ CONFIG = {
 
     # ── Tenant Decision Model (McFadden conditional logit) ──
     "price_sensitivity": 0.05,        # β on price/income; lower = more price-inelastic tenants
-    "outside_option_quality": -2.0,   # utility of homelessness (negative = strongly avoided)
+    "outside_option_quality": -6.0,   # utility of homelessness (negative = strongly avoided)
     "outside_option_cost": 800.0,     # monthly $ cost of the outside option (shelters, etc.)
-    "incumbency_bonus": 0.3,          # extra utility for renewing at current landlord (status quo bias)
+    "incumbency_bonus": 2.0,          # extra utility for renewing at current landlord (status quo bias)
     "soft_affordability_threshold": 0.30,  # rent-to-income ratio where quadratic penalty kicks in
     "burden_steepness": 50.0,         # quadratic penalty coefficient above soft threshold
     "brand_pref_weight": 0.5,         # weight on tenant brand_pref × landlord quality interaction
@@ -55,6 +55,8 @@ CONFIG = {
     "brand_pref_noise": [0.1, 0.3, 0.5],        # SWEEP: idiosyncratic noise sigma
     "logit_temperature": 1.0,         # scales choice randomness; higher = more random
     "quality_baseline": 5.0,          # base housing quality (vs. outside option)
+    "nested_logit": True,             # nested stay/move logit (steeper renewal curves)
+    "nest_dissimilarity": 0.5,        # σ for move nest (0 < σ ≤ 1; lower = steeper stay/move)
 
     # ── Hub (Algorithmic Pricing Coordinator) ──
     # Set to False to run control-only (no hub training or paired evaluation)

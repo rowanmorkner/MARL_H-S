@@ -30,15 +30,19 @@ class SimulationConfig:
 
     # Tenant decision model (McFadden conditional logit parameters)
     price_sensitivity: float = 0.05     # β coefficient on price/income_scale (lower = more inelastic)
-    outside_option_quality: float = -2.0  # Non-financial utility of homelessness (negative = bad)
+    outside_option_quality: float = -6.0  # Non-financial utility of homelessness (negative = bad)
     outside_option_cost: float = 800.0    # Monthly dollar cost of outside option (shelter, etc.)
-    incumbency_bonus: float = 0.3       # Extra utility for renewing at current landlord (status quo bias)
+    incumbency_bonus: float = 2.0       # Extra utility for renewing at current landlord (status quo bias)
     soft_affordability_threshold: float = 0.30  # Burden ratio where quadratic penalty starts
     burden_steepness: float = 50.0      # Quadratic penalty coefficient above soft threshold
     brand_pref_weight: float = 0.5      # Weight on brand_pref * landlord_quality interaction
     brand_pref_income_corr: float = 0.5  # Strength of income → quality sensitivity link
     brand_pref_noise: float = 0.3        # Residual idiosyncratic noise sigma
     commute_weight: float = 2.0          # Disutility of max commute distance (location differentiation)
+
+    # Nested logit (stay/move nesting for steeper renewal curves)
+    nested_logit: bool = False           # Use nested stay/move logit (True) or flat logit (False)
+    nest_dissimilarity: float = 0.5      # σ_move: move-nest correlation (0 < σ ≤ 1; 1 = flat logit)
 
     # Supply structure
     excess_supply_ratio: float = 0.07   # Total units = tenants * (1 + ratio); US avg vacancy ~6.9%
