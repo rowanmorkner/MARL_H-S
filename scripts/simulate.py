@@ -24,23 +24,24 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 CONFIG = {
     # ── Market Structure ──
-    "num_landlords": [10,20],    # N competing landlord agents
+    "num_landlords": 20,              # N competing landlord agents
     "num_tenants": 1000,              # total tenant population
     "num_steps": 120,                 # episode length in months (120 = 10 years)
-    "seed": 42,                       # RNG seed for reproducibility
+    "seed": [42, 45],                   # two seeds for consistency check
 
     # ── Economics ──
+    "city": "Sacramento, CA",             # real income distribution from Census ACS (empty string = synthetic)
     "price_floor": 10.0,             # min rent landlords can charge ($/mo)
     "price_ceiling": 10_000.0,        # max rent landlords can charge ($/mo)
-    "initial_rent": [500, 1000, 1500, 2000],  # list to sweep rent levels
+    "initial_rent": 1000.0,           # list to sweep rent levels
     "initial_rent_spread": 0.50,      # ±fraction for per-episode rent randomization (0 = deterministic)
-    "initial_price_noise": 0.50,      # ±fraction per-landlord dispersion around episode rent
+    "initial_price_noise": 0.25,      # ±fraction per-landlord dispersion around episode rent
     "marginal_cost": 350.0,           # landlord operating cost per unit ($/mo)
-    "avg_yearly_income": 65_000.0,    # mean tenant income for log-normal distribution
+    "avg_yearly_income": 45_000.0,    # fallback when city is empty
     "moving_cost": 1500.0,            # one-time cost tenants pay to switch landlords ($)
     "affordability_ratio": 0.50,      # hard ceiling: max rent-to-income ratio (monthly)
-    "lease_term_months": 3,          # standard lease duration; tenants can't move until expiry
-    "excess_supply_ratio": 0.02,      # total units = tenants × (1 + ratio); higher = more vacancy
+    "lease_term_months": 12,          # standard lease duration; tenants can't move until expiry
+    "excess_supply_ratio": 0.07,      # total units = tenants × (1 + ratio); higher = more vacancy
 
     # ── Tenant Decision Model (McFadden conditional logit) ──
     "price_sensitivity": 0.05,        # β on price/income; lower = more price-inelastic tenants
@@ -50,6 +51,8 @@ CONFIG = {
     "soft_affordability_threshold": 0.30,  # rent-to-income ratio where quadratic penalty kicks in
     "burden_steepness": 50.0,         # quadratic penalty coefficient above soft threshold
     "brand_pref_weight": 0.5,         # weight on tenant brand_pref × landlord quality interaction
+    "brand_pref_income_corr": [0.2, 0.5, 0.8],  # SWEEP: income → quality sensitivity
+    "brand_pref_noise": [0.1, 0.3, 0.5],        # SWEEP: idiosyncratic noise sigma
     "logit_temperature": 1.0,         # scales choice randomness; higher = more random
     "quality_baseline": 5.0,          # base housing quality (vs. outside option)
 
@@ -70,7 +73,7 @@ CONFIG = {
     "num_adopted": 5,                 # K: number of hub-controlled landlords (partial mode only)
 
     # ── Control Training ──
-    "control_episodes": [5000],  # episodes for independent IPPO training
+    "control_episodes": 1000,         # min needed for convergence
     "control_lr": 3e-4,              # PPO learning rate for control group
     "control_batch_size": 1920,      # PPO mini-batch size for control group
 
@@ -85,7 +88,7 @@ CONFIG = {
     "treatment_batch_size": 960,      # hub PPO mini-batch size (must divide n_steps × hub_num_envs)
 
     # ── Convergence (early stopping for alternating optimization) ──
-    "convergence_window": 4,              # number of epochs to check over
+    "convergence_window": 5,              # number of epochs to check over
     "reward_var_threshold": 0.0001,         # stop if landlord reward variance < this
     "compliance_slope_threshold": 0.001,  # stop if compliance rate slope < this
     "price_cv_threshold": 0.002,           # stop if price coefficient of variation < this
@@ -100,11 +103,11 @@ CONFIG = {
     "hub_num_envs": 64,               # parallel env copies for hub training (hub envs are
                                       # single-agent, so can be much higher than num_envs)
     "hub_device": "cpu",               # "cpu" or "cuda" — GPU only helps with large attention models
-    "zoo_warmstart": True,            # load pretrained weights from models/zoo/
+    "zoo_warmstart": False,            # load pretrained weights from models/zoo/
     "zoo_finetune_ratio": 0.20,       # fine-tune for x% of episodes when warm-starting
 
     # ── Evaluation ──
-    "eval_episodes": 1,               # matched-seed episodes for paired control vs treatment eval
+    "eval_episodes": 10,               # matched-seed episodes for paired control vs treatment eval
     "eval_steps": 240,                # episode length for evaluation runs (months)
 
     # ── Output ──

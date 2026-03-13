@@ -46,6 +46,8 @@ BASE_CONFIG = {
     "soft_affordability_threshold": 0.30,
     "burden_steepness": 50.0,
     "brand_pref_weight": 0.5,
+    "brand_pref_income_corr": 0.5,
+    "brand_pref_noise": 0.3,
     "logit_temperature": 1.0,
     "quality_baseline": 5.0,
     "hub_reward_alpha": 2.0,

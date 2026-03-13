@@ -153,8 +153,9 @@ def _run_episode(
                 hub_rew,
             ))
 
-        # --- Tenant snapshot ---
+        # --- Tenant snapshot (with per-tenant elasticity) ---
         tenants = env._engine.tenants  # (num_tenants, 6)
+        elasticities = env._engine.compute_elasticities(env._prices)
         for tid in range(tenants.shape[0]):
             tenant_rows.append((
                 t, tid,
@@ -164,6 +165,7 @@ def _run_episode(
                 int(tenants[tid, 3]),    # lease_timer
                 float(tenants[tid, 4]),  # brand_pref
                 float(tenants[tid, 5]),  # commute_cost
+                float(elasticities[tid]),  # own-price elasticity
             ))
 
         # --- Check termination ---

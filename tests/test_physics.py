@@ -63,11 +63,32 @@ class TestTenantInitialization:
         unique_timers = np.unique(timers.astype(np.int32))
         assert len(unique_timers) == _DEFAULT_LEASE_TERM
 
-    def test_brand_pref_distribution(self):
+    def test_brand_pref_non_negative(self):
+        """Brand preferences are always >= 0 (softplus output)."""
         engine = _engine(num_tenants=10000, num_landlords=5)
         prefs = engine.tenants[:, BRAND_PREF]
-        assert abs(np.mean(prefs)) < 0.1
-        assert abs(np.std(prefs) - 1.0) < 0.1
+        assert np.all(prefs >= 0)
+
+    def test_brand_pref_income_correlated(self):
+        """Higher-income tenants have higher mean brand_pref."""
+        engine = _engine(num_tenants=10000, num_landlords=5)
+        incomes = engine.tenants[:, INCOME]
+        prefs = engine.tenants[:, BRAND_PREF]
+        median_income = np.median(incomes)
+        high_income_prefs = prefs[incomes > median_income]
+        low_income_prefs = prefs[incomes <= median_income]
+        assert np.mean(high_income_prefs) > np.mean(low_income_prefs)
+
+    def test_brand_pref_no_income_corr(self):
+        """With income_corr=0, brand_pref is uncorrelated with income but still non-negative."""
+        engine = _engine(num_tenants=10000, num_landlords=5,
+                         brand_pref_income_corr=0.0)
+        prefs = engine.tenants[:, BRAND_PREF]
+        incomes = engine.tenants[:, INCOME]
+        assert np.all(prefs >= 0)
+        # Correlation should be near zero
+        corr = np.corrcoef(incomes, prefs)[0, 1]
+        assert abs(corr) < 0.1
 
     def test_commute_cost_range(self):
         engine = _engine(num_tenants=1000, num_landlords=5)

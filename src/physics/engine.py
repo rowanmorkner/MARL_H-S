@@ -51,7 +51,10 @@ class PhysicsEngine:
         # Tenant decision model parameters (McFadden logit extensions)
         '_price_sensitivity', '_outside_option_quality', '_outside_option_cost',
         '_incumbency_bonus', '_soft_affordability_threshold', '_burden_steepness',
-        '_brand_pref_weight', '_landlord_qualities',
+        '_brand_pref_weight', '_brand_pref_income_corr', '_brand_pref_noise',
+        '_commute_weight', '_landlord_qualities', '_landlord_locations',
+        # Census-based income initialization
+        '_city',
     )
 
     def __init__(self, config: SimulationConfig):
@@ -82,10 +85,17 @@ class PhysicsEngine:
         self._soft_affordability_threshold = config.soft_affordability_threshold
         self._burden_steepness = config.burden_steepness
         self._brand_pref_weight = config.brand_pref_weight
+        self._brand_pref_income_corr = config.brand_pref_income_corr
+        self._brand_pref_noise = config.brand_pref_noise
+        self._commute_weight = config.commute_weight
+        self._city = config.city
 
-        # Per-landlord quality draws (re-drawn each episode for domain randomization)
+        # Per-landlord draws (re-drawn each episode for domain randomization)
         self._landlord_qualities = self.rng.uniform(
             -1, 1, self.num_landlords
+        ).astype(np.float32)
+        self._landlord_locations = self.rng.uniform(
+            0, 1, self.num_landlords
         ).astype(np.float32)
 
         # Initialize tenant matrix
@@ -110,10 +120,14 @@ class PhysicsEngine:
         """
         tenants = np.zeros((self.num_tenants, NUM_TENANT_COLS), dtype=np.float32)
 
-        # Column 0: Income (log-normal, targeting configured mean)
-        tenants[:, INCOME] = self.rng.lognormal(
-            self._income_log_mean, self._income_log_sigma, self.num_tenants
-        ).astype(np.float32)
+        # Column 0: Income
+        if self._city:
+            from ..census import get_city_incomes
+            tenants[:, INCOME] = get_city_incomes(self._city, self.num_tenants, self.rng)
+        else:
+            tenants[:, INCOME] = self.rng.lognormal(
+                self._income_log_mean, self._income_log_sigma, self.num_tenants
+            ).astype(np.float32)
 
         # Column 2: Landlord ID — capacity-aware random assignment
         # Shuffle tenant indices, then fill landlords up to capacity in order
@@ -153,12 +167,24 @@ class PhysicsEngine:
         ).astype(np.float32)
         tenants[~housed, LEASE_TIMER] = 1
 
-        # Column 4: Brand preference (standard normal)
-        tenants[:, BRAND_PREF] = self.rng.standard_normal(
-            self.num_tenants
+        # Column 4: Brand preference (income-correlated, non-negative via softplus)
+        # Higher-income tenants have stronger quality sensitivity (Bayer et al. 2007)
+        incomes = tenants[:, INCOME]
+        log_incomes = np.log(np.maximum(incomes, 1.0))
+        log_income_mean = np.mean(log_incomes)
+        log_income_std = np.std(log_incomes)
+        log_income_std = max(log_income_std, 1e-6)  # avoid div-by-zero
+        log_income_norm = (log_incomes - log_income_mean) / log_income_std
+        z = (self._brand_pref_income_corr * log_income_norm
+             + self._brand_pref_noise * self.rng.standard_normal(self.num_tenants))
+        # softplus: log(1 + exp(z)), with overflow guard for large z
+        tenants[:, BRAND_PREF] = np.where(
+            z > 20, z, np.log1p(np.exp(z))
         ).astype(np.float32)
 
-        # Column 5: Commute cost (uniform 0-1, represents location preference)
+        # Column 5: Tenant location on [0,1] line segment.
+        # Commute disutility = commute_weight * |tenant_loc - landlord_loc|,
+        # computed per tenant-landlord pair in _compute_utilities().
         tenants[:, COMMUTE_COST] = self.rng.uniform(
             0, 1, self.num_tenants
         ).astype(np.float32)
@@ -281,11 +307,14 @@ class PhysicsEngine:
         incomes = shoppers[:, INCOME]
         current_landlords = shoppers[:, LANDLORD_ID].astype(np.int32)
         brand_prefs = shoppers[:, BRAND_PREF]
-        commute_costs = shoppers[:, COMMUTE_COST]
+        tenant_locs = shoppers[:, COMMUTE_COST]
 
-        # REVIEW(zen): Magic number 12000.0 — extract as INCOME_SCALE_DIVISOR constant.
-        # Income scaling factor (higher income = less price sensitive)
-        income_scale = incomes / 12000.0  # ~5.4 for median $65k income
+        # Income scaling: yearly income / 12 / 1000 = monthly income in $1000s.
+        # This and β (price_sensitivity) are coupled — β is calibrated assuming
+        # prices are divided by this scale, so changing one requires recalibrating
+        # the other. At β=0.05 and median $65k income (scale≈5.4), $1000 rent
+        # produces ~9.2 utils of price disutility, comparable to quality_baseline=5.
+        income_scale = incomes / 12000.0
 
         # Monthly income for burden calculations
         monthly_income = incomes / 12.0
@@ -308,14 +337,21 @@ class PhysicsEngine:
         # =================================================================
         price_disutility = beta * street_prices[np.newaxis, :] / income_scale[:, np.newaxis]
 
-        # Switching cost: amortized financial cost + commute disutility
+        # Switching cost: amortized financial cost of moving (one-time, spread over lease)
         switching_cost = (
             beta * self._switching_cost_base / (self._lease_term_months * income_scale[:, np.newaxis])
-            + commute_costs[:, np.newaxis] * 0.5  # REVIEW(zen): Magic number 0.5 — extract as COMMUTE_DISUTILITY_WEIGHT constant.
+        )
+
+        # Commute disutility: persistent location cost based on distance.
+        # Each tenant and landlord has a location on [0,1]; closer = less disutility.
+        # Creates spatial market segmentation — landlords compete most with
+        # geographic neighbors, not the entire market.
+        commute_disutility = self._commute_weight * np.abs(
+            tenant_locs[:, np.newaxis] - self._landlord_locations[np.newaxis, :]
         )
 
         # Base utility for moving to any landlord
-        utilities[:, :self.num_landlords] = quality - price_disutility - switching_cost
+        utilities[:, :self.num_landlords] = quality - price_disutility - switching_cost - commute_disutility
 
         # =================================================================
         # Soft affordability penalty: quadratic cost-burden above threshold
@@ -346,7 +382,11 @@ class PhysicsEngine:
                 beta * renewal_prices[housed_landlords] / income_scale[housed_mask]
             )
             renewal_quality = quality[housed_range, housed_landlords]
-            renewal_utility = renewal_quality - renewal_price_disutility + self._incumbency_bonus
+            renewal_commute = commute_disutility[housed_range, housed_landlords]
+            renewal_utility = (
+                renewal_quality - renewal_price_disutility + self._incumbency_bonus
+                - renewal_commute
+            )
 
             # Soft burden penalty on renewal price
             renewal_burden = renewal_prices[housed_landlords] / monthly_income[housed_mask]
@@ -645,12 +685,82 @@ class PhysicsEngine:
             self.rng = np.random.default_rng(seed)
         if initial_price is not None:
             self._initial_price = initial_price
-        # Re-draw per-landlord quality for domain randomization across episodes
+        # Re-draw per-landlord attributes for domain randomization across episodes
         self._landlord_qualities = self.rng.uniform(
             -1, 1, self.num_landlords
         ).astype(np.float32)
+        self._landlord_locations = self.rng.uniform(
+            0, 1, self.num_landlords
+        ).astype(np.float32)
         self.tenants = self._initialize_tenants()
         return self.tenants
+
+    def compute_elasticities(
+        self,
+        prices: NDArray[np.float32],
+    ) -> NDArray[np.float32]:
+        """
+        Compute own-price elasticity for each tenant at their current landlord.
+
+        Uses the logit closed-form:
+            ε_i = p_j · (1 - P_ij) · (∂V_ij/∂p_j) / τ
+
+        where ∂V/∂p includes both the base price coefficient and the soft
+        affordability burden derivative.
+
+        Args:
+            prices: (num_landlords,) current prices (used as both street and renewal).
+
+        Returns:
+            (num_tenants,) float32 array of elasticities. Negative = elastic.
+            NaN for homeless tenants (no current landlord).
+        """
+        # Compute utilities for ALL tenants as hypothetical shoppers
+        utilities = self._compute_utilities(self.tenants, prices, prices)
+
+        # Softmax probabilities (same numerics as _logit_choice)
+        scaled = utilities / self._logit_temperature
+        max_u = np.max(scaled, axis=1, keepdims=True)
+        max_u = np.where(np.isneginf(max_u), 0, max_u)
+        exp_u = np.exp(scaled - max_u)
+        exp_u = np.where(np.isinf(scaled), 0, exp_u)
+        denom = np.sum(exp_u, axis=1, keepdims=True)
+        denom = np.where(denom == 0, 1, denom)
+        probs = exp_u / denom  # (num_tenants, num_landlords + 1)
+
+        # Per-tenant quantities
+        landlord_ids = self.tenants[:, LANDLORD_ID].astype(np.int32)
+        housed = landlord_ids >= 0
+        elasticities = np.full(self.num_tenants, np.nan, dtype=np.float32)
+
+        if not np.any(housed):
+            return elasticities
+
+        housed_idx = np.where(housed)[0]
+        ll_ids = landlord_ids[housed]
+        ll_prices = prices[ll_ids]
+
+        incomes = self.tenants[housed, INCOME]
+        income_scale = incomes / 12000.0
+        monthly_income = incomes / 12.0
+
+        # ∂V/∂p: base price coefficient + burden derivative
+        beta = self._price_sensitivity
+        dv_dp = -beta / income_scale
+
+        burden = ll_prices / monthly_income
+        excess = np.maximum(burden - self._soft_affordability_threshold, 0.0)
+        dv_dp -= 2.0 * self._burden_steepness * excess / monthly_income
+
+        # P(current landlord | tenant)
+        p_ij = probs[housed_idx, ll_ids]
+
+        # ε = p · (1 - P_ij) · (∂V/∂p) / τ   (negative)
+        elasticities[housed] = (
+            ll_prices * (1.0 - p_ij) * dv_dp / self._logit_temperature
+        ).astype(np.float32)
+
+        return elasticities
 
     def get_landlord_tenants(self, landlord_id: int) -> NDArray[np.float32]:
         """

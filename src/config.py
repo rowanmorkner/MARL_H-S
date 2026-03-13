@@ -36,6 +36,9 @@ class SimulationConfig:
     soft_affordability_threshold: float = 0.30  # Burden ratio where quadratic penalty starts
     burden_steepness: float = 50.0      # Quadratic penalty coefficient above soft threshold
     brand_pref_weight: float = 0.5      # Weight on brand_pref * landlord_quality interaction
+    brand_pref_income_corr: float = 0.5  # Strength of income → quality sensitivity link
+    brand_pref_noise: float = 0.3        # Residual idiosyncratic noise sigma
+    commute_weight: float = 2.0          # Disutility of max commute distance (location differentiation)
 
     # Supply structure
     excess_supply_ratio: float = 0.07   # Total units = tenants * (1 + ratio); US avg vacancy ~6.9%

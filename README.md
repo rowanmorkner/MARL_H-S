@@ -151,7 +151,22 @@ literature. The table below summarizes the evidence base for each parameter.
 | `incumbency_bonus` | 0.3 | Diamond et al. (2019) found rent control reduced tenant mobility by **20%**, revealing strong status quo preference. Annual lease renewal rates are approximately **54%** (RealPage), and the rent gap between new and continuing tenants is **2.5–5.5%** (BLS), implying landlords price in an incumbency discount. Clark & Lisowski (2017) documented loss aversion as a significant driver of stay/move decisions. | Diamond, McQuade & Qian (2019); Clark & Lisowski (2017); BLS rent data |
 | `soft_affordability_threshold` | 0.30 | Directly mirrors the **HUD cost-burden standard**, originating from the Brooke Amendment (1969, initially 25%) raised to 30% in 1981. Empirically, households above this threshold spend **35% less on food** and **74% less on healthcare** than non-burdened households. | Herbert, Hermann & McCue (Harvard JCHS); HUD; Larrimore & Schuetz (2017) |
 | `burden_steepness` | 50.0 | Calibration parameter; no direct empirical estimate. Produces a ~2.0 util penalty at 50% rent-to-income ratio — large but not prohibitive, consistent with the empirical fact that many low-income tenants pay >50% of income on rent despite significant hardship. | — |
-| `brand_pref_weight` | 0.5 | Hedonic regressions find amenity/quality premiums of **2–15% of rent** (Bayer et al. 2007). The NMHC/Grace Hill 2024 survey (172,703 renters) found willingness to pay **$50–60/mo** for specific amenities. The interaction form `brand_pref * quality` follows Berry, Levinsohn & Pakes (1995) for heterogeneous taste in differentiated products. | Bayer, Ferreira & McMillan (2007); NMHC/Grace Hill (2024) |
+| `brand_pref_weight` | 0.5 | Hedonic regressions find amenity/quality premiums of **2–15% of rent** (Bayer et al. 2007). The NMHC/Grace Hill 2024 survey (172,703 renters) found willingness to pay **$50–60/mo** for specific amenities. The interaction form `brand_pref * quality` follows Berry, Levinsohn & Pakes (1995) for heterogeneous taste in differentiated products. Brand preference is non-negative (via softplus) and income-correlated: `softplus(income_corr * z_log_income + noise)`. | Bayer, Ferreira & McMillan (2007); NMHC/Grace Hill (2024) |
+| `brand_pref_income_corr` | 0.5 | Strength of the income → quality sensitivity link. Higher-income households sort into higher-quality housing (Bayer et al. 2007), producing positive income–quality correlation in hedonic models. At 0.5, a 1-SD increase in log-income raises brand_pref by ~0.5 before softplus. | Bayer, Ferreira & McMillan (2007) |
+| `brand_pref_noise` | 0.3 | Residual idiosyncratic taste variation (sigma of noise term). Captures unobserved preference heterogeneity beyond income effects, consistent with the substantial unexplained variance in hedonic regressions (typical R² of 0.6–0.8). | — |
+
+brand_pref_income_corr = 0.5 — This is the weakest link. The qualitative direction is well-established: Bayer, Ferreira & McMillan (2007) document strong income-based sorting into neighborhood/housing   
+
+quality, and BLP-style discrete choice models (Berry, Levinsohn & Pakes 1995) routinely include income × quality interactions. But the specific coefficient of 0.5 (meaning a 1-SD increase in log-income    
+raises the pre-softplus input by 0.5) isn't derived from a specific empirical estimate. It's a calibration guess.                                                                                              
+                                                                                                                                                                                                               
+brand_pref_noise = 0.3 — Slightly better motivated. At 0.3 noise vs 0.5 signal, income explains ~73% of brand_pref variance (0.5²/(0.5²+0.3²)). Hedonic regressions typically get R² of 0.6–0.8 for housing
+quality preferences, so this ratio is at least in the right neighborhood.
+
+What you could do to pick better values:
+1. Run a sensitivity sweep over brand_pref_income_corr ∈ [0.2, 0.5, 0.8] and brand_pref_noise ∈ [0.1, 0.3, 0.5] to see how much equilibrium outcomes change
+2. Target a specific observable: e.g., calibrate so the income–rent correlation in the simulation matches your Census city data (~0.3–0.5 for most US metros)
+3. Back out from Bayer et al.'s WTP elasticities: their income elasticity of WTP for school quality is ~0.5–0.7, which suggests the income_corr isn't wildly off, but the mapping from their structural model to this reduced-form coefficient isn't clean
 
 ## References
 
@@ -275,6 +290,8 @@ MIT
     "soft_affordability_threshold": 0.30,
     "burden_steepness": 50.0,
     "brand_pref_weight": 0.5,
+    "brand_pref_income_corr": 0.5,
+    "brand_pref_noise": 0.3,
     "logit_temperature": 1.0,
     "quality_baseline": 5.0,
 

@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS runs (
     soft_affordability_threshold REAL,
     burden_steepness       REAL,
     brand_pref_weight      REAL,
+    brand_pref_income_corr REAL,
+    brand_pref_noise       REAL,
     quality_baseline       REAL,
     seed          INTEGER,
     ingested_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -116,7 +118,8 @@ CREATE TABLE IF NOT EXISTS experiment_tenant_snapshot (
     landlord_id   SMALLINT,
     lease_timer   SMALLINT,
     brand_pref    REAL,
-    commute_cost  REAL
+    commute_cost  REAL,
+    elasticity    REAL
 );
 
 CREATE TABLE IF NOT EXISTS summary_stats (
@@ -149,6 +152,10 @@ def init_schema(conn: duckdb.DuckDBPyConnection) -> None:
         statement = statement.strip()
         if statement:
             conn.execute(statement)
+
+    # Migrations for existing databases
+    conn.execute("ALTER TABLE runs ADD COLUMN IF NOT EXISTS brand_pref_income_corr REAL")
+    conn.execute("ALTER TABLE runs ADD COLUMN IF NOT EXISTS brand_pref_noise REAL")
 
     # Sequence for atomic run_id generation (avoids TOCTOU race).
     conn.execute("CREATE SEQUENCE IF NOT EXISTS seq_run_id START 1")
@@ -188,6 +195,8 @@ def config_to_dict(config: SimulationConfig) -> dict:
         "soft_affordability_threshold": config.soft_affordability_threshold,
         "burden_steepness": config.burden_steepness,
         "brand_pref_weight": config.brand_pref_weight,
+        "brand_pref_income_corr": config.brand_pref_income_corr,
+        "brand_pref_noise": config.brand_pref_noise,
         "quality_baseline": config.quality_baseline,
         "seed": config.seed,
     }
@@ -221,8 +230,9 @@ def create_run(
             marginal_cost, moving_cost, affordability_ratio, logit_temperature,
             lease_term, excess_supply, price_sensitivity, outside_option_quality,
             outside_option_cost, incumbency_bonus, soft_affordability_threshold,
-            burden_steepness, brand_pref_weight, quality_baseline, seed
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            burden_steepness, brand_pref_weight, brand_pref_income_corr,
+            brand_pref_noise, quality_baseline, seed
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             run_id, run_name, run_number, agent_type, episodes,
@@ -234,6 +244,7 @@ def create_run(
             params["outside_option_quality"], params["outside_option_cost"],
             params["incumbency_bonus"], params["soft_affordability_threshold"],
             params["burden_steepness"], params["brand_pref_weight"],
+            params["brand_pref_income_corr"], params["brand_pref_noise"],
             params["quality_baseline"], params["seed"],
         ],
     )
@@ -319,7 +330,8 @@ def insert_tenant_snapshot_rows(
     """Batch insert experiment tenant snapshot rows.
 
     Each row: (experiment_id, episode_id, condition, timestep, tenant_id,
-               income, current_rent, landlord_id, lease_timer, brand_pref, commute_cost)
+               income, current_rent, landlord_id, lease_timer, brand_pref,
+               commute_cost, elasticity)
     """
     if not rows:
         return
@@ -328,7 +340,7 @@ def insert_tenant_snapshot_rows(
     columns = [
         "experiment_id", "episode_id", "condition", "timestep", "tenant_id",
         "income", "current_rent", "landlord_id", "lease_timer",
-        "brand_pref", "commute_cost",
+        "brand_pref", "commute_cost", "elasticity",
     ]
     df = pd.DataFrame(rows, columns=columns)
     conn.execute("INSERT INTO experiment_tenant_snapshot SELECT * FROM df")
