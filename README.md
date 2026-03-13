@@ -138,6 +138,21 @@ The explicit outside option replaces a hard affordability cliff with smooth
 downward-sloping demand. Low-income tenants exit at empirically realistic rates
 (~1% for median income, ~40% for severely cost-burdened tenants).
 
+### Empirical Calibration
+
+Default parameter values are informed by the empirical housing economics
+literature. The table below summarizes the evidence base for each parameter.
+
+| Parameter | Default | Empirical Basis | Key Sources |
+|-----------|---------|-----------------|-------------|
+| `price_sensitivity` | 0.05 | Rental demand price elasticity estimates range from **-0.3 to -0.7** (long-run); short-run estimates as low as -0.025. The beta coefficient is model-specific (scaled by `income/12000`), but the implied logit elasticities at equilibrium rents should fall in this range. | Hanushek & Quigley (1980); Mayo (1981); Mense (2025) |
+| `outside_option_quality` | -2.0 | Calibration parameter; no direct estimate. Combined with `outside_option_cost`, produces exit rates consistent with observed homelessness/doubling-up patterns. Mansur et al. (2002) calibrated a multinomial logit housing model with an explicit homelessness option, the closest structural precedent. | Mansur, Quigley, Raphael & Smolensky (2002) |
+| `outside_option_cost` | $800 | Emergency shelter costs range from **$581/mo** (Des Moines) to **$3,530/mo** (Washington DC for families). The $800 value targets the lower end, representing informal alternatives (doubling up, shared housing) rather than formal emergency shelter. | HUD shelter cost data |
+| `incumbency_bonus` | 0.3 | Diamond et al. (2019) found rent control reduced tenant mobility by **20%**, revealing strong status quo preference. Annual lease renewal rates are approximately **54%** (RealPage), and the rent gap between new and continuing tenants is **2.5–5.5%** (BLS), implying landlords price in an incumbency discount. Clark & Lisowski (2017) documented loss aversion as a significant driver of stay/move decisions. | Diamond, McQuade & Qian (2019); Clark & Lisowski (2017); BLS rent data |
+| `soft_affordability_threshold` | 0.30 | Directly mirrors the **HUD cost-burden standard**, originating from the Brooke Amendment (1969, initially 25%) raised to 30% in 1981. Empirically, households above this threshold spend **35% less on food** and **74% less on healthcare** than non-burdened households. | Herbert, Hermann & McCue (Harvard JCHS); HUD; Larrimore & Schuetz (2017) |
+| `burden_steepness` | 50.0 | Calibration parameter; no direct empirical estimate. Produces a ~2.0 util penalty at 50% rent-to-income ratio — large but not prohibitive, consistent with the empirical fact that many low-income tenants pay >50% of income on rent despite significant hardship. | — |
+| `brand_pref_weight` | 0.5 | Hedonic regressions find amenity/quality premiums of **2–15% of rent** (Bayer et al. 2007). The NMHC/Grace Hill 2024 survey (172,703 renters) found willingness to pay **$50–60/mo** for specific amenities. The interaction form `brand_pref * quality` follows Berry, Levinsohn & Pakes (1995) for heterogeneous taste in differentiated products. | Bayer, Ferreira & McMillan (2007); NMHC/Grace Hill (2024) |
+
 ## References
 
 The tenant decision model draws on the following economic literature:
@@ -184,6 +199,51 @@ The tenant decision model draws on the following economic literature:
    considered cost-burdened.
    — Basis for the soft affordability threshold at 30% rent-to-income ratio,
    above which tenants experience progressive disutility.
+
+8. **Hanushek, E. A., & Quigley, J. M.** (1980). What is the price elasticity
+   of housing demand? *Review of Economics and Statistics*, 62(3), 449-454.
+   — Housing Allowance Demand Experiment data yielding short-run rental price
+   elasticities of -0.12 to -0.16 and longer-run estimates of -0.45 to -0.64.
+
+9. **Mayo, S. K.** (1981). Theory and estimation in the economics of housing
+   demand. *Journal of Urban Economics*, 10(1), 95-116.
+   — Survey of housing demand literature finding renter price elasticities
+   typically in the range -0.25 to -0.70.
+
+10. **Mense, A.** (2025). The impact of new housing supply on the distribution
+    of rents. *Journal of Political Economy Macroeconomics*, 3(1).
+    — Short-run rental demand price elasticity of -0.025 using German data,
+    highlighting extreme short-run inelasticity.
+
+11. **Mansur, E. T., Quigley, J. M., Raphael, S., & Smolensky, E.** (2002).
+    Examining policies to reduce homelessness using a general equilibrium model
+    of the housing market. *Journal of Urban Economics*, 52(2), 316-340.
+    — Multinomial logit housing choice model with explicit homelessness option;
+    closest structural precedent for the outside option specification.
+
+12. **Diamond, R., McQuade, T., & Qian, F.** (2019). The effects of rent
+    control expansion on tenants, landlords, and inequality: Evidence from San
+    Francisco. *American Economic Review*, 109(9), 3365-3394.
+    — Rent control reduced tenant mobility by 20%, providing revealed-preference
+    evidence for incumbency value and switching costs.
+
+13. **Herbert, C. E., Hermann, A., & McCue, D.** Measuring housing
+    affordability: Assessing the 30 percent of income standard. Joint Center
+    for Housing Studies, Harvard University.
+    — Critical assessment of the HUD 30% threshold, noting its institutional
+    origins and limitations across household types.
+
+14. **Larrimore, J., & Schuetz, J.** (2017). Assessing the severity of rent
+    burden on low-income families. FEDS Notes, Federal Reserve Board.
+    — Bottom-quintile renters spend over 50% of income on rent with less than
+    $500/month remaining; documents worsening burden since 2000.
+
+15. **Bayer, P., Ferreira, F., & McMillan, R.** (2007). A unified framework
+    for measuring preferences for schools and neighborhoods. *Journal of
+    Political Economy*, 115(4), 588-638.
+    — Estimates willingness to pay for neighborhood quality attributes using
+    ~250,000 Bay Area households; documents considerable preference
+    heterogeneity supporting the brand_pref interaction term.
 
 ## License
 

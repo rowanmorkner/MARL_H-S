@@ -42,10 +42,11 @@ class TestTenantInitialization:
         assert np.all(engine.tenants[:, INCOME] > 0)
 
     def test_income_distribution(self):
-        """Income roughly matches target distribution (~$65k mean)."""
+        """Income roughly matches target distribution (default avg_yearly_income)."""
+        expected = SimulationConfig().avg_yearly_income
         engine = _engine(num_tenants=10000, num_landlords=5)
         mean_income = np.mean(engine.tenants[:, INCOME])
-        assert 58000 < mean_income < 72000
+        assert expected * 0.85 < mean_income < expected * 1.15
 
     def test_landlord_ids_valid(self):
         engine = _engine(num_tenants=1000, num_landlords=5)

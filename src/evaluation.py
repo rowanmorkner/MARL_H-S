@@ -12,7 +12,7 @@ import numpy as np
 from stable_baselines3 import PPO
 
 from src.config import SimulationConfig
-from src.db import get_db, init_schema, insert_panel_rows
+from src.db import get_db, init_schema, insert_panel_rows, insert_tenant_snapshot_rows
 from src.environment.housing_env import HousingMarketEnv
 from src.environment.hub_spoke_env import HubSpokeHousingMarketEnv
 from src.training import create_frozen_hub_policy
@@ -63,9 +63,9 @@ def _run_episode(
     frozen_ippo: PPO | None = None,
     num_adopted: int | None = None,
     seed: int = 0,
-) -> list[tuple]:
+) -> tuple[list[tuple], list[tuple]]:
     """
-    Run one evaluation episode and return panel rows.
+    Run one evaluation episode and return (panel_rows, tenant_rows).
 
     Args:
         mode: "control", "two_level", "direct", or "partial".
@@ -101,6 +101,7 @@ def _run_episode(
         obs, _ = env.reset(seed=seed)
 
     rows: list[tuple] = []
+    tenant_rows: list[tuple] = []
 
     for t in range(config.num_steps):
         # --- Step ---
@@ -152,6 +153,19 @@ def _run_episode(
                 hub_rew,
             ))
 
+        # --- Tenant snapshot ---
+        tenants = env._engine.tenants  # (num_tenants, 6)
+        for tid in range(tenants.shape[0]):
+            tenant_rows.append((
+                t, tid,
+                float(tenants[tid, 0]),  # income
+                float(tenants[tid, 1]),  # current_rent
+                int(tenants[tid, 2]),    # landlord_id
+                int(tenants[tid, 3]),    # lease_timer
+                float(tenants[tid, 4]),  # brand_pref
+                float(tenants[tid, 5]),  # commute_cost
+            ))
+
         # --- Check termination ---
         if is_multi_agent:
             if not env.agents:
@@ -160,7 +174,7 @@ def _run_episode(
             if truncated:
                 break
 
-    return rows
+    return rows, tenant_rows
 
 
 def run_experiment(
@@ -232,6 +246,7 @@ def run_experiment(
     init_schema(conn)
 
     all_rows: list[tuple] = []
+    all_tenant_rows: list[tuple] = []
 
     for ep in range(episodes):
         seed = base_seed + ep
@@ -239,7 +254,9 @@ def run_experiment(
 
         # --- Control ---
         print(f"    Running Control...")
-        control_rows = _run_episode(config, "control", control_model=control_model, seed=seed)
+        control_rows, control_tenant_rows = _run_episode(
+            config, "control", control_model=control_model, seed=seed,
+        )
         for row in control_rows:
             all_rows.append((
                 experiment_id, ep, *row[:2],
@@ -247,12 +264,14 @@ def run_experiment(
                 *row[2:],
                 N, seed,
             ))
+        for row in control_tenant_rows:
+            all_tenant_rows.append((experiment_id, ep, "control", *row))
 
         # --- Treatment (skip in control_only mode) ---
         if not control_only:
             print(f"    Running Treatment ({treatment_mode})...")
             K = num_adopted if num_adopted is not None else N // 2
-            treatment_rows = _run_episode(
+            treatment_rows, treatment_tenant_rows = _run_episode(
                 config, treatment_mode,
                 hub_model=hub_model,
                 landlord_model=landlord_model,
@@ -267,11 +286,17 @@ def run_experiment(
                     *row[2:],
                     N, seed,
                 ))
+            for row in treatment_tenant_rows:
+                all_tenant_rows.append((experiment_id, ep, "treatment", *row))
 
     # Batch insert all rows
     print(f"\n  Inserting {len(all_rows)} panel rows into experiment_panel...")
     insert_panel_rows(conn, all_rows)
+    print(f"  Inserting {len(all_tenant_rows)} tenant snapshot rows...")
+    insert_tenant_snapshot_rows(conn, all_tenant_rows)
     conn.close()
 
-    print(f"  Done. {len(all_rows)} rows written for experiment '{experiment_id}'.")
+    total = len(all_rows) + len(all_tenant_rows)
+    print(f"  Done. {len(all_rows)} panel + {len(all_tenant_rows)} tenant rows "
+          f"written for experiment '{experiment_id}'.")
     return len(all_rows)

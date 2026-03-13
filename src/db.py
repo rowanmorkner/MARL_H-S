@@ -103,6 +103,22 @@ CREATE TABLE IF NOT EXISTS tenant_history (
     commute_cost REAL
 );
 
+-- Experiment tenant snapshots: full tenant state at every timestep during eval.
+-- Joins to experiment_panel on (experiment_id, episode_id, condition, timestep).
+CREATE TABLE IF NOT EXISTS experiment_tenant_snapshot (
+    experiment_id TEXT,
+    episode_id    INTEGER,
+    condition     TEXT,
+    timestep      INTEGER,
+    tenant_id     INTEGER,
+    income        REAL,
+    current_rent  REAL,
+    landlord_id   SMALLINT,
+    lease_timer   SMALLINT,
+    brand_pref    REAL,
+    commute_cost  REAL
+);
+
 CREATE TABLE IF NOT EXISTS summary_stats (
     run_id                INTEGER PRIMARY KEY REFERENCES runs(run_id),
     mean_markup           REAL,
@@ -294,6 +310,28 @@ def insert_panel_rows(
     ]
     df = pd.DataFrame(rows, columns=columns)
     conn.execute("INSERT INTO experiment_panel SELECT * FROM df")
+
+
+def insert_tenant_snapshot_rows(
+    conn: duckdb.DuckDBPyConnection,
+    rows: list[tuple],
+) -> None:
+    """Batch insert experiment tenant snapshot rows.
+
+    Each row: (experiment_id, episode_id, condition, timestep, tenant_id,
+               income, current_rent, landlord_id, lease_timer, brand_pref, commute_cost)
+    """
+    if not rows:
+        return
+    import pandas as pd
+
+    columns = [
+        "experiment_id", "episode_id", "condition", "timestep", "tenant_id",
+        "income", "current_rent", "landlord_id", "lease_timer",
+        "brand_pref", "commute_cost",
+    ]
+    df = pd.DataFrame(rows, columns=columns)
+    conn.execute("INSERT INTO experiment_tenant_snapshot SELECT * FROM df")
 
 
 def insert_summary_stats(

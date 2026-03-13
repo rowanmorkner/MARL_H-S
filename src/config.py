@@ -21,7 +21,7 @@ class SimulationConfig:
     num_steps: int = 120  # Months of simulation
 
     # Economic parameters
-    avg_yearly_income: float = 65_000.0
+    avg_yearly_income: float = 45_000.0
     initial_rent: float = 1_000.0
     marginal_cost: float = 350.0        # Landlord cost per unit per month
     moving_cost: float = 1_500.0        # Base switching cost in dollars
@@ -38,7 +38,7 @@ class SimulationConfig:
     brand_pref_weight: float = 0.5      # Weight on brand_pref * landlord_quality interaction
 
     # Supply structure
-    excess_supply_ratio: float = 0.05   # Total units = tenants * (1 + ratio)
+    excess_supply_ratio: float = 0.07   # Total units = tenants * (1 + ratio); US avg vacancy ~6.9%
 
     # Agent behavior
     target_vacancy_rate: float = 0.07   # OccupancyRuleAgent target
@@ -46,7 +46,7 @@ class SimulationConfig:
     quality_baseline: float = 5.0       # Base quality of stable housing vs homelessness
 
     # Agent configuration
-    agent_type: str = "OccupancyRuleAgent"  # "OccupancyRuleAgent", "RLAgent", "RandomAgent"
+    agent_type: str = "RLAgent"  # "OccupancyRuleAgent", "RLAgent", "RandomAgent"
     rl_model_path: str = ""                 # Path to trained SB3 model (.zip)
 
     # Hub-and-Spoke parameters
@@ -64,6 +64,12 @@ class SimulationConfig:
     # Price initialization
     initial_price_noise: float = 0.10  # ±fraction around initial_rent on reset (per-landlord dispersion)
     initial_rent_spread: float = 0.50  # ±fraction for per-episode rent randomization (domain randomization)
+
+    # Census-based income initialization
+    # "City, ST" format (e.g. "Austin, TX"). When set, tenant incomes are
+    # sampled from the city's real ACS income distribution instead of the
+    # synthetic log-normal (avg_yearly_income is ignored).
+    city: str = ""
 
     # Reproducibility
     seed: int = 42
