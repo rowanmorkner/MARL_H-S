@@ -211,6 +211,10 @@ class HubSpokeHousingMarketEnv(HousingEnvCore, ParallelEnv):
 
   # ---- Internal helpers ----
 
+  def set_frozen_hub_policy(self, policy) -> None:
+    """Hot-swap the frozen hub policy without recreating the env."""
+    self._hub_policy = policy
+
   def _get_observation(self, agent_idx: int) -> NDArray[np.float32]:
     """
     Build the normalized observation vector for one landlord.
