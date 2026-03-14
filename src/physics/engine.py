@@ -55,7 +55,7 @@ class PhysicsEngine:
         '_commute_weight', '_nested_logit', '_nest_dissimilarity',
         '_landlord_qualities', '_landlord_locations',
         # Census-based income initialization
-        '_city',
+        '_city', '_census_filter',
     )
 
     def __init__(self, config: SimulationConfig):
@@ -92,6 +92,7 @@ class PhysicsEngine:
         self._nested_logit = config.nested_logit
         self._nest_dissimilarity = config.nest_dissimilarity
         self._city = config.city
+        self._census_filter = config.census_filter
 
         # Per-landlord draws (re-drawn each episode for domain randomization)
         self._landlord_qualities = self.rng.uniform(
@@ -126,7 +127,10 @@ class PhysicsEngine:
         # Column 0: Income
         if self._city:
             from ..census import get_city_incomes
-            tenants[:, INCOME] = get_city_incomes(self._city, self.num_tenants, self.rng)
+            tenants[:, INCOME] = get_city_incomes(
+                self._city, self.num_tenants, self.rng,
+                census_filter=self._census_filter,
+            )
         else:
             tenants[:, INCOME] = self.rng.lognormal(
                 self._income_log_mean, self._income_log_sigma, self.num_tenants
@@ -170,8 +174,9 @@ class PhysicsEngine:
         ).astype(np.float32)
         tenants[~housed, LEASE_TIMER] = 1
 
-        # Column 4: Brand preference (income-correlated, non-negative via softplus)
-        # Higher-income tenants have stronger quality sensitivity (Bayer et al. 2007)
+        # Column 4: Brand preference (signed; magnitude income-correlated via softplus)
+        # Sign = horizontal taste direction (Hotelling-style differentiation)
+        # Magnitude = preference intensity (income-correlated, Bayer et al. 2007)
         incomes = tenants[:, INCOME]
         log_incomes = np.log(np.maximum(incomes, 1.0))
         log_income_mean = np.mean(log_incomes)
@@ -180,10 +185,10 @@ class PhysicsEngine:
         log_income_norm = (log_incomes - log_income_mean) / log_income_std
         z = (self._brand_pref_income_corr * log_income_norm
              + self._brand_pref_noise * self.rng.standard_normal(self.num_tenants))
-        # softplus: log(1 + exp(z)), with overflow guard for large z
-        tenants[:, BRAND_PREF] = np.where(
-            z > 20, z, np.log1p(np.exp(z))
-        ).astype(np.float32)
+        # softplus magnitude: log(1 + exp(z)), with overflow guard for large z
+        magnitude = np.where(z > 20, z, np.log1p(np.exp(z)))
+        direction = self.rng.choice([-1.0, 1.0], size=self.num_tenants)
+        tenants[:, BRAND_PREF] = (direction * magnitude).astype(np.float32)
 
         # Column 5: Tenant location on [0,1] line segment.
         # Commute disutility = commute_weight * |tenant_loc - landlord_loc|,
@@ -317,10 +322,10 @@ class PhysicsEngine:
         # prices are divided by this scale, so changing one requires recalibrating
         # the other. At β=0.05 and median $65k income (scale≈5.4), $1000 rent
         # produces ~9.2 utils of price disutility, comparable to quality_baseline=5.
-        income_scale = incomes / 12000.0
+        income_scale = np.maximum(incomes / 12000.0, 1e-9)
 
         # Monthly income for burden calculations
-        monthly_income = incomes / 12.0
+        monthly_income = np.maximum(incomes / 12.0, 1e-6)
 
         # =================================================================
         # Quality: baseline + brand preference × landlord quality interaction
@@ -861,8 +866,8 @@ class PhysicsEngine:
 
         # ∂V/∂p: base price coefficient + burden derivative (shared by both paths)
         incomes = self.tenants[housed, INCOME]
-        income_scale = incomes / 12000.0
-        monthly_income = incomes / 12.0
+        income_scale = np.maximum(incomes / 12000.0, 1e-9)
+        monthly_income = np.maximum(incomes / 12.0, 1e-6)
         beta = self._price_sensitivity
         dv_dp = -beta / income_scale
         burden = ll_prices / monthly_income

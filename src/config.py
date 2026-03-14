@@ -77,6 +77,7 @@ class SimulationConfig:
     # sampled from the city's real ACS income distribution instead of the
     # synthetic log-normal (avg_yearly_income is ignored).
     city: str = ""
+    census_filter: str = "working_age"  # "working_age" | "labor_force" | "all"
 
     # Reproducibility
     seed: int = 42

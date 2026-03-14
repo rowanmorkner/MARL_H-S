@@ -25,12 +25,13 @@ if str(_PROJECT_ROOT) not in sys.path:
 CONFIG = {
     # ── Market Structure ──
     "num_landlords": 20,              # N competing landlord agents
-    "num_tenants": 1000,              # total tenant population
+    "num_tenants": 5000,              # total tenant population
     "num_steps": 120,                 # episode length in months (120 = 10 years)
-    "seed": [42, 45],                   # two seeds for consistency check
+    "seed": 42,                   # two seeds for consistency check
 
     # ── Economics ──
     "city": "Sacramento, CA",             # real income distribution from Census ACS (empty string = synthetic)
+    "census_filter": "all",       # "working_age" | "labor_force" | "all"
     "price_floor": 10.0,             # min rent landlords can charge ($/mo)
     "price_ceiling": 10_000.0,        # max rent landlords can charge ($/mo)
     "initial_rent": 1000.0,           # list to sweep rent levels
@@ -41,21 +42,21 @@ CONFIG = {
     "moving_cost": 1500.0,            # one-time cost tenants pay to switch landlords ($)
     "affordability_ratio": 0.50,      # hard ceiling: max rent-to-income ratio (monthly)
     "lease_term_months": 12,          # standard lease duration; tenants can't move until expiry
-    "excess_supply_ratio": 0.07,      # total units = tenants × (1 + ratio); higher = more vacancy
+    "excess_supply_ratio": 0.02,      # total units = tenants × (1 + ratio); higher = more vacancy
 
     # ── Tenant Decision Model (McFadden conditional logit) ──
-    "price_sensitivity": 0.05,        # β on price/income; lower = more price-inelastic tenants
+    "price_sensitivity": 0.02,        # β on price/income; lower = more price-inelastic tenants
     "outside_option_quality": -6.0,   # utility of homelessness (negative = strongly avoided)
     "outside_option_cost": 800.0,     # monthly $ cost of the outside option (shelters, etc.)
     "incumbency_bonus": 2.0,          # extra utility for renewing at current landlord (status quo bias)
     "soft_affordability_threshold": 0.30,  # rent-to-income ratio where quadratic penalty kicks in
     "burden_steepness": 50.0,         # quadratic penalty coefficient above soft threshold
     "brand_pref_weight": 0.5,         # weight on tenant brand_pref × landlord quality interaction
-    "brand_pref_income_corr": [0.2, 0.5, 0.8],  # SWEEP: income → quality sensitivity
-    "brand_pref_noise": [0.1, 0.3, 0.5],        # SWEEP: idiosyncratic noise sigma
+    "brand_pref_income_corr": 0.5,  # SWEEP: income → quality sensitivity
+    "brand_pref_noise": 0.3,        # SWEEP: idiosyncratic noise sigma
     "logit_temperature": 1.0,         # scales choice randomness; higher = more random
     "quality_baseline": 5.0,          # base housing quality (vs. outside option)
-    "nested_logit": True,             # nested stay/move logit (steeper renewal curves)
+    "nested_logit": [True, False],    # nested stay/move logit (steeper renewal curves)
     "nest_dissimilarity": 0.5,        # σ for move nest (0 < σ ≤ 1; lower = steeper stay/move)
 
     # ── Hub (Algorithmic Pricing Coordinator) ──

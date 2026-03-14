@@ -41,6 +41,7 @@ CONFIG = {
     # Leave as None to use whatever the model was trained with.
     "initial_rent": [500, 1000, 1500, 2000, 3000],  # list to sweep rent levels
     "initial_rent_spread": 0.0,       # 0 = deterministic rent (good for eval); >0 = randomize
+    "census_filter": "working_age",   # PUMS filter: "working_age" | "labor_force" | "all"
     "num_tenants": None,
     "price_sensitivity": None,
     "outside_option_quality": None,

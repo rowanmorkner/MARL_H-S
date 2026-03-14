@@ -2,15 +2,21 @@
 Census income data pipeline.
 
 Fetches real *renter* household income distributions from the U.S. Census
-Bureau's American Community Survey (ACS) 5-Year estimates and samples
-individual incomes for tenant initialization.
+Bureau's American Community Survey (ACS) 5-Year estimates.
 
-Data source: ACS table B25118 (Tenure by Household Income — renter-occupied)
+Primary source: ACS PUMS (Public Use Microdata Sample) — individual household
+records with income, age, employment status, and survey weights. Provides
+exact income values and demographic filtering (no bracket interpolation).
+
+Fallback source: ACS table B25118 (Tenure by Household Income — renter-occupied)
+Used when PUMS data is unavailable for a city (no PUMA mapping).
+
 API docs: https://www.census.gov/data/developers/data-sets/acs-5year.html
 
 Usage:
     from src.census import get_city_incomes
-    incomes = get_city_incomes("Austin, TX", n=5000, rng=np.random.default_rng(42))
+    incomes = get_city_incomes("Sacramento, CA", n=5000, rng=np.random.default_rng(42))
+    incomes = get_city_incomes("Sacramento, CA", n=5000, rng=rng, census_filter="labor_force")
 """
 
 from __future__ import annotations
@@ -34,6 +40,7 @@ _CACHE_DB_PATH = _PROJECT_ROOT / "data" / "census_income.duckdb"
 # ACS 5-Year dataset year
 _ACS_YEAR = 2022
 _ACS_BASE_URL = f"https://api.census.gov/data/{_ACS_YEAR}/acs/acs5"
+_PUMS_BASE_URL = f"https://api.census.gov/data/{_ACS_YEAR}/acs/acs5/pums"
 
 # Table B25118: Tenure by Household Income in the Past 12 Months
 # Variables 015–025 are the 11 *renter-occupied* income brackets.
@@ -72,8 +79,43 @@ _STATE_FIPS = {
     "WI": "55", "WY": "56",
 }
 
-# In-memory cache so DuckDB is only hit once per process.
+# ---------------------------------------------------------------------------
+# PUMS: City → County PUMA codes (2020 vintage)
+# ---------------------------------------------------------------------------
+
+# Maps city keys to (state_fips, [puma_codes]).
+# Sacramento County PUMAs from 2020 Census PUMA delineation files.
+_CITY_COUNTY_PUMAS: dict[str, tuple[str, list[str]]] = {
+    "sacramento_ca": ("06", [
+        "07301", "07302", "07303", "07304", "07305", "07306",
+        "07307", "07308", "07309", "07310", "07311", "07312",
+    ]),
+    "austin_tx": ("48", [
+        "05301", "05302", "05303", "05304", "05305", "05306",
+        "05307", "05308", "05309", "05310", "05311",
+    ]),
+    "denver_co": ("08", [
+        "00801", "00802", "00803", "00804", "00805",
+    ]),
+    "seattle_wa": ("53", [
+        "11601", "11602", "11603", "11604", "11605", "11606",
+    ]),
+    "portland_or": ("41", [
+        "01301", "01302", "01303", "01304", "01305",
+    ]),
+    "phoenix_az": ("04", [
+        "00101", "00102", "00103", "00104", "00105", "00106",
+        "00107", "00108", "00109", "00110", "00111", "00112",
+        "00113", "00114", "00115", "00116", "00117", "00118",
+    ]),
+    "minneapolis_mn": ("27", [
+        "01001", "01002", "01003", "01004", "01005",
+    ]),
+}
+
+# In-memory caches so DuckDB is only hit once per process.
 _mem_cache: dict[str, NDArray[np.int64]] = {}
+_pums_mem_cache: dict[str, dict[str, NDArray]] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -90,6 +132,15 @@ CREATE TABLE IF NOT EXISTS income_distributions (
     bracket_counts TEXT,
     acs_year       INTEGER,
     fetched_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS pums_records (
+    city_key TEXT,
+    hincp    REAL,
+    agep     INTEGER,
+    esr      INTEGER,
+    wgtp     INTEGER,
+    acs_year INTEGER,
+    fetched_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 """
 
@@ -141,6 +192,57 @@ def _cache_store(
             [city_key, city_name, state, state_fips, place_fips,
              json.dumps(counts.tolist()), _ACS_YEAR],
         )
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# PUMS DuckDB cache
+# ---------------------------------------------------------------------------
+
+def _pums_cache_lookup(city_key: str) -> dict[str, NDArray] | None:
+    if not _CACHE_DB_PATH.exists():
+        return None
+    try:
+        conn = duckdb.connect(str(_CACHE_DB_PATH), read_only=True)
+    except duckdb.IOException:
+        return None
+    try:
+        rows = conn.execute(
+            "SELECT hincp, agep, esr, wgtp FROM pums_records WHERE city_key = ?",
+            [city_key],
+        ).fetchall()
+        if not rows:
+            return None
+        logger.info("PUMS cache hit for '%s' (%d records)", city_key, len(rows))
+        arr = np.array(rows)
+        return {
+            "hincp": arr[:, 0].astype(np.float32),
+            "agep": arr[:, 1].astype(np.int32),
+            "esr": arr[:, 2].astype(np.int32),
+            "wgtp": arr[:, 3].astype(np.int32),
+        }
+    except duckdb.CatalogException:
+        return None
+    finally:
+        conn.close()
+
+
+def _pums_cache_store(city_key: str, records: dict[str, NDArray]) -> None:
+    conn = _get_cache_db()
+    try:
+        n = len(records["hincp"])
+        for i in range(n):
+            conn.execute(
+                """INSERT INTO pums_records (city_key, hincp, agep, esr, wgtp, acs_year)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                [city_key,
+                 float(records["hincp"][i]),
+                 int(records["agep"][i]),
+                 int(records["esr"][i]),
+                 int(records["wgtp"][i]),
+                 _ACS_YEAR],
+            )
     finally:
         conn.close()
 
@@ -243,7 +345,134 @@ def _fetch_income_distribution(
 
 
 # ---------------------------------------------------------------------------
-# Sampling
+# PUMS fetch
+# ---------------------------------------------------------------------------
+
+def _fetch_pums_records(
+    state_fips: str, puma_codes: list[str],
+) -> dict[str, NDArray]:
+    """Fetch PUMS microdata for renter householders in given PUMAs.
+
+    Queries ACS 5-Year PUMS API for individual household records, filtering
+    to householders (SPORDER=1) who rent (TEN=3).
+
+    Returns dict of arrays: hincp (float32), agep (int32), esr (int32), wgtp (int32).
+    """
+    all_rows: list[list[str]] = []
+    # Chunk PUMAs into groups of 20 to stay within URL length limits
+    chunk_size = 20
+    for i in range(0, len(puma_codes), chunk_size):
+        chunk = puma_codes[i : i + chunk_size]
+        puma_str = ",".join(chunk)
+        url = (
+            f"{_PUMS_BASE_URL}?get=SERIALNO,HINCP,AGEP,TEN,ESR,WGTP,SPORDER"
+            f"&for=state:{state_fips}&PUMA20={puma_str}"
+        )
+        data = _census_get(url)
+        if not all_rows:
+            # First chunk: save header
+            headers = data[0]
+            all_rows.extend(data[1:])
+        else:
+            all_rows.extend(data[1:])
+
+    if not all_rows:
+        raise RuntimeError(f"PUMS query returned no data for state {state_fips}")
+
+    # Parse column indices
+    hincp_idx = headers.index("HINCP")
+    agep_idx = headers.index("AGEP")
+    ten_idx = headers.index("TEN")
+    esr_idx = headers.index("ESR")
+    wgtp_idx = headers.index("WGTP")
+    sporder_idx = headers.index("SPORDER")
+
+    # Filter: householder (SPORDER=1) AND renter (TEN=3)
+    hincp_list, agep_list, esr_list, wgtp_list = [], [], [], []
+    for row in all_rows:
+        if row[sporder_idx] != "1" or row[ten_idx] != "3":
+            continue
+        # HINCP can be missing/null — skip those records
+        hincp_val = row[hincp_idx]
+        if hincp_val is None or hincp_val == "":
+            continue
+        # ESR can be 'b' (not applicable, e.g. under 16) — map to 0
+        esr_val = row[esr_idx]
+        if esr_val is None or esr_val == "" or esr_val == "b":
+            esr_val = "0"
+        hincp_list.append(float(hincp_val))
+        agep_list.append(int(row[agep_idx]))
+        esr_list.append(int(esr_val))
+        wgtp_list.append(int(row[wgtp_idx]))
+
+    n_records = len(hincp_list)
+    if n_records == 0:
+        raise RuntimeError(
+            f"PUMS query returned no renter householder records for state {state_fips}"
+        )
+
+    logger.info("Fetched %d PUMS renter householder records", n_records)
+    return {
+        "hincp": np.array(hincp_list, dtype=np.float32),
+        "agep": np.array(agep_list, dtype=np.int32),
+        "esr": np.array(esr_list, dtype=np.int32),
+        "wgtp": np.array(wgtp_list, dtype=np.int32),
+    }
+
+
+# ---------------------------------------------------------------------------
+# PUMS sampling
+# ---------------------------------------------------------------------------
+
+def _sample_from_pums(
+    records: dict[str, NDArray],
+    n: int,
+    rng: np.random.Generator,
+    census_filter: str = "working_age",
+) -> NDArray[np.float32]:
+    """Sample n yearly household incomes from PUMS microdata with demographic filtering.
+
+    Filters:
+        "working_age": age 18-64, income > 0 (removes elderly + zero-income noise)
+        "labor_force": age 18-64, in labor force (ESR 1-5)
+        "all": no filtering (equivalent to B25118 coverage)
+    """
+    hincp = records["hincp"]
+    agep = records["agep"]
+    esr = records["esr"]
+    wgtp = records["wgtp"]
+
+    if census_filter == "working_age":
+        mask = (agep >= 18) & (agep <= 64) & (hincp > 0)
+    elif census_filter == "labor_force":
+        mask = (agep >= 18) & (agep <= 64) & (esr >= 1) & (esr <= 5)
+    elif census_filter == "all":
+        mask = np.ones(len(hincp), dtype=np.bool_)
+    else:
+        raise ValueError(f"Unknown census_filter: {census_filter!r}")
+
+    filtered_hincp = hincp[mask]
+    filtered_wgtp = wgtp[mask].astype(np.float64)
+
+    if len(filtered_hincp) == 0:
+        raise ValueError(
+            f"PUMS filter '{census_filter}' excluded all records "
+            f"({len(hincp)} total before filtering)"
+        )
+
+    # Normalize weights to probabilities
+    weight_sum = filtered_wgtp.sum()
+    if weight_sum <= 0:
+        raise ValueError("PUMS weights sum to zero after filtering")
+    probs = filtered_wgtp / weight_sum
+
+    # Weighted sampling with replacement
+    indices = rng.choice(len(filtered_hincp), size=n, p=probs, replace=True)
+    return filtered_hincp[indices].astype(np.float32)
+
+
+# ---------------------------------------------------------------------------
+# B25118 sampling (fallback)
 # ---------------------------------------------------------------------------
 
 def _sample_from_brackets(
@@ -286,16 +515,25 @@ def get_city_incomes(
     city: str,
     n: int,
     rng: np.random.Generator,
+    *,
+    census_filter: str = "working_age",
 ) -> NDArray[np.float32]:
     """Sample *n* yearly household incomes from a real city's distribution.
+
+    Primary path: PUMS microdata with demographic filtering.
+    Fallback path: B25118 bracket interpolation (if city has no PUMA mapping).
 
     Lookup order: in-memory cache -> DuckDB cache -> Census API.
     Subsequent calls (even across resets) only re-sample; no I/O.
 
     Args:
-        city: "City, ST" format (e.g. "Austin, TX").
+        city: "City, ST" format (e.g. "Sacramento, CA").
         n: How many incomes to draw.
         rng: NumPy Generator for reproducible sampling.
+        census_filter: Demographic filter for PUMS data.
+            "working_age" (default): age 18-64, income > 0
+            "labor_force": age 18-64, in labor force (ESR 1-5)
+            "all": no filtering
 
     Returns:
         (n,) float32 array of yearly household incomes.
@@ -303,12 +541,56 @@ def get_city_incomes(
     city_name, state = _parse_city(city)
     city_key = f"{city_name.lower()}_{state.lower()}"
 
-    # 1. In-memory cache (fast path during RL training)
+    # --- PUMS path (preferred) ---
+    if city_key in _CITY_COUNTY_PUMAS:
+        # 1. In-memory cache
+        if city_key not in _pums_mem_cache:
+            # 2. DuckDB cache
+            records = _pums_cache_lookup(city_key)
+            if records is None:
+                # 3. Census PUMS API
+                state_fips, puma_codes = _CITY_COUNTY_PUMAS[city_key]
+                try:
+                    logger.info(
+                        "Fetching PUMS data for %s, %s (%d PUMAs)...",
+                        city_name, state, len(puma_codes),
+                    )
+                    records = _fetch_pums_records(state_fips, puma_codes)
+                    _pums_cache_store(city_key, records)
+                    logger.info(
+                        "Cached %d PUMS records for %s, %s",
+                        len(records["hincp"]), city_name, state,
+                    )
+                except (RuntimeError, urllib.error.URLError) as exc:
+                    logger.warning(
+                        "PUMS fetch failed for %s, %s: %s — falling back to B25118",
+                        city_name, state, exc,
+                    )
+                    return _fallback_acs(city_key, city_name, state, n, rng)
+            _pums_mem_cache[city_key] = records
+
+        return _sample_from_pums(_pums_mem_cache[city_key], n, rng, census_filter)
+
+    # --- B25118 fallback (city not in PUMA lookup) ---
+    logger.warning(
+        "No PUMA mapping for '%s' — using B25118 bracket interpolation "
+        "(census_filter ignored)",
+        city,
+    )
+    return _fallback_acs(city_key, city_name, state, n, rng)
+
+
+def _fallback_acs(
+    city_key: str,
+    city_name: str,
+    state: str,
+    n: int,
+    rng: np.random.Generator,
+) -> NDArray[np.float32]:
+    """B25118 bracket-based income sampling (original pipeline)."""
     if city_key not in _mem_cache:
-        # 2. DuckDB cache
         counts = _cache_lookup(city_key)
         if counts is None:
-            # 3. Census API
             state_fips = _STATE_FIPS[state]
             logger.info("Fetching income data for %s, %s from Census Bureau...", city_name, state)
             place_fips, counts = _fetch_income_distribution(state_fips, city_name)

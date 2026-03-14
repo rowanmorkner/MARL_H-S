@@ -63,31 +63,26 @@ class TestTenantInitialization:
         unique_timers = np.unique(timers.astype(np.int32))
         assert len(unique_timers) == _DEFAULT_LEASE_TERM
 
-    def test_brand_pref_non_negative(self):
-        """Brand preferences are always >= 0 (softplus output)."""
+    def test_brand_pref_sign_balanced(self):
+        """Brand preferences have both positive and negative values (~50/50)."""
         engine = _engine(num_tenants=10000, num_landlords=5)
         prefs = engine.tenants[:, BRAND_PREF]
-        assert np.all(prefs >= 0)
+        frac_positive = np.mean(prefs > 0)
+        assert 0.4 < frac_positive < 0.6
 
     def test_brand_pref_income_correlated(self):
-        """Higher-income tenants have higher mean brand_pref."""
+        """Higher-income tenants have higher magnitude brand_pref."""
         engine = _engine(num_tenants=10000, num_landlords=5)
         incomes = engine.tenants[:, INCOME]
-        prefs = engine.tenants[:, BRAND_PREF]
+        magnitudes = np.abs(engine.tenants[:, BRAND_PREF])
         median_income = np.median(incomes)
-        high_income_prefs = prefs[incomes > median_income]
-        low_income_prefs = prefs[incomes <= median_income]
-        assert np.mean(high_income_prefs) > np.mean(low_income_prefs)
+        assert np.mean(magnitudes[incomes > median_income]) > np.mean(magnitudes[incomes <= median_income])
 
     def test_brand_pref_no_income_corr(self):
-        """With income_corr=0, brand_pref is uncorrelated with income but still non-negative."""
+        """With income_corr=0, brand_pref magnitude is uncorrelated with income."""
         engine = _engine(num_tenants=10000, num_landlords=5,
                          brand_pref_income_corr=0.0)
-        prefs = engine.tenants[:, BRAND_PREF]
-        incomes = engine.tenants[:, INCOME]
-        assert np.all(prefs >= 0)
-        # Correlation should be near zero
-        corr = np.corrcoef(incomes, prefs)[0, 1]
+        corr = np.corrcoef(engine.tenants[:, INCOME], np.abs(engine.tenants[:, BRAND_PREF]))[0, 1]
         assert abs(corr) < 0.1
 
     def test_commute_cost_range(self):
