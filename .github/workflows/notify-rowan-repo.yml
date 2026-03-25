@@ -1,0 +1,22 @@
+name: Notify DATA-490 repo on push
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send repository_dispatch to DATA-490/2026-rowan-morkner
+        uses: peter-evans/repository-dispatch@v3
+        with:
+          token: ${{ secrets.ROWANMORKNER_DISPATCH_TOKEN }}
+          repository: DATA-490/2026-rowan-morkner
+          event-type: source-repo-updated
+          client-payload: |
+            {
+              "source_repo": "${{ github.repository }}",
+              "sha": "${{ github.sha }}"
+            }
