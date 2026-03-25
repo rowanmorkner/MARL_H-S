@@ -40,8 +40,8 @@ CONFIG = {
     # These override the training config for eval. Use lists to sweep.
     # Leave as None to use whatever the model was trained with.
     "initial_rent": [500, 1000, 1500, 2000, 3000],  # list to sweep rent levels
-    "initial_rent_spread": 0.0,       # 0 = deterministic rent (good for eval); >0 = randomize
-    "census_filter": "working_age",   # PUMS filter: "working_age" | "labor_force" | "all"
+    "initial_rent_spread": 0.5,       # 0 = deterministic rent (good for eval); >0 = randomize
+    "census_filter": "labor_force",   # PUMS filter: "working_age" | "labor_force" | "all"
     "num_tenants": None,
     "price_sensitivity": None,
     "outside_option_quality": None,
@@ -57,7 +57,7 @@ CONFIG = {
     # ── Treatment Evaluation ──
     # Set True to also evaluate treatment models (hub) if they exist.
     # When False, only evaluates control (IPPO) models.
-    "eval_treatment": False,
+    "eval_treatment": True,
     "treatment_mode": None,           # used when eval_treatment=True
     "num_adopted": None,              # used for partial mode; None = use training config
 

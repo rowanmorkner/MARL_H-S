@@ -198,6 +198,10 @@ class HubTrainingEnv(gymnasium.Env):
 
     return self._last_hub_obs, float(hub_reward), any_terminated, any_truncated, info
 
+  def set_frozen_landlord_policies(self, policies) -> None:
+    """Hot-swap the frozen landlord policies without recreating the env."""
+    self._frozen_policies = policies
+
   def _get_landlord_actions(
     self,
     observations: dict[str, NDArray[np.float32]],
