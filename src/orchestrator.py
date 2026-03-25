@@ -16,6 +16,29 @@ from src.config import configs_from_dict
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
+def _resolve_rollout_steps(config: dict) -> dict:
+    """Convert rollout counts to timesteps if specified.
+
+    If config contains 'landlord_rollouts' or 'hub_rollouts', compute the
+    corresponding '*_steps' values from the environment geometry:
+      landlord_steps = landlord_rollouts × num_steps × num_landlords × num_envs
+      hub_steps      = hub_rollouts      × num_steps × hub_num_envs
+    Existing '*_steps' values are overwritten when rollout keys are present.
+    """
+    config = dict(config)  # shallow copy to avoid mutating caller
+    num_steps = config.get("num_steps", 120)
+    N = config.get("num_landlords", 5)
+    num_envs = config.get("num_envs", 16)
+    hub_num_envs = config.get("hub_num_envs", num_envs)
+
+    if "landlord_rollouts" in config:
+        config["landlord_steps"] = config["landlord_rollouts"] * num_steps * N * num_envs
+    if "hub_rollouts" in config:
+        config["hub_steps"] = config["hub_rollouts"] * num_steps * hub_num_envs
+
+    return config
+
+
 def _train_treatment(
     config: dict,
     sim_config,
@@ -100,7 +123,7 @@ def _train_treatment(
             hub_lr=config["hub_lr"],
             batch_size=config["treatment_batch_size"],
             num_envs=config["num_envs"],
-            warm_start_path=None,
+            warm_start_path=control_model_path,
             tensorboard_dir=tb_dir,
             convergence_window=config["convergence_window"],
             reward_var_threshold=config["reward_var_threshold"],
@@ -133,6 +156,8 @@ def run_single(config: dict, results_dir: Path, timestamp: str,
     from src.dashboard import SimulationDashboard
     from src.training import train_ippo
     from src.evaluation import run_experiment
+
+    config = _resolve_rollout_steps(config)
 
     summary = {
         "control_eval_reward": None,
