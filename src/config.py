@@ -1,13 +1,12 @@
 """
 SimulationConfig - Central configuration for all tunable simulation parameters.
 
-The PhysicsEngine and agents read from this config at runtime. Also provides
-shared CLI arg helpers so train_ippo.py and collect_data.py stay in sync.
+The PhysicsEngine and agents read from this config at runtime. Scripts use
+configs_from_dict() to build configs from plain dicts (see scripts/simulate.py).
 """
 
-import argparse
-from dataclasses import dataclass
-from math import ceil
+from dataclasses import dataclass, field
+from math import ceil, log
 # REVIEW(perf): numpy imported only for np.log in income_log_mean property — use math.log instead.
 import numpy as np
 
@@ -22,7 +21,7 @@ class SimulationConfig:
     num_steps: int = 120  # Months of simulation
 
     # Economic parameters
-    avg_yearly_income: float = 65_000.0
+    avg_yearly_income: float = 45_000.0
     initial_rent: float = 1_000.0
     marginal_cost: float = 350.0        # Landlord cost per unit per month
     moving_cost: float = 1_500.0        # Base switching cost in dollars
@@ -31,15 +30,22 @@ class SimulationConfig:
 
     # Tenant decision model (McFadden conditional logit parameters)
     price_sensitivity: float = 0.05     # β coefficient on price/income_scale (lower = more inelastic)
-    outside_option_quality: float = -2.0  # Non-financial utility of homelessness (negative = bad)
+    outside_option_quality: float = -6.0  # Non-financial utility of homelessness (negative = bad)
     outside_option_cost: float = 800.0    # Monthly dollar cost of outside option (shelter, etc.)
-    incumbency_bonus: float = 0.3       # Extra utility for renewing at current landlord (status quo bias)
+    incumbency_bonus: float = 2.0       # Extra utility for renewing at current landlord (status quo bias)
     soft_affordability_threshold: float = 0.30  # Burden ratio where quadratic penalty starts
     burden_steepness: float = 50.0      # Quadratic penalty coefficient above soft threshold
     brand_pref_weight: float = 0.5      # Weight on brand_pref * landlord_quality interaction
+    brand_pref_income_corr: float = 0.5  # Strength of income → quality sensitivity link
+    brand_pref_noise: float = 0.3        # Residual idiosyncratic noise sigma
+    commute_weight: float = 2.0          # Disutility of max commute distance (location differentiation)
+
+    # Nested logit (stay/move nesting for steeper renewal curves)
+    nested_logit: bool = False           # Use nested stay/move logit (True) or flat logit (False)
+    nest_dissimilarity: float = 0.5      # σ_move: move-nest correlation (0 < σ ≤ 1; 1 = flat logit)
 
     # Supply structure
-    excess_supply_ratio: float = 0.05   # Total units = tenants * (1 + ratio)
+    excess_supply_ratio: float = 0.07   # Total units = tenants * (1 + ratio); US avg vacancy ~6.9%
 
     # Agent behavior
     target_vacancy_rate: float = 0.07   # OccupancyRuleAgent target
@@ -47,8 +53,31 @@ class SimulationConfig:
     quality_baseline: float = 5.0       # Base quality of stable housing vs homelessness
 
     # Agent configuration
-    agent_type: str = "OccupancyRuleAgent"  # "OccupancyRuleAgent", "RLAgent", "RandomAgent"
+    agent_type: str = "RLAgent"  # "OccupancyRuleAgent", "RLAgent", "RandomAgent"
     rl_model_path: str = ""                 # Path to trained SB3 model (.zip)
+
+    # Hub-and-Spoke parameters
+    hub_reward_variant: str = "linear"       # "linear", "power_law", "compliance_bonus", "profit_delta"
+    hub_reward_alpha: float = 1.5            # Exponent for power-law reward variant
+    hub_compliance_threshold: float = 0.5    # Min compliance rate for bonus variant
+    hub_compliance_beta: float = 0.5         # Bonus magnitude for compliance bonus variant
+    hub_info_advantage: bool = True           # Treatment landlords lose market stats; hub rec is their only market intel
+    landlord_compliance_bonus: float = 0.0    # Added to landlord reward × compliance_score (0 = off)
+
+    # Price bounds
+    price_floor: float = 500.0         # Minimum price landlords can charge
+    price_ceiling: float = 5000.0      # Maximum price landlords can charge
+
+    # Price initialization
+    initial_price_noise: float = 0.10  # ±fraction around initial_rent on reset (per-landlord dispersion)
+    initial_rent_spread: float = 0.50  # ±fraction for per-episode rent randomization (domain randomization)
+
+    # Census-based income initialization
+    # "City, ST" format (e.g. "Austin, TX"). When set, tenant incomes are
+    # sampled from the city's real ACS income distribution instead of the
+    # synthetic log-normal (avg_yearly_income is ignored).
+    city: str = ""
+    census_filter: str = "working_age"  # "working_age" | "labor_force" | "all"
 
     # Reproducibility
     seed: int = 42
@@ -64,6 +93,30 @@ class SimulationConfig:
     def total_units(self) -> int:
         """Total housing units across all landlords."""
         return self.units_per_landlord * self.num_landlords
+
+    @property
+    def price_norm(self) -> float:
+        """Normalization constant for log-price observations: log(price_ceiling).
+
+        With log-price normalization, obs = log(price) / log(price_ceiling),
+        mapping any price in [1, price_ceiling] to [0, 1]. Scale-invariant
+        since actions are multiplicative (±%). Constant across episodes
+        regardless of initial_rent sampling.
+        """
+        return log(self.price_ceiling)
+
+    @property
+    def initial_rent_range(self) -> tuple[float, float]:
+        """Log-uniform bounds for per-episode rent sampling, derived from initial_rent ± spread.
+
+        With initial_rent=1000 and initial_rent_spread=0.50:
+            range = (500, 1500) — log-uniform sampling across rent levels.
+        With initial_rent_spread=0:
+            range = (1000, 1000) — deterministic (useful for eval at specific rent).
+        """
+        lo = self.initial_rent * (1.0 - self.initial_rent_spread)
+        hi = self.initial_rent * (1.0 + self.initial_rent_spread)
+        return (max(lo, self.price_floor), min(hi, self.price_ceiling))
 
     @property
     def target_occupancy(self) -> float:
@@ -84,131 +137,63 @@ class SimulationConfig:
 
 
 # ---------------------------------------------------------------------------
-# Shared CLI arg helpers (used by train_ippo.py and collect_data.py)
+# TrainingConfig — PPO hyperparameters (moved here from src/training.py
+# to avoid circular imports with configs_from_dict)
 # ---------------------------------------------------------------------------
 
-_DEFAULTS = SimulationConfig()
+@dataclass
+class TrainingConfig:
+    """PPO training hyperparameters (separate from simulation config)."""
+    episodes: int = 500
+    learning_rate: float = 3e-4
+    batch_size: int = 64
+    n_epochs: int = 3
+    gamma: float = 0.99
+    net_arch: tuple[int, ...] = (64, 64)
 
 
-# REVIEW(zen): Triple manual sync required: (1) dataclass fields, (2) add_simulation_args flags,
-# (3) sim_config_from_args mapping. Every new field must be added in all 3 places.
-# Consider auto-generating CLI args from dataclass fields (e.g., simple-parsing or dacite).
-def add_simulation_args(parser: argparse.ArgumentParser) -> None:
-    """Add all SimulationConfig-related CLI flags to a parser.
+# ---------------------------------------------------------------------------
+# Dict-based config builder (used by simulate.py, sweep_single.py)
+# ---------------------------------------------------------------------------
 
-    Both training and data-collection scripts call this so their shared
-    flags stay in sync. Script-specific flags are added separately.
+_SIM_CONFIG_FIELDS = {f.name for f in SimulationConfig.__dataclass_fields__.values()}
+
+
+def configs_from_dict(config: dict) -> tuple[SimulationConfig, TrainingConfig, TrainingConfig]:
+    """Build SimulationConfig + two TrainingConfigs from a flat config dict.
+
+    Any key matching a SimulationConfig field is passed through; unrecognized
+    keys are silently ignored (they belong to training or sweep config).
+
+    Returns:
+        (sim_config, control_train_config, treatment_train_config)
     """
-    d = _DEFAULTS
+    sim_kwargs = {k: v for k, v in config.items() if k in _SIM_CONFIG_FIELDS}
+    # Backward compat: convert old initial_rent_range tuple to initial_rent + spread
+    if "initial_rent_range" in config and "initial_rent_spread" not in config:
+        lo, hi = config["initial_rent_range"]
+        center = (lo + hi) / 2.0
+        spread = (hi - lo) / (2.0 * center) if center > 0 else 0.0
+        sim_kwargs.setdefault("initial_rent", center)
+        sim_kwargs["initial_rent_spread"] = spread
+    sim_config = SimulationConfig(**sim_kwargs)
 
-    # Market structure
-    parser.add_argument(
-        "--num-landlords", type=int, default=d.num_landlords,
-        help=f"Number of landlord agents (default: {d.num_landlords})",
-    )
-    parser.add_argument(
-        "--num-tenants", type=int, default=d.num_tenants,
-        help=f"Number of tenants (default: {d.num_tenants})",
-    )
-    parser.add_argument(
-        "--num-steps", type=int, default=d.num_steps,
-        help=f"Episode / simulation length in months (default: {d.num_steps})",
-    )
-    parser.add_argument(
-        "--seed", type=int, default=d.seed,
-        help=f"Random seed (default: {d.seed})",
+    control_train_config = TrainingConfig(
+        episodes=config.get("control_episodes", 500),
+        learning_rate=config.get("control_lr", 3e-4),
+        batch_size=config.get("control_batch_size", 64),
     )
 
-    # Economic parameters
-    parser.add_argument(
-        "--avg-income", type=float, default=d.avg_yearly_income,
-        help=f"Average yearly tenant income (default: {d.avg_yearly_income:.0f})",
+    # Landlord episodes for treatment: steps / (num_steps * num_landlords)
+    landlord_steps = config.get("landlord_steps", 100_000)
+    treatment_episodes = max(
+        1,
+        landlord_steps // (config.get("num_steps", 120) * config.get("num_landlords", 5)),
     )
-    parser.add_argument(
-        "--initial-rent", type=float, default=d.initial_rent,
-        help=f"Starting rent for all landlords $/mo (default: {d.initial_rent:.0f})",
-    )
-    parser.add_argument(
-        "--marginal-cost", type=float, default=d.marginal_cost,
-        help=f"Landlord cost per unit per month (default: {d.marginal_cost:.0f})",
-    )
-    parser.add_argument(
-        "--moving-cost", type=float, default=d.moving_cost,
-        help=f"Tenant switching cost in dollars (default: {d.moving_cost:.0f})",
-    )
-    parser.add_argument(
-        "--affordability-ratio", type=float, default=d.affordability_ratio,
-        help=f"Max rent-to-income ratio (default: {d.affordability_ratio})",
-    )
-    parser.add_argument(
-        "--logit-temperature", type=float, default=d.logit_temperature,
-        help=f"Tenant choice randomness; higher = more random (default: {d.logit_temperature})",
-    )
-    parser.add_argument(
-        "--quality-baseline", type=float, default=d.quality_baseline,
-        help=f"Base quality for all landlords (default: {d.quality_baseline})",
-    )
-    parser.add_argument(
-        "--lease-term", type=int, default=d.lease_term_months,
-        help=f"Lease term in months (default: {d.lease_term_months})",
-    )
-    parser.add_argument(
-        "--excess-supply", type=float, default=d.excess_supply_ratio,
-        help=f"Excess supply ratio: total units = tenants * (1 + ratio) (default: {d.excess_supply_ratio})",
+    treatment_train_config = TrainingConfig(
+        episodes=treatment_episodes,
+        learning_rate=config.get("treatment_lr", 3e-4),
+        batch_size=config.get("treatment_batch_size", 2048),
     )
 
-    # Tenant decision model parameters
-    parser.add_argument(
-        "--price-sensitivity", type=float, default=d.price_sensitivity,
-        help=f"Beta coefficient on price/income (default: {d.price_sensitivity})",
-    )
-    parser.add_argument(
-        "--outside-option-quality", type=float, default=d.outside_option_quality,
-        help=f"Non-financial utility of homelessness (default: {d.outside_option_quality})",
-    )
-    parser.add_argument(
-        "--outside-option-cost", type=float, default=d.outside_option_cost,
-        help=f"Monthly dollar cost of outside option (default: {d.outside_option_cost})",
-    )
-    parser.add_argument(
-        "--incumbency-bonus", type=float, default=d.incumbency_bonus,
-        help=f"Extra utility for staying at current landlord (default: {d.incumbency_bonus})",
-    )
-    parser.add_argument(
-        "--soft-affordability-threshold", type=float, default=d.soft_affordability_threshold,
-        help=f"Burden ratio where penalty starts (default: {d.soft_affordability_threshold})",
-    )
-    parser.add_argument(
-        "--burden-steepness", type=float, default=d.burden_steepness,
-        help=f"Quadratic penalty coefficient (default: {d.burden_steepness})",
-    )
-    parser.add_argument(
-        "--brand-pref-weight", type=float, default=d.brand_pref_weight,
-        help=f"Weight on brand preference interaction (default: {d.brand_pref_weight})",
-    )
-
-
-def sim_config_from_args(args: argparse.Namespace) -> SimulationConfig:
-    """Build a SimulationConfig from parsed CLI args (shared flags only)."""
-    return SimulationConfig(
-        num_landlords=args.num_landlords,
-        num_tenants=args.num_tenants,
-        num_steps=args.num_steps,
-        seed=args.seed,
-        avg_yearly_income=args.avg_income,
-        initial_rent=args.initial_rent,
-        marginal_cost=args.marginal_cost,
-        moving_cost=args.moving_cost,
-        affordability_ratio=args.affordability_ratio,
-        logit_temperature=args.logit_temperature,
-        quality_baseline=args.quality_baseline,
-        lease_term_months=args.lease_term,
-        excess_supply_ratio=args.excess_supply,
-        price_sensitivity=args.price_sensitivity,
-        outside_option_quality=args.outside_option_quality,
-        outside_option_cost=args.outside_option_cost,
-        incumbency_bonus=args.incumbency_bonus,
-        soft_affordability_threshold=args.soft_affordability_threshold,
-        burden_steepness=args.burden_steepness,
-        brand_pref_weight=args.brand_pref_weight,
-    )
+    return sim_config, control_train_config, treatment_train_config

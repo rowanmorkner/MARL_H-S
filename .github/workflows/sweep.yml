@@ -1,0 +1,150 @@
+name: Sweep
+
+on:
+  workflow_dispatch:
+    inputs:
+      num_landlords:
+        description: "Comma-separated landlord counts (e.g. 5,10,20)"
+        default: "5,10,20"
+        type: string
+      reward_variants:
+        description: "Comma-separated reward variants"
+        default: "linear,power_law,profit_delta"
+        type: string
+      compliance_bonuses:
+        description: "Comma-separated compliance bonuses"
+        default: "0.0,0.05"
+        type: string
+      info_advantages:
+        description: "Comma-separated info advantage flags"
+        default: "true,false"
+        type: string
+
+jobs:
+  # ── Generate the matrix dynamically from inputs ──
+  generate-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+      total: ${{ steps.set-matrix.outputs.total }}
+    steps:
+      - name: Build matrix JSON
+        id: set-matrix
+        run: |
+          python3 -c "
+          import json, itertools
+
+          landlords = '${{ inputs.num_landlords }}'.split(',')
+          variants = '${{ inputs.reward_variants }}'.split(',')
+          bonuses = '${{ inputs.compliance_bonuses }}'.split(',')
+          infos = '${{ inputs.info_advantages }}'.split(',')
+
+          combos = []
+          for n, v, b, i in itertools.product(landlords, variants, bonuses, infos):
+              adv = 'info' if i.strip() == 'true' else 'full'
+              b_str = f'b{float(b.strip()):.2f}'.replace('.', '')
+              label = f'N{n.strip()}_{v.strip()}_{b_str}_{adv}'
+              combos.append({
+                  'num_landlords': int(n.strip()),
+                  'reward_variant': v.strip(),
+                  'compliance_bonus': float(b.strip()),
+                  'info_advantage': i.strip(),
+                  'label': label,
+              })
+
+          matrix = {'include': combos}
+          print(f'total={len(combos)}')
+          # Write to GITHUB_OUTPUT
+          import os
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write(f'matrix={json.dumps(matrix)}\n')
+              f.write(f'total={len(combos)}\n')
+          print(f'Generated {len(combos)} configs')
+          for c in combos:
+              print(f'  {c[\"label\"]}')
+          "
+
+  # ── Run each config in parallel ──
+  train:
+    needs: generate-matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      matrix: ${{ fromJson(needs.generate-matrix.outputs.matrix) }}
+      fail-fast: false
+      max-parallel: 50
+    name: ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Run sweep config
+        run: |
+          uv run python scripts/sweep_single.py \
+            --num-landlords ${{ matrix.num_landlords }} \
+            --reward-variant ${{ matrix.reward_variant }} \
+            --compliance-bonus ${{ matrix.compliance_bonus }} \
+            --info-advantage ${{ matrix.info_advantage }} \
+            --output-dir results/${{ matrix.label }}
+
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.label }}
+          path: |
+            results/${{ matrix.label }}/summary.json
+            results/${{ matrix.label }}/config.json
+            results/${{ matrix.label }}/treatment/training_log.json
+          retention-days: 30
+
+  # ── Collect all results into summary ──
+  summarize:
+    needs: [generate-matrix, train]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download all result artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: results/sweep_artifacts
+          merge-multiple: false
+
+      - name: Show collected files
+        run: find results/sweep_artifacts -name "summary.json" | sort
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Generate summary
+        run: uv run python scripts/sweep_summarize.py --results-dir results/sweep_artifacts
+
+      - name: Upload summary
+        uses: actions/upload-artifact@v4
+        with:
+          name: sweep-summary
+          path: |
+            results/sweep_artifacts/summary.csv
+            results/sweep_artifacts/manifest.json
+          retention-days: 90

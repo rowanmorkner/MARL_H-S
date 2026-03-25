@@ -42,10 +42,11 @@ class TestTenantInitialization:
         assert np.all(engine.tenants[:, INCOME] > 0)
 
     def test_income_distribution(self):
-        """Income roughly matches target distribution (~$65k mean)."""
+        """Income roughly matches target distribution (default avg_yearly_income)."""
+        expected = SimulationConfig().avg_yearly_income
         engine = _engine(num_tenants=10000, num_landlords=5)
         mean_income = np.mean(engine.tenants[:, INCOME])
-        assert 58000 < mean_income < 72000
+        assert expected * 0.85 < mean_income < expected * 1.15
 
     def test_landlord_ids_valid(self):
         engine = _engine(num_tenants=1000, num_landlords=5)
@@ -62,11 +63,27 @@ class TestTenantInitialization:
         unique_timers = np.unique(timers.astype(np.int32))
         assert len(unique_timers) == _DEFAULT_LEASE_TERM
 
-    def test_brand_pref_distribution(self):
+    def test_brand_pref_sign_balanced(self):
+        """Brand preferences have both positive and negative values (~50/50)."""
         engine = _engine(num_tenants=10000, num_landlords=5)
         prefs = engine.tenants[:, BRAND_PREF]
-        assert abs(np.mean(prefs)) < 0.1
-        assert abs(np.std(prefs) - 1.0) < 0.1
+        frac_positive = np.mean(prefs > 0)
+        assert 0.4 < frac_positive < 0.6
+
+    def test_brand_pref_income_correlated(self):
+        """Higher-income tenants have higher magnitude brand_pref."""
+        engine = _engine(num_tenants=10000, num_landlords=5)
+        incomes = engine.tenants[:, INCOME]
+        magnitudes = np.abs(engine.tenants[:, BRAND_PREF])
+        median_income = np.median(incomes)
+        assert np.mean(magnitudes[incomes > median_income]) > np.mean(magnitudes[incomes <= median_income])
+
+    def test_brand_pref_no_income_corr(self):
+        """With income_corr=0, brand_pref magnitude is uncorrelated with income."""
+        engine = _engine(num_tenants=10000, num_landlords=5,
+                         brand_pref_income_corr=0.0)
+        corr = np.corrcoef(engine.tenants[:, INCOME], np.abs(engine.tenants[:, BRAND_PREF]))[0, 1]
+        assert abs(corr) < 0.1
 
     def test_commute_cost_range(self):
         engine = _engine(num_tenants=1000, num_landlords=5)

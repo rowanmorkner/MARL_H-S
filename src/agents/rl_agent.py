@@ -110,12 +110,13 @@ class RLAgent(BaseAgent):
     """
     fair_share = 1.0 / self._num_landlords  # REVIEW(perf): Constant — cache in __init__. Also no guard for num_landlords=0.
 
+    log_ceil = np.log(self._price_ceiling)
     obs = np.array([
-      occupancy / fair_share,                                # my_occupancy relative to fair share
-      self._price / self._price_ceiling,                     # my_avg_rent_norm
-      self._last_expiry_risk,                                # my_expiry_risk
-      self._last_market_mean_price / self._price_ceiling,    # market_mean_price_norm
-      market_vacancy,                                        # market_vacancy
+      occupancy / fair_share,                                          # my_occupancy relative to fair share
+      np.log(max(self._price, 1.0)) / log_ceil,                       # my_avg_rent_norm (log-price)
+      self._last_expiry_risk,                                          # my_expiry_risk
+      np.log(max(self._last_market_mean_price, 1.0)) / log_ceil,      # market_mean_price_norm (log-price)
+      market_vacancy,                                                  # market_vacancy
     ], dtype=np.float32)
     obs = np.clip(obs, 0.0, 1.0)
 

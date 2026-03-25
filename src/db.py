@@ -19,7 +19,7 @@ import duckdb
 from .config import SimulationConfig
 
 _PROJECT_ROOT = Path(__file__).parent.parent
-_DEFAULT_DB_PATH = _PROJECT_ROOT / "data" / "marl.duckdb"
+_DEFAULT_DB_PATH = _PROJECT_ROOT / "results" / "all_experiments.duckdb"
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -46,10 +46,37 @@ CREATE TABLE IF NOT EXISTS runs (
     soft_affordability_threshold REAL,
     burden_steepness       REAL,
     brand_pref_weight      REAL,
+    brand_pref_income_corr REAL,
+    brand_pref_noise       REAL,
     quality_baseline       REAL,
     seed          INTEGER,
     ingested_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(run_name, run_number)
+);
+
+-- Experiment panel: landlord-month granularity data from paired Control vs Treatment runs.
+-- Used by run_experiment.py (write) and diagnostic_report.py (read).
+CREATE TABLE IF NOT EXISTS experiment_panel (
+    experiment_id            TEXT,
+    episode_id               INTEGER,
+    timestep                 INTEGER,
+    landlord_id              INTEGER,
+    condition                TEXT,
+    price                    DOUBLE,
+    occupancy                DOUBLE,
+    revenue                  DOUBLE,
+    profit                   DOUBLE,
+    vacancy_rate             DOUBLE,
+    market_mean_price        DOUBLE,
+    moves                    INTEGER,
+    expiry_risk              DOUBLE,
+    hub_recommendation_action INTEGER,
+    hub_recommended_price    DOUBLE,
+    landlord_action          INTEGER,
+    complied                 DOUBLE,
+    hub_reward               DOUBLE,
+    num_landlords            INTEGER,
+    seed                     INTEGER
 );
 
 -- REVIEW(perf): No indexes on market_history or tenant_history — queries filtering by
@@ -76,6 +103,23 @@ CREATE TABLE IF NOT EXISTS tenant_history (
     lease_timer  SMALLINT,
     brand_pref   REAL,
     commute_cost REAL
+);
+
+-- Experiment tenant snapshots: full tenant state at every timestep during eval.
+-- Joins to experiment_panel on (experiment_id, episode_id, condition, timestep).
+CREATE TABLE IF NOT EXISTS experiment_tenant_snapshot (
+    experiment_id TEXT,
+    episode_id    INTEGER,
+    condition     TEXT,
+    timestep      INTEGER,
+    tenant_id     INTEGER,
+    income        REAL,
+    current_rent  REAL,
+    landlord_id   SMALLINT,
+    lease_timer   SMALLINT,
+    brand_pref    REAL,
+    commute_cost  REAL,
+    elasticity    REAL
 );
 
 CREATE TABLE IF NOT EXISTS summary_stats (
@@ -108,6 +152,10 @@ def init_schema(conn: duckdb.DuckDBPyConnection) -> None:
         statement = statement.strip()
         if statement:
             conn.execute(statement)
+
+    # Migrations for existing databases
+    conn.execute("ALTER TABLE runs ADD COLUMN IF NOT EXISTS brand_pref_income_corr REAL")
+    conn.execute("ALTER TABLE runs ADD COLUMN IF NOT EXISTS brand_pref_noise REAL")
 
     # Sequence for atomic run_id generation (avoids TOCTOU race).
     conn.execute("CREATE SEQUENCE IF NOT EXISTS seq_run_id START 1")
@@ -147,6 +195,8 @@ def config_to_dict(config: SimulationConfig) -> dict:
         "soft_affordability_threshold": config.soft_affordability_threshold,
         "burden_steepness": config.burden_steepness,
         "brand_pref_weight": config.brand_pref_weight,
+        "brand_pref_income_corr": config.brand_pref_income_corr,
+        "brand_pref_noise": config.brand_pref_noise,
         "quality_baseline": config.quality_baseline,
         "seed": config.seed,
     }
@@ -180,8 +230,9 @@ def create_run(
             marginal_cost, moving_cost, affordability_ratio, logit_temperature,
             lease_term, excess_supply, price_sensitivity, outside_option_quality,
             outside_option_cost, incumbency_bonus, soft_affordability_threshold,
-            burden_steepness, brand_pref_weight, quality_baseline, seed
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            burden_steepness, brand_pref_weight, brand_pref_income_corr,
+            brand_pref_noise, quality_baseline, seed
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             run_id, run_name, run_number, agent_type, episodes,
@@ -193,6 +244,7 @@ def create_run(
             params["outside_option_quality"], params["outside_option_cost"],
             params["incumbency_bonus"], params["soft_affordability_threshold"],
             params["burden_steepness"], params["brand_pref_weight"],
+            params["brand_pref_income_corr"], params["brand_pref_noise"],
             params["quality_baseline"], params["seed"],
         ],
     )
@@ -210,19 +262,15 @@ def insert_market_rows(
     """
     if not rows:
         return
-    # REVIEW(perf): executemany is row-by-row insertion — orders of magnitude slower than
-    # DuckDB bulk insert. Use conn.execute("INSERT INTO ... SELECT * FROM df") with a
-    # pandas DataFrame or pyarrow Table for 10-100x speedup on large datasets.
+    import pandas as pd
+
+    columns = [
+        "run_id", "timestep", "landlord_id", "price", "occupancy",
+        "revenue", "moves", "vacancies", "market_vacancy_rate",
+    ]
     full_rows = [(run_id, *row) for row in rows]
-    conn.executemany(
-        """
-        INSERT INTO market_history (
-            run_id, timestep, landlord_id, price, occupancy,
-            revenue, moves, vacancies, market_vacancy_rate
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        full_rows,
-    )
+    df = pd.DataFrame(full_rows, columns=columns)
+    conn.execute("INSERT INTO market_history SELECT * FROM df")
 
 
 def insert_tenant_rows(
@@ -236,16 +284,66 @@ def insert_tenant_rows(
     """
     if not rows:
         return
+    import pandas as pd
+
+    columns = [
+        "run_id", "timestep", "tenant_id", "income", "current_rent",
+        "landlord_id", "lease_timer", "brand_pref", "commute_cost",
+    ]
     full_rows = [(run_id, *row) for row in rows]
-    conn.executemany(
-        """
-        INSERT INTO tenant_history (
-            run_id, timestep, tenant_id, income, current_rent,
-            landlord_id, lease_timer, brand_pref, commute_cost
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        full_rows,
-    )
+    df = pd.DataFrame(full_rows, columns=columns)
+    conn.execute("INSERT INTO tenant_history SELECT * FROM df")
+
+
+def insert_panel_rows(
+    conn: duckdb.DuckDBPyConnection,
+    rows: list[tuple],
+) -> None:
+    """Batch insert experiment panel rows.
+
+    Each row tuple must match the experiment_panel column order:
+      (experiment_id, episode_id, timestep, landlord_id, condition,
+       price, occupancy, revenue, profit, vacancy_rate, market_mean_price,
+       moves, expiry_risk, hub_recommendation_action, hub_recommended_price,
+       landlord_action, complied, hub_reward, num_landlords, seed)
+    """
+    if not rows:
+        return
+    import pandas as pd
+
+    columns = [
+        "experiment_id", "episode_id", "timestep", "landlord_id", "condition",
+        "price", "occupancy", "revenue", "profit", "vacancy_rate",
+        "market_mean_price", "moves", "expiry_risk",
+        "hub_recommendation_action", "hub_recommended_price",
+        "landlord_action", "complied", "hub_reward",
+        "num_landlords", "seed",
+    ]
+    df = pd.DataFrame(rows, columns=columns)
+    conn.execute("INSERT INTO experiment_panel SELECT * FROM df")
+
+
+def insert_tenant_snapshot_rows(
+    conn: duckdb.DuckDBPyConnection,
+    rows: list[tuple],
+) -> None:
+    """Batch insert experiment tenant snapshot rows.
+
+    Each row: (experiment_id, episode_id, condition, timestep, tenant_id,
+               income, current_rent, landlord_id, lease_timer, brand_pref,
+               commute_cost, elasticity)
+    """
+    if not rows:
+        return
+    import pandas as pd
+
+    columns = [
+        "experiment_id", "episode_id", "condition", "timestep", "tenant_id",
+        "income", "current_rent", "landlord_id", "lease_timer",
+        "brand_pref", "commute_cost", "elasticity",
+    ]
+    df = pd.DataFrame(rows, columns=columns)
+    conn.execute("INSERT INTO experiment_tenant_snapshot SELECT * FROM df")
 
 
 def insert_summary_stats(

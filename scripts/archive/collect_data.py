@@ -26,6 +26,7 @@ _MODELS_DIR = _PROJECT_ROOT / "models"
 _DATA_DIR = _PROJECT_ROOT / "data"
 
 from src.config import add_simulation_args, sim_config_from_args, SimulationConfig
+from src.utils import next_sequential_dir
 from src.physics.engine import PhysicsEngine
 from src.physics.constants import (
     INCOME, CURRENT_RENT, LANDLORD_ID, LEASE_TIMER, BRAND_PREF, COMMUTE_COST
@@ -101,18 +102,10 @@ def _resolve_model(model_arg: str) -> ResolvedModel:
 
 
 def _next_run_number(run_name: str) -> int:
-    """Find the next sequential run number for a given run_name.
-
-    Scans existing run_N directories and returns max+1.
-    """
-    base = _DATA_DIR / run_name
-    max_index = 0
-    if base.exists():
-        for entry in base.iterdir():
-            match = re.fullmatch(r"run_(\d+)", entry.name)
-            if match:
-                max_index = max(max_index, int(match.group(1)))
-    return max_index + 1
+    """Find the next sequential run number for a given run_name."""
+    next_dir = next_sequential_dir(_DATA_DIR / run_name, "run")
+    # Extract the integer suffix from the path name (e.g. "run_3" -> 3)
+    return int(next_dir.name.split("_", 1)[1])
 
 
 # Flush tenant/market buffers every N timesteps
@@ -297,9 +290,12 @@ def main():
     # Initialize physics engine
     engine = PhysicsEngine(config)
 
-    # Randomize starting prices +/-10% to create immediate price dispersion
+    # Sample episode rent from log-uniform range and add per-landlord noise
+    from src.environment import sample_episode_rent
     rng = np.random.default_rng(config.seed)
-    initial_prices = config.initial_rent * rng.uniform(0.90, 1.10, config.num_landlords)
+    episode_rent = sample_episode_rent(rng, config)
+    spread = config.initial_price_noise
+    initial_prices = episode_rent * rng.uniform(1.0 - spread, 1.0 + spread, config.num_landlords)
 
     # Create agents
     agents = _create_agents(config, initial_prices, stochastic=args.stochastic)

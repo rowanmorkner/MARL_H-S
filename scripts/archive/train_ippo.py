@@ -13,28 +13,14 @@ Usage:
 """
 
 import argparse
-import re
 from pathlib import Path
 
 from src.config import add_simulation_args, sim_config_from_args
 from src.training import TrainingConfig, train_ippo
+from src.utils import next_sequential_dir
 
 _PROJECT_ROOT = Path(__file__).parent.parent
 _MODELS_DIR = _PROJECT_ROOT / "models"
-
-
-def _next_save_dir() -> Path:
-    """Find the next sequential save directory (models/ippo_1, ippo_2, ...).
-
-    Scans existing ippo_N directories under models/ and returns ippo_{max+1}.
-    """
-    max_index = 0
-    if _MODELS_DIR.exists():
-        for entry in _MODELS_DIR.iterdir():
-            match = re.fullmatch(r"ippo_(\d+)", entry.name)
-            if match:
-                max_index = max(max_index, int(match.group(1)))
-    return _MODELS_DIR / f"ippo_{max_index + 1}"
 
 
 def main():
@@ -78,7 +64,7 @@ def main():
 
     # Resolve auto-incremented save directory if not explicitly provided
     if args.save_dir is None:
-        args.save_dir = _next_save_dir()
+        args.save_dir = next_sequential_dir(_MODELS_DIR, "ippo")
 
     # Build configs from CLI args
     sim_config = sim_config_from_args(args)
@@ -102,7 +88,8 @@ def main():
     print(f"  Episode length: {sim_config.num_steps} months")
     print(f"\nEconomic parameters:")
     print(f"  Avg yearly income: ${sim_config.avg_yearly_income:,.0f}")
-    print(f"  Initial rent: ${sim_config.initial_rent:,.0f}/mo")
+    lo, hi = sim_config.initial_rent_range
+    print(f"  Initial rent: ${sim_config.initial_rent:,.0f}/mo (range: ${lo:,.0f}-${hi:,.0f})")
     print(f"  Marginal cost: ${sim_config.marginal_cost:,.0f}/mo")
     print(f"  Moving cost: ${sim_config.moving_cost:,.0f}")
     print(f"  Affordability ratio: {sim_config.affordability_ratio}")

@@ -62,7 +62,7 @@ In the RealPage model:
 The two-level architecture models this exactly. The Hub doesn't *control* prices — it *recommends* them. The strategic question is whether rational landlords will learn to follow recommendations that are collectively beneficial (collusive) even when short-term undercutting is tempting.
 
 ### Architecture Diagram
-
+"marginal_cost": 350.0,
 ```
                   ┌──────────────────────────────────────┐
                   │          Hub Agent (PPO)              │
