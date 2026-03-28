@@ -1,0 +1,1554 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.6.43">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+<meta name="author" content="Rowan Morkner">
+<meta name="dcterms.date" content="2026-03-13">
+
+<title>Algorithmic Pricing Coordination in Rental Housing Markets: A Multi-Agent Reinforcement Learning Analysis</title>
+<style>
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: min(4vw, 1.5em);}
+div.column{flex: auto; overflow-x: auto;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+</style>
+
+
+<script src="morkner_rowan_quantitative_files/libs/clipboard/clipboard.min.js"></script>
+<script src="morkner_rowan_quantitative_files/libs/quarto-html/quarto.js"></script>
+<script src="morkner_rowan_quantitative_files/libs/quarto-html/popper.min.js"></script>
+<script src="morkner_rowan_quantitative_files/libs/quarto-html/tippy.umd.min.js"></script>
+<script src="morkner_rowan_quantitative_files/libs/quarto-html/anchor.min.js"></script>
+<link href="morkner_rowan_quantitative_files/libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="morkner_rowan_quantitative_files/libs/quarto-html/quarto-syntax-highlighting-d4d76bf8491c20bad77d141916dc28e1.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="morkner_rowan_quantitative_files/libs/bootstrap/bootstrap.min.js"></script>
+<link href="morkner_rowan_quantitative_files/libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="morkner_rowan_quantitative_files/libs/bootstrap/bootstrap-8f6323afaa12a08564d1189ba29764c4.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+
+  <script src="https://cdnjs.cloudflare.com/polyfill/v3/polyfill.min.js?features=es6"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js" type="text/javascript"></script>
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN") {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+</head>
+
+<body>
+
+<div id="quarto-content" class="page-columns page-rows-contents page-layout-article">
+<div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+  <nav id="TOC" role="doc-toc" class="toc-active">
+    <h2 id="toc-title">Table of contents</h2>
+   
+  <ul>
+  <li><a href="#research-overview" id="toc-research-overview" class="nav-link active" data-scroll-target="#research-overview"><span class="header-section-number">1</span> Research Overview</a></li>
+  <li><a href="#summary-statistics" id="toc-summary-statistics" class="nav-link" data-scroll-target="#summary-statistics"><span class="header-section-number">2</span> Summary Statistics</a></li>
+  <li><a href="#market-analysis" id="toc-market-analysis" class="nav-link" data-scroll-target="#market-analysis"><span class="header-section-number">3</span> Market Analysis</a>
+  <ul class="collapse">
+  <li><a href="#income-distribution" id="toc-income-distribution" class="nav-link" data-scroll-target="#income-distribution"><span class="header-section-number">3.1</span> Income Distribution</a></li>
+  <li><a href="#price-trajectories" id="toc-price-trajectories" class="nav-link" data-scroll-target="#price-trajectories"><span class="header-section-number">3.2</span> Price Trajectories</a></li>
+  <li><a href="#steady-state-price-distribution" id="toc-steady-state-price-distribution" class="nav-link" data-scroll-target="#steady-state-price-distribution"><span class="header-section-number">3.3</span> Steady-State Price Distribution</a></li>
+  <li><a href="#price-premium-over-time" id="toc-price-premium-over-time" class="nav-link" data-scroll-target="#price-premium-over-time"><span class="header-section-number">3.4</span> Price Premium Over Time</a></li>
+  </ul></li>
+  <li><a href="#collusion-and-market-structure" id="toc-collusion-and-market-structure" class="nav-link" data-scroll-target="#collusion-and-market-structure"><span class="header-section-number">4</span> Collusion and Market Structure</a>
+  <ul class="collapse">
+  <li><a href="#price-correlation-heatmaps" id="toc-price-correlation-heatmaps" class="nav-link" data-scroll-target="#price-correlation-heatmaps"><span class="header-section-number">4.1</span> Price Correlation Heatmaps</a></li>
+  <li><a href="#market-concentration-hhi" id="toc-market-concentration-hhi" class="nav-link" data-scroll-target="#market-concentration-hhi"><span class="header-section-number">4.2</span> Market Concentration (HHI)</a></li>
+  <li><a href="#market-power-lerner-index" id="toc-market-power-lerner-index" class="nav-link" data-scroll-target="#market-power-lerner-index"><span class="header-section-number">4.3</span> Market Power (Lerner Index)</a></li>
+  <li><a href="#collusion-indicators" id="toc-collusion-indicators" class="nav-link" data-scroll-target="#collusion-indicators"><span class="header-section-number">4.4</span> Collusion Indicators</a></li>
+  </ul></li>
+  <li><a href="#welfare-analysis" id="toc-welfare-analysis" class="nav-link" data-scroll-target="#welfare-analysis"><span class="header-section-number">5</span> Welfare Analysis</a>
+  <ul class="collapse">
+  <li><a href="#vacancy-rate" id="toc-vacancy-rate" class="nav-link" data-scroll-target="#vacancy-rate"><span class="header-section-number">5.1</span> Vacancy Rate</a></li>
+  <li><a href="#tenant-mobility" id="toc-tenant-mobility" class="nav-link" data-scroll-target="#tenant-mobility"><span class="header-section-number">5.2</span> Tenant Mobility</a></li>
+  <li><a href="#rent-burden-distribution" id="toc-rent-burden-distribution" class="nav-link" data-scroll-target="#rent-burden-distribution"><span class="header-section-number">5.3</span> Rent Burden Distribution</a></li>
+  <li><a href="#rent-burden-by-income-quintile" id="toc-rent-burden-by-income-quintile" class="nav-link" data-scroll-target="#rent-burden-by-income-quintile"><span class="header-section-number">5.4</span> Rent Burden by Income Quintile</a></li>
+  </ul></li>
+  <li><a href="#hub-coordination-dynamics" id="toc-hub-coordination-dynamics" class="nav-link" data-scroll-target="#hub-coordination-dynamics"><span class="header-section-number">6</span> Hub Coordination Dynamics</a></li>
+  <li><a href="#regression-analysis" id="toc-regression-analysis" class="nav-link" data-scroll-target="#regression-analysis"><span class="header-section-number">7</span> Regression Analysis</a>
+  <ul class="collapse">
+  <li><a href="#main-specification-effect-of-algorithmic-pricing-on-rent" id="toc-main-specification-effect-of-algorithmic-pricing-on-rent" class="nav-link" data-scroll-target="#main-specification-effect-of-algorithmic-pricing-on-rent"><span class="header-section-number">7.1</span> Main Specification: Effect of Algorithmic Pricing on Rent</a></li>
+  <li><a href="#welfare-outcome-regressions" id="toc-welfare-outcome-regressions" class="nav-link" data-scroll-target="#welfare-outcome-regressions"><span class="header-section-number">7.2</span> Welfare Outcome Regressions</a></li>
+  <li><a href="#elasticity-estimates-by-income-quintile" id="toc-elasticity-estimates-by-income-quintile" class="nav-link" data-scroll-target="#elasticity-estimates-by-income-quintile"><span class="header-section-number">7.3</span> Elasticity Estimates by Income Quintile</a></li>
+  </ul></li>
+  <li><a href="#interpretation-of-coefficients" id="toc-interpretation-of-coefficients" class="nav-link" data-scroll-target="#interpretation-of-coefficients"><span class="header-section-number">8</span> Interpretation of Coefficients</a></li>
+  </ul>
+</nav>
+</div>
+<main class="content" id="quarto-document-content">
+
+<header id="title-block-header" class="quarto-title-block default">
+<div class="quarto-title">
+<h1 class="title">Algorithmic Pricing Coordination in Rental Housing Markets: A Multi-Agent Reinforcement Learning Analysis</h1>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    <div>
+    <div class="quarto-title-meta-heading">Author</div>
+    <div class="quarto-title-meta-contents">
+             <p>Rowan Morkner </p>
+          </div>
+  </div>
+    
+    <div>
+    <div class="quarto-title-meta-heading">Published</div>
+    <div class="quarto-title-meta-contents">
+      <p class="date">March 13, 2026</p>
+    </div>
+  </div>
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="research-overview" class="level2" data-number="1">
+<h2 data-number="1" class="anchored" data-anchor-id="research-overview"><span class="header-section-number">1</span> Research Overview</h2>
+<ul>
+<li><p><strong>Research Question:</strong> Does centralized algorithmic pricing coordination — modeling platforms like RealPage that recommend rental prices to competing landlords — lead to supracompetitive rents, tacit collusion, and reduced tenant welfare compared to independent competitive pricing?</p></li>
+<li><p><strong>Data Sources:</strong> Simulated market data generated by a multi-agent reinforcement learning (MARL) environment. Tenant income distributions are drawn from the American Community Survey (Census PUMS) for Sacramento, CA. Landlord agents learn pricing strategies via Proximal Policy Optimization (PPO). The experimental design uses matched-seed paired evaluation: identical market conditions are run under both an independent pricing regime (control) and a Hub-coordinated pricing regime (treatment), enabling causal inference.</p></li>
+<li><p><strong>Unit of Analysis:</strong> The primary unit of observation is the <strong>landlord-month</strong> panel (landlord <span class="math inline">\(i\)</span> in month <span class="math inline">\(t\)</span> of episode <span class="math inline">\(e\)</span>). For welfare analysis, the unit is the <strong>tenant-month</strong> panel. Each episode represents 10–20 years of simulated monthly rental market interactions.</p></li>
+<li><p><strong>Main Independent Variable:</strong> <code>Treatment</code> (binary indicator, 1 = Hub-coordinated pricing, 0 = independent pricing). In the treatment condition, a centralized Hub agent trained via reinforcement learning recommends prices to all landlords, who independently decide whether to comply. In the control condition, each landlord independently optimizes its own pricing policy via PPO.</p></li>
+</ul>
+</section>
+<section id="summary-statistics" class="level2" data-number="2">
+<h2 data-number="2" class="anchored" data-anchor-id="summary-statistics"><span class="header-section-number">2</span> Summary Statistics</h2>
+<table>
+<caption>
+Table 1, Panel A: Market-Level Summary Statistics by Pricing Regime
+</caption>
+<thead>
+<tr>
+<th style="text-align:left;">
+Variable
+</th>
+<th style="text-align:right;">
+Independent Pricing (IPPO)
+</th>
+<th style="text-align:right;">
+Hub-Coordinated Pricing
+</th>
+<th style="text-align:right;">
+Difference
+</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left;">
+Mean Price (<span class="math inline">\() &lt;/td&gt;
+   &lt;td style="text-align:right;"&gt; 729.06 &lt;/td&gt;
+   &lt;td style="text-align:right;"&gt; 833.62 &lt;/td&gt;
+   &lt;td style="text-align:right;"&gt; 104.55 &lt;/td&gt;
+  &lt;/tr&gt;
+  &lt;tr&gt;
+   &lt;td style="text-align:left;"&gt; SD Price (\)</span>)
+</td>
+<td style="text-align:right;">
+63.52
+</td>
+<td style="text-align:right;">
+53.98
+</td>
+<td style="text-align:right;">
+-9.54
+</td>
+</tr>
+<tr>
+<td style="text-align:left;">
+Mean Occupancy
+</td>
+<td style="text-align:right;">
+0.93
+</td>
+<td style="text-align:right;">
+0.91
+</td>
+<td style="text-align:right;">
+-0.02
+</td>
+</tr>
+<tr>
+<td style="text-align:left;">
+SD Occupancy
+</td>
+<td style="text-align:right;">
+0.08
+</td>
+<td style="text-align:right;">
+0.08
+</td>
+<td style="text-align:right;">
+0.00
+</td>
+</tr>
+<tr>
+<td style="text-align:left;">
+Mean Revenue (<span class="math inline">\() &lt;/td&gt;
+   &lt;td style="text-align:right;"&gt; 35758.48 &lt;/td&gt;
+   &lt;td style="text-align:right;"&gt; 40137.08 &lt;/td&gt;
+   &lt;td style="text-align:right;"&gt; 4378.61 &lt;/td&gt;
+  &lt;/tr&gt;
+  &lt;tr&gt;
+   &lt;td style="text-align:left;"&gt; Mean Profit (\)</span>)
+</td>
+<td style="text-align:right;">
+17208.48
+</td>
+<td style="text-align:right;">
+21587.08
+</td>
+<td style="text-align:right;">
+4378.61
+</td>
+</tr>
+<tr>
+<td style="text-align:left;">
+Mean Vacancy Rate
+</td>
+<td style="text-align:right;">
+0.02
+</td>
+<td style="text-align:right;">
+0.03
+</td>
+<td style="text-align:right;">
+0.02
+</td>
+</tr>
+<tr>
+<td style="text-align:left;">
+Mean Markup (Lerner)
+</td>
+<td style="text-align:right;">
+0.52
+</td>
+<td style="text-align:right;">
+0.58
+</td>
+<td style="text-align:right;">
+0.06
+</td>
+</tr>
+<tr>
+<td style="text-align:left;">
+Mean Moves (per period)
+</td>
+<td style="text-align:right;">
+45.52
+</td>
+<td style="text-align:right;">
+45.51
+</td>
+<td style="text-align:right;">
+-0.01
+</td>
+</tr>
+<tr>
+<td style="text-align:left;">
+N
+</td>
+<td style="text-align:right;">
+12000.00
+</td>
+<td style="text-align:right;">
+12000.00
+</td>
+<td style="text-align:right;">
+0.00
+</td>
+</tr>
+</tbody>
+</table>
+<p style="font-size:0.85em;color:#555;">
+<b>Note:</b> Unit of observation: landlord-month. Markup computed as Lerner Index: (Price - MC) / Price, where MC = 350 $/month. Experiments: sweep_N20_linear_b000_info_20260307_000322
+</p>
+<p><em>Table not yet generated:</em> table1b_tenant_summary.rds – run the corresponding analysis script first.</p>
+<table>
+<caption>
+Table 1, Panel C: Hub Coordination Statistics (Treatment Only)
+</caption>
+<thead>
+<tr>
+<th style="text-align:right;">
+Mean Compliance Rate
+</th>
+<th style="text-align:right;">
+SD Compliance Rate
+</th>
+<th style="text-align:right;">
+Mean Hub Reward
+</th>
+<th style="text-align:right;">
+Mean Recommended Price (<span class="math inline">\() &lt;/th&gt;
+   &lt;th style="text-align:right;"&gt; Mean Actual Price (\)</span>)
+</th>
+<th style="text-align:right;">
+N
+</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right;">
+0.779
+</td>
+<td style="text-align:right;">
+0.217
+</td>
+<td style="text-align:right;">
+10.798
+</td>
+<td style="text-align:right;">
+835.947
+</td>
+<td style="text-align:right;">
+833.617
+</td>
+<td style="text-align:right;">
+12000
+</td>
+</tr>
+</tbody>
+</table>
+<p style="font-size:0.85em;color:#555;">
+<b>Note:</b> Unit of observation: landlord-month in treatment condition. Compliance = fraction of periods where landlord followed hub recommendation.
+</p>
+</section>
+<section id="market-analysis" class="level2" data-number="3">
+<h2 data-number="3" class="anchored" data-anchor-id="market-analysis"><span class="header-section-number">3</span> Market Analysis</h2>
+<section id="income-distribution" class="level3" data-number="3.1">
+<h3 data-number="3.1" class="anchored" data-anchor-id="income-distribution"><span class="header-section-number">3.1</span> Income Distribution</h3>
+<p><img src="figures/fig01_income_distribution.png" class="img-fluid"></p>
+</section>
+<section id="price-trajectories" class="level3" data-number="3.2">
+<h3 data-number="3.2" class="anchored" data-anchor-id="price-trajectories"><span class="header-section-number">3.2</span> Price Trajectories</h3>
+<p><img src="figures/fig02_price_trajectories.png" class="img-fluid"></p>
+</section>
+<section id="steady-state-price-distribution" class="level3" data-number="3.3">
+<h3 data-number="3.3" class="anchored" data-anchor-id="steady-state-price-distribution"><span class="header-section-number">3.3</span> Steady-State Price Distribution</h3>
+<p><img src="figures/fig03_price_density.png" class="img-fluid"></p>
+</section>
+<section id="price-premium-over-time" class="level3" data-number="3.4">
+<h3 data-number="3.4" class="anchored" data-anchor-id="price-premium-over-time"><span class="header-section-number">3.4</span> Price Premium Over Time</h3>
+<p><img src="figures/fig12_price_premium.png" class="img-fluid"></p>
+</section>
+</section>
+<section id="collusion-and-market-structure" class="level2" data-number="4">
+<h2 data-number="4" class="anchored" data-anchor-id="collusion-and-market-structure"><span class="header-section-number">4</span> Collusion and Market Structure</h2>
+<section id="price-correlation-heatmaps" class="level3" data-number="4.1">
+<h3 data-number="4.1" class="anchored" data-anchor-id="price-correlation-heatmaps"><span class="header-section-number">4.1</span> Price Correlation Heatmaps</h3>
+<p><img src="figures/fig04_price_correlation_heatmap.png" class="img-fluid"></p>
+</section>
+<section id="market-concentration-hhi" class="level3" data-number="4.2">
+<h3 data-number="4.2" class="anchored" data-anchor-id="market-concentration-hhi"><span class="header-section-number">4.2</span> Market Concentration (HHI)</h3>
+<p><img src="figures/fig05_hhi_over_time.png" class="img-fluid"></p>
+</section>
+<section id="market-power-lerner-index" class="level3" data-number="4.3">
+<h3 data-number="4.3" class="anchored" data-anchor-id="market-power-lerner-index"><span class="header-section-number">4.3</span> Market Power (Lerner Index)</h3>
+<p><img src="figures/fig06_markup_over_time.png" class="img-fluid"></p>
+</section>
+<section id="collusion-indicators" class="level3" data-number="4.4">
+<h3 data-number="4.4" class="anchored" data-anchor-id="collusion-indicators"><span class="header-section-number">4.4</span> Collusion Indicators</h3>
+<table>
+<caption>
+Table 4: Collusion Indicators by Pricing Regime
+</caption>
+<thead>
+<tr>
+<th style="text-align:left;">
+Condition
+</th>
+<th style="text-align:left;">
+Price CV (mean)
+</th>
+<th style="text-align:left;">
+Pairwise Price Correlation
+</th>
+<th style="text-align:left;">
+Convergence Step (mean)
+</th>
+<th style="text-align:left;">
+Steady-State Lerner Index
+</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left;">
+Independent Pricing (IPPO)
+</td>
+<td style="text-align:left;">
+0.055 (0.017)
+</td>
+<td style="text-align:left;">
+0.519 (0.098)
+</td>
+<td style="text-align:left;">
+6.8 (1.5)
+</td>
+<td style="text-align:left;">
+0.510 (0.026)
+</td>
+</tr>
+<tr>
+<td style="text-align:left;">
+Hub-Coordinated Pricing
+</td>
+<td style="text-align:left;">
+0.048 (0.016)
+</td>
+<td style="text-align:left;">
+0.353 (0.122)
+</td>
+<td style="text-align:left;">
+6.4 (1.1)
+</td>
+<td style="text-align:left;">
+0.576 (0.019)
+</td>
+</tr>
+</tbody>
+</table>
+<p style="font-size:0.85em;color:#555;">
+<b>Note:</b> Price CV = coefficient of variation (SD/mean) of landlord prices per timestep. Pairwise correlation = mean Pearson correlation of landlord price series. Convergence step = first month where price CV &lt; 5%. Lerner Index = (P - MC) / P, computed in steady state (last half of simulation). Standard deviations in parentheses. Higher correlation and lower CV indicate coordinated pricing.
+</p>
+</section>
+</section>
+<section id="welfare-analysis" class="level2" data-number="5">
+<h2 data-number="5" class="anchored" data-anchor-id="welfare-analysis"><span class="header-section-number">5</span> Welfare Analysis</h2>
+<section id="vacancy-rate" class="level3" data-number="5.1">
+<h3 data-number="5.1" class="anchored" data-anchor-id="vacancy-rate"><span class="header-section-number">5.1</span> Vacancy Rate</h3>
+<p><img src="figures/fig09_vacancy_over_time.png" class="img-fluid"></p>
+</section>
+<section id="tenant-mobility" class="level3" data-number="5.2">
+<h3 data-number="5.2" class="anchored" data-anchor-id="tenant-mobility"><span class="header-section-number">5.2</span> Tenant Mobility</h3>
+<p><img src="figures/fig10_tenant_mobility.png" class="img-fluid"></p>
+</section>
+<section id="rent-burden-distribution" class="level3" data-number="5.3">
+<h3 data-number="5.3" class="anchored" data-anchor-id="rent-burden-distribution"><span class="header-section-number">5.3</span> Rent Burden Distribution</h3>
+<p><img src="figures/fig07_rent_burden_distribution.png" class="img-fluid"></p>
+</section>
+<section id="rent-burden-by-income-quintile" class="level3" data-number="5.4">
+<h3 data-number="5.4" class="anchored" data-anchor-id="rent-burden-by-income-quintile"><span class="header-section-number">5.4</span> Rent Burden by Income Quintile</h3>
+<p><img src="figures/fig08_burden_by_quintile.png" class="img-fluid"></p>
+</section>
+</section>
+<section id="hub-coordination-dynamics" class="level2" data-number="6">
+<h2 data-number="6" class="anchored" data-anchor-id="hub-coordination-dynamics"><span class="header-section-number">6</span> Hub Coordination Dynamics</h2>
+<p><img src="figures/fig11_hub_compliance.png" class="img-fluid"></p>
+</section>
+<section id="regression-analysis" class="level2" data-number="7">
+<h2 data-number="7" class="anchored" data-anchor-id="regression-analysis"><span class="header-section-number">7</span> Regression Analysis</h2>
+<section id="main-specification-effect-of-algorithmic-pricing-on-rent" class="level3" data-number="7.1">
+<h3 data-number="7.1" class="anchored" data-anchor-id="main-specification-effect-of-algorithmic-pricing-on-rent"><span class="header-section-number">7.1</span> Main Specification: Effect of Algorithmic Pricing on Rent</h3>
+<!-- preamble start -->
+<pre><code>&lt;script&gt;</code></pre>
+<p>// TinyTable JavaScript Framework // Function factory for creating table-specific operations window.TinyTable = { // Helper to create Tabulator instance with Luxon dependency createTabulator: function(elementId, config) { const { DateTime } = window.luxon || {}; return new Tabulator(elementId, { dependencies: { DateTime }, …config }); },</p>
+<p>createTableFunctions: function (tableId) { const spans = []; // {top, left, rowspan, colspan}</p>
+<pre><code>function resolveToAnchor(i, j) {
+  // find if (i,j) is inside any span; return that span's anchor if so
+  for (const s of spans) {
+    if (
+      i &gt;= s.top &amp;&amp; i &lt; s.top + s.rowspan &amp;&amp;
+      j &gt;= s.left &amp;&amp; j &lt; s.left + s.colspan
+    ) {
+      return { i: s.top, j: s.left };
+    }
+  }
+  return { i, j };
+}
+
+return {
+  styleCell: function (i, j, css_id) {
+    // normalize possible string indices
+    i = +i; j = +j;
+
+    const table = document.getElementById(tableId);
+    const { i: ai, j: aj } = resolveToAnchor(i, j);
+    const cell = table.querySelector(`[data-row="${ai}"][data-col="${aj}"]`);
+    if (!cell) return; // silently skip if not found (e.g., removed)
+    cell.classList.add(css_id);
+  },
+
+  spanCell: function (i, j, rowspan, colspan) {
+    i = +i; j = +j;
+
+    const table = document.getElementById(tableId);
+    const targetCell = table.querySelector(`[data-row="${i}"][data-col="${j}"]`);
+    if (!targetCell) {
+      console.warn(`Cell at (${i}, ${j}) not found.`);
+      return;
+    }
+
+    // record span so future styleCell calls map to the anchor
+    spans.push({ top: i, left: j, rowspan, colspan });
+
+    // remove covered cells (except anchor)
+    const cellsToRemove = [];
+    for (let r = 0; r &lt; rowspan; r++) {
+      for (let c = 0; c &lt; colspan; c++) {
+        if (r === 0 &amp;&amp; c === 0) continue;
+        const cell = table.querySelector(`[data-row="${i + r}"][data-col="${j + c}"]`);
+        if (cell) cellsToRemove.push(cell);
+      }
+    }
+    cellsToRemove.forEach(cell =&gt; cell.remove());
+
+    // set HTML attributes for clarity/serialization
+    targetCell.setAttribute('rowspan', rowspan);
+    targetCell.setAttribute('colspan', colspan);
+  }
+};</code></pre>
+<p>} };</p>
+<p>// ============================================================================= // TABULATOR CUSTOM FORMATTERS (revised) // =============================================================================</p>
+<p>// SVG sparkline function tinytable_sparkline(cell, p = {}) { let values = cell.getValue() ?? []; if (!Array.isArray(values)) values = [values]; // coerce to finite numbers &amp; strip NaNs values = values.map(Number).filter(Number.isFinite); const n = values.length; if (n === 0) return ““;</p>
+<p>const w = p.width ?? 120, h = p.height ?? 30, pad = p.pad ?? 2; const color = p.color ?? “currentColor”, sw = p.strokeWidth ?? 1.5; const fill = p.fillArea ?? false; const showDots = p.showDots ?? false; const dotR = p.dotRadius ?? 1.75; const ariaLabel = p.ariaLabel ?? <code>sparkline with ${n} points</code>;</p>
+<p>// single pass for min/max let min = Infinity, max = -Infinity; for (let v of values) { if (v &lt; min) min = v; if (v &gt; max) max = v; } const span = (max - min) || 1;</p>
+<p>const x = i =&gt; pad + (i * (w - 2 * pad)) / Math.max(n - 1, 1); const y = v =&gt; h - pad - ((v - min) * (h - 2 * pad)) / span;</p>
+<p>let d = <code>M ${x(0)},${y(values[0])}</code>; for (let i = 1; i &lt; n; i++) d += <code>L ${x(i)},${y(values[i])}</code>;</p>
+<p>const NS = “http://www.w3.org/2000/svg”; const svg = document.createElementNS(NS, “svg”); svg.setAttribute(“viewBox”, <code>0 0 ${w} ${h}</code>); svg.setAttribute(“width”, w); svg.setAttribute(“height”, h); svg.setAttribute(“role”, “img”); svg.setAttribute(“aria-label”, ariaLabel);</p>
+<p>const path = document.createElementNS(NS, “path”); path.setAttribute(“stroke”, color); path.setAttribute(“stroke-width”, sw); path.setAttribute(“vector-effect”, “non-scaling-stroke”);</p>
+<p>if (fill) { const area = document.createElementNS(NS, “path”); area.setAttribute(“d”, d + <code>L ${x(n - 1)},${h - pad} L ${x(0)},${h - pad} Z</code>); area.setAttribute(“fill”, color); area.setAttribute(“fill-opacity”, p.fillOpacity ?? 0.25); svg.appendChild(area); path.setAttribute(“d”, d); path.setAttribute(“fill”, “none”); } else { path.setAttribute(“d”, d); path.setAttribute(“fill”, “none”); } svg.appendChild(path);</p>
+<p>if (showDots) { const dot = (i) =&gt; { const c = document.createElementNS(NS, “circle”); c.setAttribute(“cx”, x(i)); c.setAttribute(“cy”, y(values[i])); c.setAttribute(“r”, dotR); c.setAttribute(“fill”, color); return c; }; if (p.dots === “end”) svg.appendChild(dot(n - 1)); else if (p.dots === “minmax”) { const iMin = values.indexOf(min), iMax = values.indexOf(max); svg.appendChild(dot(iMin)); svg.appendChild(dot(iMax)); } else if (p.dots === true) { for (let i = 0; i &lt; n; i++) svg.appendChild(dot(i)); } }</p>
+<p>if (p.title) { const title = document.createElementNS(NS, “title”); title.textContent = p.title; svg.appendChild(title); }</p>
+<p>return svg; }</p>
+<p>// Canvas histogram function tinytable_histogram(cell, p = {}) { let data = cell.getValue() ?? []; if (!Array.isArray(data)) data = [data]; data = data.map(Number).filter(Number.isFinite); const n = data.length; if (n === 0) return ““;</p>
+<p>const cssWidth = p.width ?? 120; const cssHeight = p.height ?? 30; const color = p.color ?? “currentColor”; const gap = p.gap ?? 1; // px gap between bars const pad = p.pad ?? 0; // inner padding const ariaLabel = p.ariaLabel ?? <code>histogram with ${n} observations</code>;</p>
+<p>// robust bins: Sturges as default; allow override const k = Math.max(1, Math.min(64, p.bins ?? Math.ceil(Math.log2(n) + 1)));</p>
+<p>// stats let min = Infinity, max = -Infinity; for (let v of data) { if (v &lt; min) min = v; if (v &gt; max) max = v; }</p>
+<p>// zero-range safeguard -&gt; single centered bar const range = max - min; const binWidth = range &gt; 0 ? range / k : 1;</p>
+<p>const bins = new Array(k).fill(0); if (range === 0) { // put all mass in the middle bin bins[Math.floor(k / 2)] = n; } else { for (let v of data) { let idx = Math.floor((v - min) / binWidth); if (idx &gt;= k) idx = k - 1; // clamp max edge bins[idx]++; } } const maxCount = Math.max(…bins, 1);</p>
+<p>// HiDPI / Retina crispness const dpr = window.devicePixelRatio || 1; const canvas = document.createElement(“canvas”); canvas.width = Math.round(cssWidth * dpr); canvas.height = Math.round(cssHeight * dpr); canvas.style.width = cssWidth + “px”; canvas.style.height = cssHeight + “px”; canvas.setAttribute(“role”, “img”); canvas.setAttribute(“aria-label”, ariaLabel);</p>
+<p>const ctx = canvas.getContext(“2d”); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, cssWidth, cssHeight); ctx.fillStyle = color;</p>
+<p>const innerW = cssWidth - pad * 2; const innerH = cssHeight - pad * 2; const barW = innerW / k;</p>
+<p>for (let i = 0; i &lt; k; i++) { const h = (bins[i] / maxCount) * innerH; const x = pad + i * barW; const y = cssHeight - pad - h; // 0.5 translate helps crisp vertical edges on some displays ctx.fillRect(Math.round(x) + 0.5, Math.floor(y), Math.max(0, barW - gap), Math.ceil(h)); }</p>
+<p>if (p.title) canvas.title = p.title; return canvas; }</p>
+<p>// Unified sorter that uses hidden rank field function tinytable_rank_sorter(a, b, aRow, bRow, column, dir, sorterParams) { const rankField = sorterParams.rankField; const aVal = aRow.getData()[rankField] || 0; const bVal = bRow.getData()[rankField] || 0; return aVal - bVal; } </p>
+<pre><code>&lt;script&gt;
+  // Create table-specific functions using external factory
+  const tableFns_54umbud0l8eoe6jjfc6g = TinyTable.createTableFunctions("tinytable_54umbud0l8eoe6jjfc6g");
+  // tinytable span after
+  window.addEventListener('load', function () {
+      var cellsToStyle = [
+        // tinytable style arrays after
+      { positions: [ { i: '11', j: 2 }, { i: '11', j: 3 }, { i: '11', j: 4 }, { i: '11', j: 5 }, { i: '11', j: 6 } ], css_id: 'tinytable_css_0jilqihqksjp5nh5w7th',}, 
+      { positions: [ { i: '8', j: 2 }, { i: '8', j: 3 }, { i: '8', j: 4 }, { i: '8', j: 5 }, { i: '8', j: 6 } ], css_id: 'tinytable_css_g94ot3d308k8y15hq7ak',}, 
+      { positions: [ { i: '1', j: 2 }, { i: '2', j: 2 }, { i: '3', j: 2 }, { i: '4', j: 2 }, { i: '5', j: 2 }, { i: '6', j: 2 }, { i: '7', j: 2 }, { i: '9', j: 2 }, { i: '10', j: 2 }, { i: '1', j: 3 }, { i: '2', j: 3 }, { i: '3', j: 3 }, { i: '4', j: 3 }, { i: '5', j: 3 }, { i: '6', j: 3 }, { i: '7', j: 3 }, { i: '9', j: 3 }, { i: '10', j: 3 }, { i: '1', j: 4 }, { i: '2', j: 4 }, { i: '3', j: 4 }, { i: '4', j: 4 }, { i: '5', j: 4 }, { i: '6', j: 4 }, { i: '7', j: 4 }, { i: '9', j: 4 }, { i: '10', j: 4 }, { i: '1', j: 5 }, { i: '2', j: 5 }, { i: '3', j: 5 }, { i: '4', j: 5 }, { i: '5', j: 5 }, { i: '6', j: 5 }, { i: '7', j: 5 }, { i: '9', j: 5 }, { i: '10', j: 5 }, { i: '1', j: 6 }, { i: '2', j: 6 }, { i: '3', j: 6 }, { i: '4', j: 6 }, { i: '5', j: 6 }, { i: '6', j: 6 }, { i: '7', j: 6 }, { i: '9', j: 6 }, { i: '10', j: 6 } ], css_id: 'tinytable_css_ug13eg899l7t154zxz93',}, 
+      { positions: [ { i: '0', j: 2 }, { i: '0', j: 3 }, { i: '0', j: 4 }, { i: '0', j: 5 }, { i: '0', j: 6 } ], css_id: 'tinytable_css_1kmc7zuhn0tovnr4s2tu',}, 
+      { positions: [ { i: '11', j: 1 } ], css_id: 'tinytable_css_nakkn59jkg83im1ut5i0',}, 
+      { positions: [ { i: '8', j: 1 } ], css_id: 'tinytable_css_aef98i2eu53rya1fwo9r',}, 
+      { positions: [ { i: '1', j: 1 }, { i: '2', j: 1 }, { i: '3', j: 1 }, { i: '4', j: 1 }, { i: '5', j: 1 }, { i: '6', j: 1 }, { i: '7', j: 1 }, { i: '9', j: 1 }, { i: '10', j: 1 } ], css_id: 'tinytable_css_ixh7lwapjh0yj7thdfrz',}, 
+      { positions: [ { i: '0', j: 1 } ], css_id: 'tinytable_css_sxnuvw49h8ht3727kx6w',}, 
+      ];
+
+      // Loop over the arrays to style the cells
+      cellsToStyle.forEach(function (group) {
+          group.positions.forEach(function (cell) {
+              tableFns_54umbud0l8eoe6jjfc6g.styleCell(cell.i, cell.j, group.css_id);
+          });
+      });
+  });
+&lt;/script&gt;
+
+&lt;style&gt;</code></pre>
+<p>/* ======================================================================== * tinytable CSS - Core styling for HTML table output * ======================================================================== */</p>
+<p>/* ======================================================================== * CSS Custom Properties (Theme Variables) * ======================================================================== <em>/ .tinytable { /</em> Colors */ –tt-text-color: inherit; –tt-line-color: black; –tt-border-color: var(–tt-line-color); –tt-striped-bg: rgba(0, 0, 0, .05); –tt-hover-bg: rgba(0, 0, 0, .075); –tt-background-color: transparent; –tt-footnote-bg: var(–tt-background-color);</p>
+<pre><code>/* Spacing */
+--tt-cell-padding: .5rem;
+--tt-cell-padding-sm: calc(var(--tt-cell-padding) / 2);
+--tt-table-margin: .5rem 0;
+--tt-caption-padding: .5rem 0;
+--tt-footnote-padding: .2rem .5rem;
+--tt-footnote-first-padding-top: .5rem;
+--tt-footnote-gap: .1rem;
+--tt-container-padding: 10px;
+
+/* Typography */
+--tt-font-size-footnote: 0.875rem;
+--tt-font-size-caption: 1rem;
+--tt-font-size-sup: 0.75em;
+--tt-line-height-footnote: 1.25;
+--tt-line-height-footnote-tight: 1.2;
+--tt-font-weight-header: normal;
+
+/* Alignment */
+--tt-cell-valign: top;
+--tt-header-align: left;
+--tt-header-valign: bottom;
+--tt-caption-align: var(--tt-header-align);
+--tt-caption-side: top;
+
+/* Layout */
+--tt-table-width: 100%;
+
+/* Border widths */
+--tt-border-width: 1px;
+--tt-border-width-tbody: 2px;</code></pre>
+<p>}</p>
+<p>/* ======================================================================== * Base Table Styles * ======================================================================== */ .tinytable { width: var(–tt-table-width); margin: var(–tt-table-margin); border-collapse: collapse; background-color: var(–tt-background-color); color: var(–tt-text-color); font-family: inherit; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }</p>
+<p>.tinytable * { font-family: inherit; }</p>
+<p>/* ======================================================================== * Cell Styles * ======================================================================== */ .tinytable th, .tinytable td { position: relative; padding: var(–tt-cell-padding); vertical-align: var(–tt-cell-valign); }</p>
+<p>.tinytable thead th { text-align: var(–tt-header-align); vertical-align: var(–tt-header-valign); font-weight: var(–tt-font-weight-header); border-bottom: none; }</p>
+<p>.tinytable thead th[align=“center”] { text-align: center; }</p>
+<p>.tinytable tbody + tbody { border-top: var(–tt-border-width-tbody) solid var(–tt-border-color); }</p>
+<p>/* ======================================================================== * Table Variants * ======================================================================== */</p>
+<p>/* Small padding variant */ .tinytable-sm th, .tinytable-sm td { padding: var(–tt-cell-padding-sm); }</p>
+<p>/* Bordered variant */ .tinytable-bordered { border: var(–tt-border-width) solid var(–tt-border-color); }</p>
+<p>.tinytable-bordered th, .tinytable-bordered td { border: var(–tt-border-width) solid var(–tt-border-color); }</p>
+<p>/* Striped rows variant */ .tinytable-striped tbody tr:nth-of-type(odd) { background-color: var(–tt-striped-bg); }</p>
+<p>/* Hover effect variant */ .tinytable-hover tbody tr:hover { background-color: var(–tt-hover-bg); }</p>
+<p>/* Responsive wrapper */ .tinytable-responsive { width: var(–tt-table-width); overflow-x: auto; -webkit-overflow-scrolling: touch; }</p>
+<p>/* ======================================================================== * Custom Border System (Pseudo-elements) * ======================================================================== */ .tinytable :is(td, th)[class*=“tinytable_css_”] { position: relative;</p>
+<pre><code>/* Border control variables */
+--border-top: 0;
+--border-right: 0;
+--border-bottom: 0;
+--border-left: 0;
+
+/* Border color variables */
+--line-color-top: currentColor;
+--line-color-right: currentColor;
+--line-color-bottom: currentColor;
+--line-color-left: currentColor;
+
+/* Border width variables */
+--line-width-top: 0.1em;
+--line-width-right: 0.1em;
+--line-width-bottom: 0.1em;
+--line-width-left: 0.1em;
+
+/* Border trim variables */
+--trim-top-left: 0%;
+--trim-top-right: 0%;
+--trim-right-top: 0%;
+--trim-right-bottom: 0%;
+--trim-bottom-left: 0%;
+--trim-bottom-right: 0%;
+--trim-left-top: 0%;
+--trim-left-bottom: 0%;</code></pre>
+<p>}</p>
+<p>/* Top, left, and right borders using ::before <em>/ .tinytable :is(td, th)[class*=“tinytable_css_”]::before { content: ““; position: absolute; top: var(–trim-top-left, var(–trim-top-right, 0)); left: var(–trim-left-top, 0); right: var(–trim-right-top, 0); bottom: 0; pointer-events: none; z-index: 1; border-top: calc(var(–border-top) </em> var(–line-width-top)) solid var(–line-color-top); border-right: calc(var(–border-right) * var(–line-width-right)) solid var(–line-color-right); border-left: calc(var(–border-left) * var(–line-width-left)) solid var(–line-color-left); }</p>
+<p>/* Bottom border using ::after <em>/ .tinytable :is(td, th)[class*=“tinytable_css_”]::after { content: ““; position: absolute; left: var(–trim-bottom-left, 0); right: var(–trim-bottom-right, 0); bottom: var(–trim-left-bottom, var(–trim-right-bottom, 0)); height: calc(var(–border-bottom) </em> var(–line-width-bottom)); background: var(–line-color-bottom); pointer-events: none; z-index: 2; }</p>
+<p>/* ======================================================================== * Container and Layout Components * ======================================================================== */ .tinytable-container { padding: var(–tt-container-padding); overflow-x: auto; overflow-y: auto; width: auto; height: auto; }</p>
+<p>/* ======================================================================== * Caption Styling * ======================================================================== */ .tinytable caption { padding: var(–tt-caption-padding); caption-side: var(–tt-caption-side); font-size: var(–tt-font-size-caption); text-align: var(–tt-caption-align); }</p>
+<p>/* ======================================================================== * Footnotes and Table Footer * ======================================================================== */</p>
+<p>.tinytable tfoot tr:first-child td { padding-top: var(–tt-footnote-first-padding-top); }</p>
+<p>.tinytable tfoot td { padding: var(–tt-footnote-padding); font-size: var(–tt-font-size-footnote); line-height: var(–tt-line-height-footnote); background-color: var(–tt-footnote-bg); }</p>
+<p>/* Remove extra gap between footnote rows */ .tinytable tfoot tr + tr td { padding-top: var(–tt-footnote-gap); }</p>
+<p>/* Make superscripts not inflate line boxes */ .tinytable tfoot sup { font-size: var(–tt-font-size-sup); line-height: 0; vertical-align: text-top; }</p>
+<p>/* Slightly tighter for wrapped footnote text */ .tinytable tfoot tr:nth-child(n+2) td { line-height: var(–tt-line-height-footnote-tight); }</p>
+
+<pre><code>&lt;style&gt;
+/* tinytable css entries after */
+#tinytable_54umbud0l8eoe6jjfc6g td.tinytable_css_0jilqihqksjp5nh5w7th, #tinytable_54umbud0l8eoe6jjfc6g th.tinytable_css_0jilqihqksjp5nh5w7th {  position: relative; --border-bottom: 1; --border-left: 0; --border-right: 0; --border-top: 0; --line-color-bottom: var(--tt-line-color); --line-color-left: var(--tt-line-color); --line-color-right: var(--tt-line-color); --line-color-top: var(--tt-line-color); --line-width-bottom: 0.08em; --line-width-left: 0.1em; --line-width-right: 0.1em; --line-width-top: 0.1em; --trim-bottom-left: 0%; --trim-bottom-right: 0%; --trim-left-bottom: 0%; --trim-left-top: 0%; --trim-right-bottom: 0%; --trim-right-top: 0%; --trim-top-left: 0%; --trim-top-right: 0%; ; text-align: center }
+#tinytable_54umbud0l8eoe6jjfc6g td.tinytable_css_g94ot3d308k8y15hq7ak, #tinytable_54umbud0l8eoe6jjfc6g th.tinytable_css_g94ot3d308k8y15hq7ak {  position: relative; --border-bottom: 1; --border-left: 0; --border-right: 0; --border-top: 0; --line-color-bottom: var(--tt-line-color); --line-color-left: var(--tt-line-color); --line-color-right: var(--tt-line-color); --line-color-top: var(--tt-line-color); --line-width-bottom: 0.05em; --line-width-left: 0.1em; --line-width-right: 0.1em; --line-width-top: 0.1em; --trim-bottom-left: 0%; --trim-bottom-right: 0%; --trim-left-bottom: 0%; --trim-left-top: 0%; --trim-right-bottom: 0%; --trim-right-top: 0%; --trim-top-left: 0%; --trim-top-right: 0%; ; text-align: center }
+#tinytable_54umbud0l8eoe6jjfc6g td.tinytable_css_ug13eg899l7t154zxz93, #tinytable_54umbud0l8eoe6jjfc6g th.tinytable_css_ug13eg899l7t154zxz93 { text-align: center }
+#tinytable_54umbud0l8eoe6jjfc6g td.tinytable_css_1kmc7zuhn0tovnr4s2tu, #tinytable_54umbud0l8eoe6jjfc6g th.tinytable_css_1kmc7zuhn0tovnr4s2tu {  position: relative; --border-bottom: 1; --border-left: 0; --border-right: 0; --border-top: 1; --line-color-bottom: var(--tt-line-color); --line-color-left: var(--tt-line-color); --line-color-right: var(--tt-line-color); --line-color-top: var(--tt-line-color); --line-width-bottom: 0.05em; --line-width-left: 0.1em; --line-width-right: 0.1em; --line-width-top: 0.08em; --trim-bottom-left: 0%; --trim-bottom-right: 0%; --trim-left-bottom: 0%; --trim-left-top: 0%; --trim-right-bottom: 0%; --trim-right-top: 0%; --trim-top-left: 0%; --trim-top-right: 0%; ; text-align: center }
+#tinytable_54umbud0l8eoe6jjfc6g td.tinytable_css_nakkn59jkg83im1ut5i0, #tinytable_54umbud0l8eoe6jjfc6g th.tinytable_css_nakkn59jkg83im1ut5i0 {  position: relative; --border-bottom: 1; --border-left: 0; --border-right: 0; --border-top: 0; --line-color-bottom: var(--tt-line-color); --line-color-left: var(--tt-line-color); --line-color-right: var(--tt-line-color); --line-color-top: var(--tt-line-color); --line-width-bottom: 0.08em; --line-width-left: 0.1em; --line-width-right: 0.1em; --line-width-top: 0.1em; --trim-bottom-left: 0%; --trim-bottom-right: 0%; --trim-left-bottom: 0%; --trim-left-top: 0%; --trim-right-bottom: 0%; --trim-right-top: 0%; --trim-top-left: 0%; --trim-top-right: 0%; ; text-align: left }
+#tinytable_54umbud0l8eoe6jjfc6g td.tinytable_css_aef98i2eu53rya1fwo9r, #tinytable_54umbud0l8eoe6jjfc6g th.tinytable_css_aef98i2eu53rya1fwo9r {  position: relative; --border-bottom: 1; --border-left: 0; --border-right: 0; --border-top: 0; --line-color-bottom: var(--tt-line-color); --line-color-left: var(--tt-line-color); --line-color-right: var(--tt-line-color); --line-color-top: var(--tt-line-color); --line-width-bottom: 0.05em; --line-width-left: 0.1em; --line-width-right: 0.1em; --line-width-top: 0.1em; --trim-bottom-left: 0%; --trim-bottom-right: 0%; --trim-left-bottom: 0%; --trim-left-top: 0%; --trim-right-bottom: 0%; --trim-right-top: 0%; --trim-top-left: 0%; --trim-top-right: 0%; ; text-align: left }
+#tinytable_54umbud0l8eoe6jjfc6g td.tinytable_css_ixh7lwapjh0yj7thdfrz, #tinytable_54umbud0l8eoe6jjfc6g th.tinytable_css_ixh7lwapjh0yj7thdfrz { text-align: left }
+#tinytable_54umbud0l8eoe6jjfc6g td.tinytable_css_sxnuvw49h8ht3727kx6w, #tinytable_54umbud0l8eoe6jjfc6g th.tinytable_css_sxnuvw49h8ht3727kx6w {  position: relative; --border-bottom: 1; --border-left: 0; --border-right: 0; --border-top: 1; --line-color-bottom: var(--tt-line-color); --line-color-left: var(--tt-line-color); --line-color-right: var(--tt-line-color); --line-color-top: var(--tt-line-color); --line-width-bottom: 0.05em; --line-width-left: 0.1em; --line-width-right: 0.1em; --line-width-top: 0.08em; --trim-bottom-left: 0%; --trim-bottom-right: 0%; --trim-left-bottom: 0%; --trim-left-top: 0%; --trim-right-bottom: 0%; --trim-right-top: 0%; --trim-top-left: 0%; --trim-top-right: 0%; ; text-align: left }
+&lt;/style&gt;
+&lt;div class="container"&gt;
+  &lt;table class="tinytable" id="tinytable_54umbud0l8eoe6jjfc6g" style="width: auto; margin-left: auto; margin-right: auto;" data-quarto-disable-processing='true'&gt;
+    &lt;caption&gt;Table 2: Effect of Algorithmic Pricing Coordination on Log Rent&lt;/caption&gt;
+    &lt;thead&gt;
+          &lt;tr&gt;
+            &lt;th scope="col" data-row="0" data-col="1"&gt; &lt;/th&gt;
+            &lt;th scope="col" data-row="0" data-col="2"&gt;(1)&lt;/th&gt;
+            &lt;th scope="col" data-row="0" data-col="3"&gt;(2)&lt;/th&gt;
+            &lt;th scope="col" data-row="0" data-col="4"&gt;(3)&lt;/th&gt;
+            &lt;th scope="col" data-row="0" data-col="5"&gt;(4)&lt;/th&gt;
+            &lt;th scope="col" data-row="0" data-col="6"&gt;(5)&lt;/th&gt;
+          &lt;/tr&gt;
+    &lt;/thead&gt;
+    &lt;tfoot&gt;&lt;tr&gt;&lt;td colspan='6'&gt;* p &lt; 0.1, ** p &lt; 0.05, *** p &lt; 0.01&lt;/td&gt;&lt;/tr&gt;</code></pre>
+
+
+Dependent variable: ln(Monthly Rent). Standard errors clustered at the episode level in parentheses.
+
+
+
+
+Treatment = 1 if landlord prices are coordinated by the Hub agent (algorithmic pricing platform).
+
+
+
+
+Sample: sweep_N20_linear_b000_info_20260307_000322 . Marginal cost = $ 350 /month.
+
+
+
+<pre><code>    &lt;tbody&gt;
+            &lt;tr&gt;
+              &lt;td data-row="1" data-col="1"&gt;Hub Coordination (Treatment)&lt;/td&gt;
+              &lt;td data-row="1" data-col="2"&gt;0.135***&lt;/td&gt;
+              &lt;td data-row="1" data-col="3"&gt;0.135***&lt;/td&gt;
+              &lt;td data-row="1" data-col="4"&gt;0.135***&lt;/td&gt;
+              &lt;td data-row="1" data-col="5"&gt;0.135***&lt;/td&gt;
+              &lt;td data-row="1" data-col="6"&gt;0.115***&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="2" data-col="1"&gt;&lt;/td&gt;
+              &lt;td data-row="2" data-col="2"&gt;(0.005)&lt;/td&gt;
+              &lt;td data-row="2" data-col="3"&gt;(0.005)&lt;/td&gt;
+              &lt;td data-row="2" data-col="4"&gt;(0.005)&lt;/td&gt;
+              &lt;td data-row="2" data-col="5"&gt;(0.005)&lt;/td&gt;
+              &lt;td data-row="2" data-col="6"&gt;(0.005)&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="3" data-col="1"&gt;Month&lt;/td&gt;
+              &lt;td data-row="3" data-col="2"&gt;&lt;/td&gt;
+              &lt;td data-row="3" data-col="3"&gt;-0.001***&lt;/td&gt;
+              &lt;td data-row="3" data-col="4"&gt;-0.001***&lt;/td&gt;
+              &lt;td data-row="3" data-col="5"&gt;-0.001***&lt;/td&gt;
+              &lt;td data-row="3" data-col="6"&gt;-0.001***&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="4" data-col="1"&gt;&lt;/td&gt;
+              &lt;td data-row="4" data-col="2"&gt;&lt;/td&gt;
+              &lt;td data-row="4" data-col="3"&gt;(0.000)&lt;/td&gt;
+              &lt;td data-row="4" data-col="4"&gt;(0.000)&lt;/td&gt;
+              &lt;td data-row="4" data-col="5"&gt;(0.000)&lt;/td&gt;
+              &lt;td data-row="4" data-col="6"&gt;(0.000)&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="5" data-col="1"&gt;Hub Coordination x Month&lt;/td&gt;
+              &lt;td data-row="5" data-col="2"&gt;&lt;/td&gt;
+              &lt;td data-row="5" data-col="3"&gt;&lt;/td&gt;
+              &lt;td data-row="5" data-col="4"&gt;&lt;/td&gt;
+              &lt;td data-row="5" data-col="5"&gt;&lt;/td&gt;
+              &lt;td data-row="5" data-col="6"&gt;0.000***&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="6" data-col="1"&gt;&lt;/td&gt;
+              &lt;td data-row="6" data-col="2"&gt;&lt;/td&gt;
+              &lt;td data-row="6" data-col="3"&gt;&lt;/td&gt;
+              &lt;td data-row="6" data-col="4"&gt;&lt;/td&gt;
+              &lt;td data-row="6" data-col="5"&gt;&lt;/td&gt;
+              &lt;td data-row="6" data-col="6"&gt;(0.000)&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="7" data-col="1"&gt;Intercept&lt;/td&gt;
+              &lt;td data-row="7" data-col="2"&gt;6.588***&lt;/td&gt;
+              &lt;td data-row="7" data-col="3"&gt;6.623***&lt;/td&gt;
+              &lt;td data-row="7" data-col="4"&gt;&lt;/td&gt;
+              &lt;td data-row="7" data-col="5"&gt;&lt;/td&gt;
+              &lt;td data-row="7" data-col="6"&gt;&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="8" data-col="1"&gt;&lt;/td&gt;
+              &lt;td data-row="8" data-col="2"&gt;(0.004)&lt;/td&gt;
+              &lt;td data-row="8" data-col="3"&gt;(0.003)&lt;/td&gt;
+              &lt;td data-row="8" data-col="4"&gt;&lt;/td&gt;
+              &lt;td data-row="8" data-col="5"&gt;&lt;/td&gt;
+              &lt;td data-row="8" data-col="6"&gt;&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="9" data-col="1"&gt;Num.Obs.&lt;/td&gt;
+              &lt;td data-row="9" data-col="2"&gt;24000&lt;/td&gt;
+              &lt;td data-row="9" data-col="3"&gt;24000&lt;/td&gt;
+              &lt;td data-row="9" data-col="4"&gt;24000&lt;/td&gt;
+              &lt;td data-row="9" data-col="5"&gt;24000&lt;/td&gt;
+              &lt;td data-row="9" data-col="6"&gt;24000&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="10" data-col="1"&gt;R2&lt;/td&gt;
+              &lt;td data-row="10" data-col="2"&gt;0.469&lt;/td&gt;
+              &lt;td data-row="10" data-col="3"&gt;0.511&lt;/td&gt;
+              &lt;td data-row="10" data-col="4"&gt;0.513&lt;/td&gt;
+              &lt;td data-row="10" data-col="5"&gt;0.517&lt;/td&gt;
+              &lt;td data-row="10" data-col="6"&gt;0.520&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="11" data-col="1"&gt;R2 Adj.&lt;/td&gt;
+              &lt;td data-row="11" data-col="2"&gt;0.469&lt;/td&gt;
+              &lt;td data-row="11" data-col="3"&gt;0.511&lt;/td&gt;
+              &lt;td data-row="11" data-col="4"&gt;0.512&lt;/td&gt;
+              &lt;td data-row="11" data-col="5"&gt;0.516&lt;/td&gt;
+              &lt;td data-row="11" data-col="6"&gt;0.520&lt;/td&gt;
+            &lt;/tr&gt;
+    &lt;/tbody&gt;
+  &lt;/table&gt;
+&lt;/div&gt;</code></pre>
+<!-- hack to avoid NA insertion in last line -->
+</section>
+<section id="welfare-outcome-regressions" class="level3" data-number="7.2">
+<h3 data-number="7.2" class="anchored" data-anchor-id="welfare-outcome-regressions"><span class="header-section-number">7.2</span> Welfare Outcome Regressions</h3>
+<!-- preamble start -->
+<pre><code>&lt;script&gt;</code></pre>
+<p>// TinyTable JavaScript Framework // Function factory for creating table-specific operations window.TinyTable = { // Helper to create Tabulator instance with Luxon dependency createTabulator: function(elementId, config) { const { DateTime } = window.luxon || {}; return new Tabulator(elementId, { dependencies: { DateTime }, …config }); },</p>
+<p>createTableFunctions: function (tableId) { const spans = []; // {top, left, rowspan, colspan}</p>
+<pre><code>function resolveToAnchor(i, j) {
+  // find if (i,j) is inside any span; return that span's anchor if so
+  for (const s of spans) {
+    if (
+      i &gt;= s.top &amp;&amp; i &lt; s.top + s.rowspan &amp;&amp;
+      j &gt;= s.left &amp;&amp; j &lt; s.left + s.colspan
+    ) {
+      return { i: s.top, j: s.left };
+    }
+  }
+  return { i, j };
+}
+
+return {
+  styleCell: function (i, j, css_id) {
+    // normalize possible string indices
+    i = +i; j = +j;
+
+    const table = document.getElementById(tableId);
+    const { i: ai, j: aj } = resolveToAnchor(i, j);
+    const cell = table.querySelector(`[data-row="${ai}"][data-col="${aj}"]`);
+    if (!cell) return; // silently skip if not found (e.g., removed)
+    cell.classList.add(css_id);
+  },
+
+  spanCell: function (i, j, rowspan, colspan) {
+    i = +i; j = +j;
+
+    const table = document.getElementById(tableId);
+    const targetCell = table.querySelector(`[data-row="${i}"][data-col="${j}"]`);
+    if (!targetCell) {
+      console.warn(`Cell at (${i}, ${j}) not found.`);
+      return;
+    }
+
+    // record span so future styleCell calls map to the anchor
+    spans.push({ top: i, left: j, rowspan, colspan });
+
+    // remove covered cells (except anchor)
+    const cellsToRemove = [];
+    for (let r = 0; r &lt; rowspan; r++) {
+      for (let c = 0; c &lt; colspan; c++) {
+        if (r === 0 &amp;&amp; c === 0) continue;
+        const cell = table.querySelector(`[data-row="${i + r}"][data-col="${j + c}"]`);
+        if (cell) cellsToRemove.push(cell);
+      }
+    }
+    cellsToRemove.forEach(cell =&gt; cell.remove());
+
+    // set HTML attributes for clarity/serialization
+    targetCell.setAttribute('rowspan', rowspan);
+    targetCell.setAttribute('colspan', colspan);
+  }
+};</code></pre>
+<p>} };</p>
+<p>// ============================================================================= // TABULATOR CUSTOM FORMATTERS (revised) // =============================================================================</p>
+<p>// SVG sparkline function tinytable_sparkline(cell, p = {}) { let values = cell.getValue() ?? []; if (!Array.isArray(values)) values = [values]; // coerce to finite numbers &amp; strip NaNs values = values.map(Number).filter(Number.isFinite); const n = values.length; if (n === 0) return ““;</p>
+<p>const w = p.width ?? 120, h = p.height ?? 30, pad = p.pad ?? 2; const color = p.color ?? “currentColor”, sw = p.strokeWidth ?? 1.5; const fill = p.fillArea ?? false; const showDots = p.showDots ?? false; const dotR = p.dotRadius ?? 1.75; const ariaLabel = p.ariaLabel ?? <code>sparkline with ${n} points</code>;</p>
+<p>// single pass for min/max let min = Infinity, max = -Infinity; for (let v of values) { if (v &lt; min) min = v; if (v &gt; max) max = v; } const span = (max - min) || 1;</p>
+<p>const x = i =&gt; pad + (i * (w - 2 * pad)) / Math.max(n - 1, 1); const y = v =&gt; h - pad - ((v - min) * (h - 2 * pad)) / span;</p>
+<p>let d = <code>M ${x(0)},${y(values[0])}</code>; for (let i = 1; i &lt; n; i++) d += <code>L ${x(i)},${y(values[i])}</code>;</p>
+<p>const NS = “http://www.w3.org/2000/svg”; const svg = document.createElementNS(NS, “svg”); svg.setAttribute(“viewBox”, <code>0 0 ${w} ${h}</code>); svg.setAttribute(“width”, w); svg.setAttribute(“height”, h); svg.setAttribute(“role”, “img”); svg.setAttribute(“aria-label”, ariaLabel);</p>
+<p>const path = document.createElementNS(NS, “path”); path.setAttribute(“stroke”, color); path.setAttribute(“stroke-width”, sw); path.setAttribute(“vector-effect”, “non-scaling-stroke”);</p>
+<p>if (fill) { const area = document.createElementNS(NS, “path”); area.setAttribute(“d”, d + <code>L ${x(n - 1)},${h - pad} L ${x(0)},${h - pad} Z</code>); area.setAttribute(“fill”, color); area.setAttribute(“fill-opacity”, p.fillOpacity ?? 0.25); svg.appendChild(area); path.setAttribute(“d”, d); path.setAttribute(“fill”, “none”); } else { path.setAttribute(“d”, d); path.setAttribute(“fill”, “none”); } svg.appendChild(path);</p>
+<p>if (showDots) { const dot = (i) =&gt; { const c = document.createElementNS(NS, “circle”); c.setAttribute(“cx”, x(i)); c.setAttribute(“cy”, y(values[i])); c.setAttribute(“r”, dotR); c.setAttribute(“fill”, color); return c; }; if (p.dots === “end”) svg.appendChild(dot(n - 1)); else if (p.dots === “minmax”) { const iMin = values.indexOf(min), iMax = values.indexOf(max); svg.appendChild(dot(iMin)); svg.appendChild(dot(iMax)); } else if (p.dots === true) { for (let i = 0; i &lt; n; i++) svg.appendChild(dot(i)); } }</p>
+<p>if (p.title) { const title = document.createElementNS(NS, “title”); title.textContent = p.title; svg.appendChild(title); }</p>
+<p>return svg; }</p>
+<p>// Canvas histogram function tinytable_histogram(cell, p = {}) { let data = cell.getValue() ?? []; if (!Array.isArray(data)) data = [data]; data = data.map(Number).filter(Number.isFinite); const n = data.length; if (n === 0) return ““;</p>
+<p>const cssWidth = p.width ?? 120; const cssHeight = p.height ?? 30; const color = p.color ?? “currentColor”; const gap = p.gap ?? 1; // px gap between bars const pad = p.pad ?? 0; // inner padding const ariaLabel = p.ariaLabel ?? <code>histogram with ${n} observations</code>;</p>
+<p>// robust bins: Sturges as default; allow override const k = Math.max(1, Math.min(64, p.bins ?? Math.ceil(Math.log2(n) + 1)));</p>
+<p>// stats let min = Infinity, max = -Infinity; for (let v of data) { if (v &lt; min) min = v; if (v &gt; max) max = v; }</p>
+<p>// zero-range safeguard -&gt; single centered bar const range = max - min; const binWidth = range &gt; 0 ? range / k : 1;</p>
+<p>const bins = new Array(k).fill(0); if (range === 0) { // put all mass in the middle bin bins[Math.floor(k / 2)] = n; } else { for (let v of data) { let idx = Math.floor((v - min) / binWidth); if (idx &gt;= k) idx = k - 1; // clamp max edge bins[idx]++; } } const maxCount = Math.max(…bins, 1);</p>
+<p>// HiDPI / Retina crispness const dpr = window.devicePixelRatio || 1; const canvas = document.createElement(“canvas”); canvas.width = Math.round(cssWidth * dpr); canvas.height = Math.round(cssHeight * dpr); canvas.style.width = cssWidth + “px”; canvas.style.height = cssHeight + “px”; canvas.setAttribute(“role”, “img”); canvas.setAttribute(“aria-label”, ariaLabel);</p>
+<p>const ctx = canvas.getContext(“2d”); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, cssWidth, cssHeight); ctx.fillStyle = color;</p>
+<p>const innerW = cssWidth - pad * 2; const innerH = cssHeight - pad * 2; const barW = innerW / k;</p>
+<p>for (let i = 0; i &lt; k; i++) { const h = (bins[i] / maxCount) * innerH; const x = pad + i * barW; const y = cssHeight - pad - h; // 0.5 translate helps crisp vertical edges on some displays ctx.fillRect(Math.round(x) + 0.5, Math.floor(y), Math.max(0, barW - gap), Math.ceil(h)); }</p>
+<p>if (p.title) canvas.title = p.title; return canvas; }</p>
+<p>// Unified sorter that uses hidden rank field function tinytable_rank_sorter(a, b, aRow, bRow, column, dir, sorterParams) { const rankField = sorterParams.rankField; const aVal = aRow.getData()[rankField] || 0; const bVal = bRow.getData()[rankField] || 0; return aVal - bVal; } </p>
+<pre><code>&lt;script&gt;
+  // Create table-specific functions using external factory
+  const tableFns_c4bguqbv22fcpcg9xrs1 = TinyTable.createTableFunctions("tinytable_c4bguqbv22fcpcg9xrs1");
+  // tinytable span after
+  window.addEventListener('load', function () {
+      var cellsToStyle = [
+        // tinytable style arrays after
+      { positions: [ { i: '7', j: 2 }, { i: '7', j: 3 }, { i: '7', j: 4 }, { i: '7', j: 5 } ], css_id: 'tinytable_css_3bnykon3zca757hnkbg3',}, 
+      { positions: [ { i: '4', j: 2 }, { i: '4', j: 3 }, { i: '4', j: 4 }, { i: '4', j: 5 } ], css_id: 'tinytable_css_ni0ydfkio3em4vd99lpk',}, 
+      { positions: [ { i: '1', j: 2 }, { i: '2', j: 2 }, { i: '3', j: 2 }, { i: '5', j: 2 }, { i: '6', j: 2 }, { i: '1', j: 3 }, { i: '2', j: 3 }, { i: '3', j: 3 }, { i: '5', j: 3 }, { i: '6', j: 3 }, { i: '1', j: 4 }, { i: '2', j: 4 }, { i: '3', j: 4 }, { i: '5', j: 4 }, { i: '6', j: 4 }, { i: '1', j: 5 }, { i: '2', j: 5 }, { i: '3', j: 5 }, { i: '5', j: 5 }, { i: '6', j: 5 } ], css_id: 'tinytable_css_ds5k65wc5xgcl822upgh',}, 
+      { positions: [ { i: '0', j: 2 }, { i: '0', j: 3 }, { i: '0', j: 4 }, { i: '0', j: 5 } ], css_id: 'tinytable_css_mv0seeoa0vn9asmrvv33',}, 
+      { positions: [ { i: '7', j: 1 } ], css_id: 'tinytable_css_mc2h06yxqxuex86zc8e9',}, 
+      { positions: [ { i: '4', j: 1 } ], css_id: 'tinytable_css_dceu4wpd7jmi9smanu86',}, 
+      { positions: [ { i: '1', j: 1 }, { i: '2', j: 1 }, { i: '3', j: 1 }, { i: '5', j: 1 }, { i: '6', j: 1 } ], css_id: 'tinytable_css_andp7wq0wmcy1wwy9eyt',}, 
+      { positions: [ { i: '0', j: 1 } ], css_id: 'tinytable_css_jy0fab6bvltrggl73exb',}, 
+      ];
+
+      // Loop over the arrays to style the cells
+      cellsToStyle.forEach(function (group) {
+          group.positions.forEach(function (cell) {
+              tableFns_c4bguqbv22fcpcg9xrs1.styleCell(cell.i, cell.j, group.css_id);
+          });
+      });
+  });
+&lt;/script&gt;
+
+&lt;style&gt;</code></pre>
+<p>/* ======================================================================== * tinytable CSS - Core styling for HTML table output * ======================================================================== */</p>
+<p>/* ======================================================================== * CSS Custom Properties (Theme Variables) * ======================================================================== <em>/ .tinytable { /</em> Colors */ –tt-text-color: inherit; –tt-line-color: black; –tt-border-color: var(–tt-line-color); –tt-striped-bg: rgba(0, 0, 0, .05); –tt-hover-bg: rgba(0, 0, 0, .075); –tt-background-color: transparent; –tt-footnote-bg: var(–tt-background-color);</p>
+<pre><code>/* Spacing */
+--tt-cell-padding: .5rem;
+--tt-cell-padding-sm: calc(var(--tt-cell-padding) / 2);
+--tt-table-margin: .5rem 0;
+--tt-caption-padding: .5rem 0;
+--tt-footnote-padding: .2rem .5rem;
+--tt-footnote-first-padding-top: .5rem;
+--tt-footnote-gap: .1rem;
+--tt-container-padding: 10px;
+
+/* Typography */
+--tt-font-size-footnote: 0.875rem;
+--tt-font-size-caption: 1rem;
+--tt-font-size-sup: 0.75em;
+--tt-line-height-footnote: 1.25;
+--tt-line-height-footnote-tight: 1.2;
+--tt-font-weight-header: normal;
+
+/* Alignment */
+--tt-cell-valign: top;
+--tt-header-align: left;
+--tt-header-valign: bottom;
+--tt-caption-align: var(--tt-header-align);
+--tt-caption-side: top;
+
+/* Layout */
+--tt-table-width: 100%;
+
+/* Border widths */
+--tt-border-width: 1px;
+--tt-border-width-tbody: 2px;</code></pre>
+<p>}</p>
+<p>/* ======================================================================== * Base Table Styles * ======================================================================== */ .tinytable { width: var(–tt-table-width); margin: var(–tt-table-margin); border-collapse: collapse; background-color: var(–tt-background-color); color: var(–tt-text-color); font-family: inherit; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }</p>
+<p>.tinytable * { font-family: inherit; }</p>
+<p>/* ======================================================================== * Cell Styles * ======================================================================== */ .tinytable th, .tinytable td { position: relative; padding: var(–tt-cell-padding); vertical-align: var(–tt-cell-valign); }</p>
+<p>.tinytable thead th { text-align: var(–tt-header-align); vertical-align: var(–tt-header-valign); font-weight: var(–tt-font-weight-header); border-bottom: none; }</p>
+<p>.tinytable thead th[align=“center”] { text-align: center; }</p>
+<p>.tinytable tbody + tbody { border-top: var(–tt-border-width-tbody) solid var(–tt-border-color); }</p>
+<p>/* ======================================================================== * Table Variants * ======================================================================== */</p>
+<p>/* Small padding variant */ .tinytable-sm th, .tinytable-sm td { padding: var(–tt-cell-padding-sm); }</p>
+<p>/* Bordered variant */ .tinytable-bordered { border: var(–tt-border-width) solid var(–tt-border-color); }</p>
+<p>.tinytable-bordered th, .tinytable-bordered td { border: var(–tt-border-width) solid var(–tt-border-color); }</p>
+<p>/* Striped rows variant */ .tinytable-striped tbody tr:nth-of-type(odd) { background-color: var(–tt-striped-bg); }</p>
+<p>/* Hover effect variant */ .tinytable-hover tbody tr:hover { background-color: var(–tt-hover-bg); }</p>
+<p>/* Responsive wrapper */ .tinytable-responsive { width: var(–tt-table-width); overflow-x: auto; -webkit-overflow-scrolling: touch; }</p>
+<p>/* ======================================================================== * Custom Border System (Pseudo-elements) * ======================================================================== */ .tinytable :is(td, th)[class*=“tinytable_css_”] { position: relative;</p>
+<pre><code>/* Border control variables */
+--border-top: 0;
+--border-right: 0;
+--border-bottom: 0;
+--border-left: 0;
+
+/* Border color variables */
+--line-color-top: currentColor;
+--line-color-right: currentColor;
+--line-color-bottom: currentColor;
+--line-color-left: currentColor;
+
+/* Border width variables */
+--line-width-top: 0.1em;
+--line-width-right: 0.1em;
+--line-width-bottom: 0.1em;
+--line-width-left: 0.1em;
+
+/* Border trim variables */
+--trim-top-left: 0%;
+--trim-top-right: 0%;
+--trim-right-top: 0%;
+--trim-right-bottom: 0%;
+--trim-bottom-left: 0%;
+--trim-bottom-right: 0%;
+--trim-left-top: 0%;
+--trim-left-bottom: 0%;</code></pre>
+<p>}</p>
+<p>/* Top, left, and right borders using ::before <em>/ .tinytable :is(td, th)[class*=“tinytable_css_”]::before { content: ““; position: absolute; top: var(–trim-top-left, var(–trim-top-right, 0)); left: var(–trim-left-top, 0); right: var(–trim-right-top, 0); bottom: 0; pointer-events: none; z-index: 1; border-top: calc(var(–border-top) </em> var(–line-width-top)) solid var(–line-color-top); border-right: calc(var(–border-right) * var(–line-width-right)) solid var(–line-color-right); border-left: calc(var(–border-left) * var(–line-width-left)) solid var(–line-color-left); }</p>
+<p>/* Bottom border using ::after <em>/ .tinytable :is(td, th)[class*=“tinytable_css_”]::after { content: ““; position: absolute; left: var(–trim-bottom-left, 0); right: var(–trim-bottom-right, 0); bottom: var(–trim-left-bottom, var(–trim-right-bottom, 0)); height: calc(var(–border-bottom) </em> var(–line-width-bottom)); background: var(–line-color-bottom); pointer-events: none; z-index: 2; }</p>
+<p>/* ======================================================================== * Container and Layout Components * ======================================================================== */ .tinytable-container { padding: var(–tt-container-padding); overflow-x: auto; overflow-y: auto; width: auto; height: auto; }</p>
+<p>/* ======================================================================== * Caption Styling * ======================================================================== */ .tinytable caption { padding: var(–tt-caption-padding); caption-side: var(–tt-caption-side); font-size: var(–tt-font-size-caption); text-align: var(–tt-caption-align); }</p>
+<p>/* ======================================================================== * Footnotes and Table Footer * ======================================================================== */</p>
+<p>.tinytable tfoot tr:first-child td { padding-top: var(–tt-footnote-first-padding-top); }</p>
+<p>.tinytable tfoot td { padding: var(–tt-footnote-padding); font-size: var(–tt-font-size-footnote); line-height: var(–tt-line-height-footnote); background-color: var(–tt-footnote-bg); }</p>
+<p>/* Remove extra gap between footnote rows */ .tinytable tfoot tr + tr td { padding-top: var(–tt-footnote-gap); }</p>
+<p>/* Make superscripts not inflate line boxes */ .tinytable tfoot sup { font-size: var(–tt-font-size-sup); line-height: 0; vertical-align: text-top; }</p>
+<p>/* Slightly tighter for wrapped footnote text */ .tinytable tfoot tr:nth-child(n+2) td { line-height: var(–tt-line-height-footnote-tight); }</p>
+
+<pre><code>&lt;style&gt;
+/* tinytable css entries after */
+#tinytable_c4bguqbv22fcpcg9xrs1 td.tinytable_css_3bnykon3zca757hnkbg3, #tinytable_c4bguqbv22fcpcg9xrs1 th.tinytable_css_3bnykon3zca757hnkbg3 {  position: relative; --border-bottom: 1; --border-left: 0; --border-right: 0; --border-top: 0; --line-color-bottom: var(--tt-line-color); --line-color-left: var(--tt-line-color); --line-color-right: var(--tt-line-color); --line-color-top: var(--tt-line-color); --line-width-bottom: 0.08em; --line-width-left: 0.1em; --line-width-right: 0.1em; --line-width-top: 0.1em; --trim-bottom-left: 0%; --trim-bottom-right: 0%; --trim-left-bottom: 0%; --trim-left-top: 0%; --trim-right-bottom: 0%; --trim-right-top: 0%; --trim-top-left: 0%; --trim-top-right: 0%; ; text-align: center }
+#tinytable_c4bguqbv22fcpcg9xrs1 td.tinytable_css_ni0ydfkio3em4vd99lpk, #tinytable_c4bguqbv22fcpcg9xrs1 th.tinytable_css_ni0ydfkio3em4vd99lpk {  position: relative; --border-bottom: 1; --border-left: 0; --border-right: 0; --border-top: 0; --line-color-bottom: var(--tt-line-color); --line-color-left: var(--tt-line-color); --line-color-right: var(--tt-line-color); --line-color-top: var(--tt-line-color); --line-width-bottom: 0.05em; --line-width-left: 0.1em; --line-width-right: 0.1em; --line-width-top: 0.1em; --trim-bottom-left: 0%; --trim-bottom-right: 0%; --trim-left-bottom: 0%; --trim-left-top: 0%; --trim-right-bottom: 0%; --trim-right-top: 0%; --trim-top-left: 0%; --trim-top-right: 0%; ; text-align: center }
+#tinytable_c4bguqbv22fcpcg9xrs1 td.tinytable_css_ds5k65wc5xgcl822upgh, #tinytable_c4bguqbv22fcpcg9xrs1 th.tinytable_css_ds5k65wc5xgcl822upgh { text-align: center }
+#tinytable_c4bguqbv22fcpcg9xrs1 td.tinytable_css_mv0seeoa0vn9asmrvv33, #tinytable_c4bguqbv22fcpcg9xrs1 th.tinytable_css_mv0seeoa0vn9asmrvv33 {  position: relative; --border-bottom: 1; --border-left: 0; --border-right: 0; --border-top: 1; --line-color-bottom: var(--tt-line-color); --line-color-left: var(--tt-line-color); --line-color-right: var(--tt-line-color); --line-color-top: var(--tt-line-color); --line-width-bottom: 0.05em; --line-width-left: 0.1em; --line-width-right: 0.1em; --line-width-top: 0.08em; --trim-bottom-left: 0%; --trim-bottom-right: 0%; --trim-left-bottom: 0%; --trim-left-top: 0%; --trim-right-bottom: 0%; --trim-right-top: 0%; --trim-top-left: 0%; --trim-top-right: 0%; ; text-align: center }
+#tinytable_c4bguqbv22fcpcg9xrs1 td.tinytable_css_mc2h06yxqxuex86zc8e9, #tinytable_c4bguqbv22fcpcg9xrs1 th.tinytable_css_mc2h06yxqxuex86zc8e9 {  position: relative; --border-bottom: 1; --border-left: 0; --border-right: 0; --border-top: 0; --line-color-bottom: var(--tt-line-color); --line-color-left: var(--tt-line-color); --line-color-right: var(--tt-line-color); --line-color-top: var(--tt-line-color); --line-width-bottom: 0.08em; --line-width-left: 0.1em; --line-width-right: 0.1em; --line-width-top: 0.1em; --trim-bottom-left: 0%; --trim-bottom-right: 0%; --trim-left-bottom: 0%; --trim-left-top: 0%; --trim-right-bottom: 0%; --trim-right-top: 0%; --trim-top-left: 0%; --trim-top-right: 0%; ; text-align: left }
+#tinytable_c4bguqbv22fcpcg9xrs1 td.tinytable_css_dceu4wpd7jmi9smanu86, #tinytable_c4bguqbv22fcpcg9xrs1 th.tinytable_css_dceu4wpd7jmi9smanu86 {  position: relative; --border-bottom: 1; --border-left: 0; --border-right: 0; --border-top: 0; --line-color-bottom: var(--tt-line-color); --line-color-left: var(--tt-line-color); --line-color-right: var(--tt-line-color); --line-color-top: var(--tt-line-color); --line-width-bottom: 0.05em; --line-width-left: 0.1em; --line-width-right: 0.1em; --line-width-top: 0.1em; --trim-bottom-left: 0%; --trim-bottom-right: 0%; --trim-left-bottom: 0%; --trim-left-top: 0%; --trim-right-bottom: 0%; --trim-right-top: 0%; --trim-top-left: 0%; --trim-top-right: 0%; ; text-align: left }
+#tinytable_c4bguqbv22fcpcg9xrs1 td.tinytable_css_andp7wq0wmcy1wwy9eyt, #tinytable_c4bguqbv22fcpcg9xrs1 th.tinytable_css_andp7wq0wmcy1wwy9eyt { text-align: left }
+#tinytable_c4bguqbv22fcpcg9xrs1 td.tinytable_css_jy0fab6bvltrggl73exb, #tinytable_c4bguqbv22fcpcg9xrs1 th.tinytable_css_jy0fab6bvltrggl73exb {  position: relative; --border-bottom: 1; --border-left: 0; --border-right: 0; --border-top: 1; --line-color-bottom: var(--tt-line-color); --line-color-left: var(--tt-line-color); --line-color-right: var(--tt-line-color); --line-color-top: var(--tt-line-color); --line-width-bottom: 0.05em; --line-width-left: 0.1em; --line-width-right: 0.1em; --line-width-top: 0.08em; --trim-bottom-left: 0%; --trim-bottom-right: 0%; --trim-left-bottom: 0%; --trim-left-top: 0%; --trim-right-bottom: 0%; --trim-right-top: 0%; --trim-top-left: 0%; --trim-top-right: 0%; ; text-align: left }
+&lt;/style&gt;
+&lt;div class="container"&gt;
+  &lt;table class="tinytable" id="tinytable_c4bguqbv22fcpcg9xrs1" style="width: auto; margin-left: auto; margin-right: auto;" data-quarto-disable-processing='true'&gt;
+    &lt;caption&gt;Table 3: Effect of Hub Coordination on Market Outcomes&lt;/caption&gt;
+    &lt;thead&gt;
+          &lt;tr&gt;
+            &lt;th scope="col" data-row="0" data-col="1"&gt; &lt;/th&gt;
+            &lt;th scope="col" data-row="0" data-col="2"&gt;Occupancy&lt;/th&gt;
+            &lt;th scope="col" data-row="0" data-col="3"&gt;Vacancy Rate&lt;/th&gt;
+            &lt;th scope="col" data-row="0" data-col="4"&gt;ln(Profit)&lt;/th&gt;
+            &lt;th scope="col" data-row="0" data-col="5"&gt;ln(Revenue)&lt;/th&gt;
+          &lt;/tr&gt;
+    &lt;/thead&gt;
+    &lt;tfoot&gt;&lt;tr&gt;&lt;td colspan='5'&gt;* p &lt; 0.1, ** p &lt; 0.05, *** p &lt; 0.01&lt;/td&gt;&lt;/tr&gt;</code></pre>
+
+
+All specifications include landlord and episode fixed effects. Standard errors clustered at the episode level.
+
+
+
+
+Occupancy = fraction of landlord’s units filled. Vacancy rate = market-wide fraction of empty units.
+
+
+
+
+Sample: sweep_N20_linear_b000_info_20260307_000322
+
+
+
+<pre><code>    &lt;tbody&gt;
+            &lt;tr&gt;
+              &lt;td data-row="1" data-col="1"&gt;Hub Coordination (Treatment)&lt;/td&gt;
+              &lt;td data-row="1" data-col="2"&gt;-0.017***&lt;/td&gt;
+              &lt;td data-row="1" data-col="3"&gt;0.018***&lt;/td&gt;
+              &lt;td data-row="1" data-col="4"&gt;0.229***&lt;/td&gt;
+              &lt;td data-row="1" data-col="5"&gt;0.118***&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="2" data-col="1"&gt;&lt;/td&gt;
+              &lt;td data-row="2" data-col="2"&gt;(0.001)&lt;/td&gt;
+              &lt;td data-row="2" data-col="3"&gt;(0.001)&lt;/td&gt;
+              &lt;td data-row="2" data-col="4"&gt;(0.011)&lt;/td&gt;
+              &lt;td data-row="2" data-col="5"&gt;(0.006)&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="3" data-col="1"&gt;Month&lt;/td&gt;
+              &lt;td data-row="3" data-col="2"&gt;0.000***&lt;/td&gt;
+              &lt;td data-row="3" data-col="3"&gt;-0.000***&lt;/td&gt;
+              &lt;td data-row="3" data-col="4"&gt;-0.001**&lt;/td&gt;
+              &lt;td data-row="3" data-col="5"&gt;-0.000***&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="4" data-col="1"&gt;&lt;/td&gt;
+              &lt;td data-row="4" data-col="2"&gt;(0.000)&lt;/td&gt;
+              &lt;td data-row="4" data-col="3"&gt;(0.000)&lt;/td&gt;
+              &lt;td data-row="4" data-col="4"&gt;(0.000)&lt;/td&gt;
+              &lt;td data-row="4" data-col="5"&gt;(0.000)&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="5" data-col="1"&gt;Num.Obs.&lt;/td&gt;
+              &lt;td data-row="5" data-col="2"&gt;24000&lt;/td&gt;
+              &lt;td data-row="5" data-col="3"&gt;24000&lt;/td&gt;
+              &lt;td data-row="5" data-col="4"&gt;23912&lt;/td&gt;
+              &lt;td data-row="5" data-col="5"&gt;24000&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="6" data-col="1"&gt;R2&lt;/td&gt;
+              &lt;td data-row="6" data-col="2"&gt;0.025&lt;/td&gt;
+              &lt;td data-row="6" data-col="3"&gt;0.704&lt;/td&gt;
+              &lt;td data-row="6" data-col="4"&gt;0.236&lt;/td&gt;
+              &lt;td data-row="6" data-col="5"&gt;0.244&lt;/td&gt;
+            &lt;/tr&gt;
+            &lt;tr&gt;
+              &lt;td data-row="7" data-col="1"&gt;R2 Adj.&lt;/td&gt;
+              &lt;td data-row="7" data-col="2"&gt;0.024&lt;/td&gt;
+              &lt;td data-row="7" data-col="3"&gt;0.704&lt;/td&gt;
+              &lt;td data-row="7" data-col="4"&gt;0.236&lt;/td&gt;
+              &lt;td data-row="7" data-col="5"&gt;0.243&lt;/td&gt;
+            &lt;/tr&gt;
+    &lt;/tbody&gt;
+  &lt;/table&gt;
+&lt;/div&gt;</code></pre>
+<!-- hack to avoid NA insertion in last line -->
+</section>
+<section id="elasticity-estimates-by-income-quintile" class="level3" data-number="7.3">
+<h3 data-number="7.3" class="anchored" data-anchor-id="elasticity-estimates-by-income-quintile"><span class="header-section-number">7.3</span> Elasticity Estimates by Income Quintile</h3>
+<p><em>Table not yet generated:</em> table5_elasticity.rds – run the corresponding analysis script first.</p>
+</section>
+</section>
+<section id="interpretation-of-coefficients" class="level2" data-number="8">
+<h2 data-number="8" class="anchored" data-anchor-id="interpretation-of-coefficients"><span class="header-section-number">8</span> Interpretation of Coefficients</h2>
+<ul>
+<li><p><strong>Treatment (Hub Coordination):</strong> The coefficient on the treatment indicator in the log-price regression (Table 2) represents the <strong>percentage change in rent</strong> attributable to algorithmic pricing coordination, holding landlord identity, time trends, and episode-level variation fixed. A coefficient of <span class="math inline">\(\hat{\beta}_1 = 0.08\)</span> implies that Hub coordination raises rents by approximately 8% relative to independent competitive pricing. This captures the <em>causal</em> price premium from centralized coordination, identified via the matched-seed experimental design.</p></li>
+<li><p><strong>Month (Time Trend):</strong> The coefficient on the time trend captures the <strong>natural monthly drift</strong> in rental prices independent of the pricing regime. Under reinforcement learning, this reflects the trajectory of agent learning and market equilibration.</p></li>
+<li><p><strong>Hub Coordination <span class="math inline">\(\times\)</span> Month (Interaction):</strong> This coefficient measures whether the treatment effect <strong>grows or shrinks over time</strong>. A positive coefficient indicates that the Hub’s ability to elevate prices increases as agents learn to coordinate, consistent with the emergence of tacit collusion. A negative coefficient would suggest that competitive forces erode the Hub’s influence over time.</p></li>
+<li><p><strong>Occupancy (Table 3):</strong> A negative treatment coefficient on occupancy indicates that Hub-coordinated pricing <strong>reduces housing utilization</strong> — higher prices lead to more vacant units, representing a deadweight loss.</p></li>
+<li><p><strong>Vacancy Rate (Table 3):</strong> The complement of occupancy at the market level. A positive treatment coefficient confirms that algorithmic pricing coordination increases the fraction of unoccupied housing units.</p></li>
+<li><p><strong>ln(Profit) and ln(Revenue) (Table 3):</strong> These coefficients indicate whether the Hub’s price increases translate into higher landlord profits or whether demand reduction offsets the price gains. A positive profit coefficient means the Hub successfully extracts rents from tenants; a negative one means the price increases are self-defeating.</p></li>
+<li><p><strong>Elasticity (Table 5):</strong> Own-price elasticity of demand derived from the McFadden conditional logit model. More negative values indicate greater price sensitivity. Lower-income quintiles are expected to be more price-elastic (more responsive to rent changes), implying that algorithmic pricing has heterogeneous welfare effects across the income distribution.</p></li>
+</ul>
+</section>
+
+</main>
+<!-- /main column -->
+<script id="quarto-html-after-body" type="application/javascript">
+window.document.addEventListener("DOMContentLoaded", function (event) {
+  const toggleBodyColorMode = (bsSheetEl) => {
+    const mode = bsSheetEl.getAttribute("data-mode");
+    const bodyEl = window.document.querySelector("body");
+    if (mode === "dark") {
+      bodyEl.classList.add("quarto-dark");
+      bodyEl.classList.remove("quarto-light");
+    } else {
+      bodyEl.classList.add("quarto-light");
+      bodyEl.classList.remove("quarto-dark");
+    }
+  }
+  const toggleBodyColorPrimary = () => {
+    const bsSheetEl = window.document.querySelector("link#quarto-bootstrap");
+    if (bsSheetEl) {
+      toggleBodyColorMode(bsSheetEl);
+    }
+  }
+  toggleBodyColorPrimary();  
+  const icon = "";
+  const anchorJS = new window.AnchorJS();
+  anchorJS.options = {
+    placement: 'right',
+    icon: icon
+  };
+  anchorJS.add('.anchored');
+  const isCodeAnnotation = (el) => {
+    for (const clz of el.classList) {
+      if (clz.startsWith('code-annotation-')) {                     
+        return true;
+      }
+    }
+    return false;
+  }
+  const onCopySuccess = function(e) {
+    // button target
+    const button = e.trigger;
+    // don't keep focus
+    button.blur();
+    // flash "checked"
+    button.classList.add('code-copy-button-checked');
+    var currentTitle = button.getAttribute("title");
+    button.setAttribute("title", "Copied!");
+    let tooltip;
+    if (window.bootstrap) {
+      button.setAttribute("data-bs-toggle", "tooltip");
+      button.setAttribute("data-bs-placement", "left");
+      button.setAttribute("data-bs-title", "Copied!");
+      tooltip = new bootstrap.Tooltip(button, 
+        { trigger: "manual", 
+          customClass: "code-copy-button-tooltip",
+          offset: [0, -8]});
+      tooltip.show();    
+    }
+    setTimeout(function() {
+      if (tooltip) {
+        tooltip.hide();
+        button.removeAttribute("data-bs-title");
+        button.removeAttribute("data-bs-toggle");
+        button.removeAttribute("data-bs-placement");
+      }
+      button.setAttribute("title", currentTitle);
+      button.classList.remove('code-copy-button-checked');
+    }, 1000);
+    // clear code selection
+    e.clearSelection();
+  }
+  const getTextToCopy = function(trigger) {
+      const codeEl = trigger.previousElementSibling.cloneNode(true);
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+  }
+  const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+    text: getTextToCopy
+  });
+  clipboard.on('success', onCopySuccess);
+  if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+    const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+      text: getTextToCopy,
+      container: window.document.getElementById('quarto-embedded-source-code-modal')
+    });
+    clipboardModal.on('success', onCopySuccess);
+  }
+    var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+    var mailtoRegex = new RegExp(/^mailto:/);
+      var filterRegex = new RegExp('/' + window.location.host + '/');
+    var isInternal = (href) => {
+        return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+    }
+    // Inspect non-navigation links and adorn them if external
+ 	var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+    for (var i=0; i<links.length; i++) {
+      const link = links[i];
+      if (!isInternal(link.href)) {
+        // undo the damage that might have been done by quarto-nav.js in the case of
+        // links that we want to consider external
+        if (link.dataset.originalHref !== undefined) {
+          link.href = link.dataset.originalHref;
+        }
+      }
+    }
+  function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+    const config = {
+      allowHTML: true,
+      maxWidth: 500,
+      delay: 100,
+      arrow: false,
+      appendTo: function(el) {
+          return el.parentElement;
+      },
+      interactive: true,
+      interactiveBorder: 10,
+      theme: 'quarto',
+      placement: 'bottom-start',
+    };
+    if (contentFn) {
+      config.content = contentFn;
+    }
+    if (onTriggerFn) {
+      config.onTrigger = onTriggerFn;
+    }
+    if (onUntriggerFn) {
+      config.onUntrigger = onUntriggerFn;
+    }
+    window.tippy(el, config); 
+  }
+  const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+  for (var i=0; i<noterefs.length; i++) {
+    const ref = noterefs[i];
+    tippyHover(ref, function() {
+      // use id or data attribute instead here
+      let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+      try { href = new URL(href).hash; } catch {}
+      const id = href.replace(/^#\/?/, "");
+      const note = window.document.getElementById(id);
+      if (note) {
+        return note.innerHTML;
+      } else {
+        return "";
+      }
+    });
+  }
+  const xrefs = window.document.querySelectorAll('a.quarto-xref');
+  const processXRef = (id, note) => {
+    // Strip column container classes
+    const stripColumnClz = (el) => {
+      el.classList.remove("page-full", "page-columns");
+      if (el.children) {
+        for (const child of el.children) {
+          stripColumnClz(child);
+        }
+      }
+    }
+    stripColumnClz(note)
+    if (id === null || id.startsWith('sec-')) {
+      // Special case sections, only their first couple elements
+      const container = document.createElement("div");
+      if (note.children && note.children.length > 2) {
+        container.appendChild(note.children[0].cloneNode(true));
+        for (let i = 1; i < note.children.length; i++) {
+          const child = note.children[i];
+          if (child.tagName === "P" && child.innerText === "") {
+            continue;
+          } else {
+            container.appendChild(child.cloneNode(true));
+            break;
+          }
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(container);
+        }
+        return container.innerHTML
+      } else {
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        return note.innerHTML;
+      }
+    } else {
+      // Remove any anchor links if they are present
+      const anchorLink = note.querySelector('a.anchorjs-link');
+      if (anchorLink) {
+        anchorLink.remove();
+      }
+      if (window.Quarto?.typesetMath) {
+        window.Quarto.typesetMath(note);
+      }
+      if (note.classList.contains("callout")) {
+        return note.outerHTML;
+      } else {
+        return note.innerHTML;
+      }
+    }
+  }
+  for (var i=0; i<xrefs.length; i++) {
+    const xref = xrefs[i];
+    tippyHover(xref, undefined, function(instance) {
+      instance.disable();
+      let url = xref.getAttribute('href');
+      let hash = undefined; 
+      if (url.startsWith('#')) {
+        hash = url;
+      } else {
+        try { hash = new URL(url).hash; } catch {}
+      }
+      if (hash) {
+        const id = hash.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note !== null) {
+          try {
+            const html = processXRef(id, note.cloneNode(true));
+            instance.setContent(html);
+          } finally {
+            instance.enable();
+            instance.show();
+          }
+        } else {
+          // See if we can fetch this
+          fetch(url.split('#')[0])
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.getElementById(id);
+            if (note !== null) {
+              const html = processXRef(id, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      } else {
+        // See if we can fetch a full url (with no hash to target)
+        // This is a special case and we should probably do some content thinning / targeting
+        fetch(url)
+        .then(res => res.text())
+        .then(html => {
+          const parser = new DOMParser();
+          const htmlDoc = parser.parseFromString(html, "text/html");
+          const note = htmlDoc.querySelector('main.content');
+          if (note !== null) {
+            // This should only happen for chapter cross references
+            // (since there is no id in the URL)
+            // remove the first header
+            if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+              note.children[0].remove();
+            }
+            const html = processXRef(null, note);
+            instance.setContent(html);
+          } 
+        }).finally(() => {
+          instance.enable();
+          instance.show();
+        });
+      }
+    }, function(instance) {
+    });
+  }
+      let selectedAnnoteEl;
+      const selectorForAnnotation = ( cell, annotation) => {
+        let cellAttr = 'data-code-cell="' + cell + '"';
+        let lineAttr = 'data-code-annotation="' +  annotation + '"';
+        const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+        return selector;
+      }
+      const selectCodeLines = (annoteEl) => {
+        const doc = window.document;
+        const targetCell = annoteEl.getAttribute("data-target-cell");
+        const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+        const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+        const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+        const lineIds = lines.map((line) => {
+          return targetCell + "-" + line;
+        })
+        let top = null;
+        let height = null;
+        let parent = null;
+        if (lineIds.length > 0) {
+            //compute the position of the single el (top and bottom and make a div)
+            const el = window.document.getElementById(lineIds[0]);
+            top = el.offsetTop;
+            height = el.offsetHeight;
+            parent = el.parentElement.parentElement;
+          if (lineIds.length > 1) {
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+            height = bottom - top;
+          }
+          if (top !== null && height !== null && parent !== null) {
+            // cook up a div (if necessary) and position it 
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            div.style.top = top - 2 + "px";
+            div.style.height = height + 4 + "px";
+            div.style.left = 0;
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            gutterDiv.style.top = top - 2 + "px";
+            gutterDiv.style.height = height + 4 + "px";
+          }
+          selectedAnnoteEl = annoteEl;
+        }
+      };
+      const unselectCodeLines = () => {
+        const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+        elementsIds.forEach((elId) => {
+          const div = window.document.getElementById(elId);
+          if (div) {
+            div.remove();
+          }
+        });
+        selectedAnnoteEl = undefined;
+      };
+        // Handle positioning of the toggle
+    window.addEventListener(
+      "resize",
+      throttle(() => {
+        elRect = undefined;
+        if (selectedAnnoteEl) {
+          selectCodeLines(selectedAnnoteEl);
+        }
+      }, 10)
+    );
+    function throttle(fn, ms) {
+    let throttle = false;
+    let timer;
+      return (...args) => {
+        if(!throttle) { // first call gets through
+            fn.apply(this, args);
+            throttle = true;
+        } else { // all the others get throttled
+            if(timer) clearTimeout(timer); // cancel #2
+            timer = setTimeout(() => {
+              fn.apply(this, args);
+              timer = throttle = false;
+            }, ms);
+        }
+      };
+    }
+      // Attach click handler to the DT
+      const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+      for (const annoteDlNode of annoteDls) {
+        annoteDlNode.addEventListener('click', (event) => {
+          const clickedEl = event.target;
+          if (clickedEl !== selectedAnnoteEl) {
+            unselectCodeLines();
+            const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+            if (activeEl) {
+              activeEl.classList.remove('code-annotation-active');
+            }
+            selectCodeLines(clickedEl);
+            clickedEl.classList.add('code-annotation-active');
+          } else {
+            // Unselect the line
+            unselectCodeLines();
+            clickedEl.classList.remove('code-annotation-active');
+          }
+        });
+      }
+  const findCites = (el) => {
+    const parentEl = el.parentElement;
+    if (parentEl) {
+      const cites = parentEl.dataset.cites;
+      if (cites) {
+        return {
+          el,
+          cites: cites.split(' ')
+        };
+      } else {
+        return findCites(el.parentElement)
+      }
+    } else {
+      return undefined;
+    }
+  };
+  var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+  for (var i=0; i<bibliorefs.length; i++) {
+    const ref = bibliorefs[i];
+    const citeInfo = findCites(ref);
+    if (citeInfo) {
+      tippyHover(citeInfo.el, function() {
+        var popup = window.document.createElement('div');
+        citeInfo.cites.forEach(function(cite) {
+          var citeDiv = window.document.createElement('div');
+          citeDiv.classList.add('hanging-indent');
+          citeDiv.classList.add('csl-entry');
+          var biblioDiv = window.document.getElementById('ref-' + cite);
+          if (biblioDiv) {
+            citeDiv.innerHTML = biblioDiv.innerHTML;
+          }
+          popup.appendChild(citeDiv);
+        });
+        return popup.innerHTML;
+      });
+    }
+  }
+});
+</script>
+</div> <!-- /content -->
+
+
+
+
+</body></html>

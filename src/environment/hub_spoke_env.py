@@ -133,12 +133,11 @@ class HubSpokeHousingMarketEnv(HousingEnvCore, ParallelEnv):
   ]:
     N = self._config.num_landlords
 
-    # 1. Compute compliance: continuous score based on action distance
+    # 1. Compute compliance: binary (exact action match)
     action_array = np.zeros(N, dtype=np.int64)
     for i, agent in enumerate(self.agents):
       action_array[i] = actions[agent]
-    distances = np.abs(action_array - self._last_hub_recommendations)
-    compliance = np.maximum(0.0, 1.0 - distances / 4.0).astype(np.float32)
+    compliance = (action_array == self._last_hub_recommendations).astype(np.float32)
 
     # 2. Apply actual landlord actions as price multipliers
     for i, agent in enumerate(self.agents):
@@ -257,6 +256,7 @@ class HubSpokeHousingMarketEnv(HousingEnvCore, ParallelEnv):
     Compute the Hub's reward using the configured variant.
 
     Variants:
+      - "total_profit": sum(profit_i) / (reward_norm * N) — pure market outcome
       - "linear": sum(profit_i * compliance_i) / reward_norm
       - "power_law": sum(profit_i) * compliance_rate^alpha / reward_norm
       - "compliance_bonus": linear + beta bonus when compliance_rate > threshold
@@ -264,8 +264,16 @@ class HubSpokeHousingMarketEnv(HousingEnvCore, ParallelEnv):
     """
     variant = self._config.hub_reward_variant
     compliance_rate = float(np.mean(compliance))
+    N = self._config.num_landlords
 
-    if variant == "linear":
+    if variant == "total_profit":
+      total_profit = sum(
+        self._compute_revenue(i) - self._compute_costs()
+        for i in range(N)
+      )
+      return total_profit / (self._reward_norm * N)
+
+    elif variant == "linear":
       return compliant_profit_sum / self._reward_norm
 
     elif variant == "power_law":

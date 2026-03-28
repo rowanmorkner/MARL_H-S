@@ -1,168 +1,67 @@
-Research Question Framing
+This research is really clarifying. Here's my honest take:
 
-  RQ: Does centralized algorithmic pricing coordination (modeling RealPage-style platforms) lead to supracompetitive rents, tacit collusion, and reduced tenant welfare compared to independent competitive
-  pricing in rental housing markets?
+  The Calvano-style pivot is a much stronger paper. Here's why:
 
-  Sub-questions:
-  - How large is the price premium from Hub coordination?
-  - Does the effect vary with market concentration (N=20 vs N=50)?
-  - Who bears the welfare cost — which income groups are most harmed?
-  - Does the Hub produce price convergence consistent with tacit collusion?
+  Calvano's power comes from its simplicity — simultaneous Q-learning, no hub, no alternating optimization, no warm-start issues. The result is clean:
+  "algorithms learn tacit collusion without communicating." Your current architecture introduces so many ML-specific complications (alternating optimization,
+  compliance mechanics, warm-start artifacts, observation space mismatches) that it's impossible to tell if your results are economic or engineering.
 
-  ---
-  Tables (5–6)
+  The good news: you already have 80% of what you need. Your IPPO control group IS basically the Calvano setup applied to housing. N independent PPO agents
+  learning to price simultaneously against heterogeneous tenants with real frictions. The question is: do they learn supra-competitive prices compared to the
+  competitive equilibrium?
 
-  Table 1: Summary Statistics
+  A clean paper structure would be:
 
-  Panel A (Market-level): mean price, occupancy, revenue, profit, vacancy rate, HHI, markup (Lerner index), price correlation, price CV — by condition (control vs treatment). Report mean, SD, min, max, N.
+  1. Replicate Calvano with PPO in a simple Bertrand setting (establish that PPO can/can't collude — this is actively contested in the literature)
+  2. Add housing frictions using your existing physics engine (leases, switching costs, income heterogeneity, capacity) and test if collusion survives
+  3. Vary N — does collusion break down with more landlords?
 
-  Panel B (Tenant-level): income, rent, rent burden (rent/income), % cost-burdened (>30%), % severely burdened (>50%), homelessness rate, own-price elasticity — by condition.
+  You drop the hub entirely. No alternating optimization, no compliance, no training artifacts. Your HousingMarketEnv + IPPO training loop already does this. The
+   benchmark becomes an analytical competitive equilibrium or your OccupancyRuleAgent, not a control vs treatment comparison.
+  
+  The contribution: Calvano used Q-learning in a frictionless market. You use PPO in a market with realistic frictions. That's a legitimate step forward for the
+  literature, and it's defensible economics, not ML debugging.\
+  
+  Great idea — reaching out to researchers directly is one of the best ways to get unstuck on a niche project like yours. Let me find some active MARL researchers and experts you could realistically contact.Okay Rowan, I dug up a solid list of real, contactable MARL researchers — ranging from the field's leading academics to more applied/community-oriented people. Given your housing simulation with PettingZoo/SB3 and the specific challenges you're hitting (reward design, generalization failures, domain randomization), here's who I'd target and how:
 
-  This is your "here's what the data looks like" table. You already have summary_stats and the metrics module to compute all of these.
+---
 
-  Table 2: Main Regression — Price Effect of Hub Coordination
+**Tier 1: Most Likely to Respond (applied focus, explicitly open to outreach)**
 
-  DV: ln(price). Unit: landlord-month.
+**Sriram Ganapathi Subramanian** — Assistant Professor, Carleton University & Vector Institute affiliate. His research focuses on MARL sample efficiency and scalability, with applied interests in finance, environment, and autonomous systems. This guy is golden for you because he explicitly invites Canadian organizations and individuals to email him for a meeting (30 min to 1 hour) and actively collaborates with industry. His dissertation was literally about learning from sub-optimal advisors in MARL — directly relevant to your Hub agent design. Contact: look him up at sriramsubramanian.com, email via his Carleton address.
 
-  ┌──────────────────┬─────┬─────┬─────┬─────┬─────┐
-  │                  │ (1) │ (2) │ (3) │ (4) │ (5) │
-  ├──────────────────┼─────┼─────┼─────┼─────┼─────┤
-  │ Treatment        │ β₁  │ β₁  │ β₁  │ β₁  │ β₁  │
-  ├──────────────────┼─────┼─────┼─────┼─────┼─────┤
-  │ Time trend       │     │ X   │ X   │ X   │ X   │
-  ├──────────────────┼─────┼─────┼─────┼─────┼─────┤
-  │ Landlord FE      │     │     │ X   │ X   │ X   │
-  ├──────────────────┼─────┼─────┼─────┼─────┼─────┤
-  │ Episode FE       │     │     │     │ X   │ X   │
-  ├──────────────────┼─────┼─────┼─────┼─────┼─────┤
-  │ Treatment × Time │     │     │     │     │ X   │
-  ├──────────────────┼─────┼─────┼─────┼─────┼─────┤
-  │ N                │     │     │     │     │     │
-  ├──────────────────┼─────┼─────┼─────┼─────┼─────┤
-  │ R²               │     │     │     │     │     │
-  └──────────────────┴─────┴─────┴─────┴─────┴─────┘
+**Sarra Alqahtani** — Associate Professor, Wake Forest University. She studies MARL safety, specifically how agents fail when environments change or agents are compromised — which maps directly to your generalization problem. She received an NSF CAREER award to develop standards and benchmarks for robust multi-agent systems. She's at a teaching-focused university, which often means more accessibility than an R1 giant.
 
-  β₁ interpretation: % increase in rent attributable to Hub coordination, holding landlord identity, time, and episode fixed. This is your headline number.
+**Stefano V. Albrecht** — Associate Professor, University of Edinburgh. He literally wrote *the* MARL textbook (MIT Press, free PDF at marl-book.com). He explicitly says on his website: "Feel free to contact me if you would like to discuss research ideas. I am more likely to reply if your message includes concrete ideas for research projects." That's a direct invitation. His lab works on warehouse logistics MARL, reward shaping, and credit assignment — all relevant to your project.
 
-  Table 3: Welfare Impact — Rent Burden Regressions
+---
 
-  DV: rent burden (continuous), cost-burdened indicator (>30%), severely burdened (>50%).
+**Tier 2: Top Researchers Worth a Cold Email**
 
-  Columns by income quintile or with income-quintile interactions. Key coefficient: Treatment × Low-Income — shows whether algorithmic pricing is regressive (disproportionately harms low-income tenants).
+**Kaiqing Zhang** — Assistant Professor, University of Maryland. His research lies at the intersection of control theory, game theory, and reinforcement learning, especially in multi-agent and safety-critical systems. He's published on robust MARL with model uncertainty and reward function design. Email: kaiqing@umd.edu.
 
-  Table 4: Market Structure Heterogeneity
+**Yaodong Yang** — Assistant Professor, Peking University. Prolific MARL researcher with over 200 papers and 13,000+ citations, author of the "Many-agent Reinforcement Learning" PhD thesis and the MARL game theory overview that's widely cited. He's more of a moonshot contact given he's in Beijing, but his work on policy diversity and cooperative MARL is deeply relevant.
 
-  DV: ln(price). Include Treatment × N interaction (or run separately for N=20, N=50).
+**Matthew E. Taylor** — Professor, University of Alberta (Amii). Frequent collaborator with Sriram Subramanian on applied MARL, transfer learning in multi-agent settings, and advisor-based learning. The Alberta RL ecosystem is probably the best in the world, and Taylor is known for being approachable.
 
-  β₃ on the interaction tells you: does the Hub's ability to raise prices increase or decrease with the number of competitors? Theory predicts coordination is more valuable when N is larger (harder to
-  collude without a coordinator).
+---
 
-  Table 5: Collusion Indicators
+**Tier 3: Community Channels (often faster than cold emails)**
 
-  Compare across conditions: price correlation matrix (avg pairwise Pearson ρ), price convergence step, price CV at steady state, HHI. Could present as a compact comparison table with t-tests or
-  permutation tests for significance.
+**Farama Foundation Discord** — PettingZoo has a public Discord server for development and community support at discord.gg/nhvKkYa6qX. Since you're building a custom PettingZoo environment, this is where the people who maintain the actual library hang out. You can get direct help on environment design, API quirks, and SB3 integration.
 
-  Table 6 (optional): Elasticity Estimates
+**r/reinforcementlearning on Reddit** — Active community where applied RL researchers and grad students frequent. Good for "here's my specific problem" posts.
 
-  Own-price elasticity by income quintile × condition. You already compute per-tenant elasticity in the tenant snapshots. Shows whether the Hub exploits inelastic demand segments more aggressively.
+**MARL-Papers GitHub repo** (github.com/LantaoYu/MARL-Papers) — Maintained list of MARL research. The maintainer Lantao Yu and contributors are active and the repo serves as a networking hub for the field.
 
-  ---
-  Figures (10–12)
+---
 
-  Figure 1: Income Distribution
+**How to Maximize Your Response Rate**
 
-  Histogram of Sacramento ACS incomes with vertical lines at affordability thresholds (30% and 50% of income → corresponding rent levels at the initial rent). You have plot_income_distribution() already.
-  This grounds the reader in the realistic heterogeneity.
+Given your project, here's my advice on the actual outreach:
 
-  Figure 2: Price Trajectories — Control vs Treatment
+Keep emails to 4-5 sentences max. Lead with what you're building (MARL housing simulation, landlord pricing agents, PettingZoo/SB3), state the specific technical problem you're stuck on (generalization failure across initial rent conditions, reward function design for a Hub compliance agent), and ask one clear question. Attach nothing. Professors get hundreds of emails — the ones that get replies are short, specific, and show you've read their work.
 
-  Two-panel or overlay: mean price over time ± 95% CI band. One line for control, one for treatment. Marginal cost reference line. This is the hero figure — shows the price premium visually. Use the
-  experiment_panel data grouped by condition × timestep.
+For Albrecht specifically, reference his textbook chapter on reward shaping or credit assignment. For Sriram, mention his advisor-based MARL work and how it relates to your Hub agent concept. For Alqahtani, frame it around agent robustness under environment perturbation.
 
-  Figure 3: Price Distribution (Density/Violin)
-
-  Kernel density or violin plot of steady-state prices (e.g., last 60 months) by condition. Shows not just the mean shift but the entire distribution — does the Hub compress price dispersion
-  (convergence)?
-
-  Figure 4: Price Correlation Heatmaps
-
-  Side-by-side heatmaps: pairwise landlord price correlations under control vs treatment. High correlation under treatment = evidence of tacit collusion / coordinated pricing. You have
-  plot_price_correlation_heatmap().
-
-  Figure 5: HHI Over Time
-
-  Control vs treatment with DOJ/FTC thresholds (1500 = moderate, 2500 = concentrated). Shows whether Hub coordination increases effective market concentration. You have plot_hhi_over_time().
-
-  Figure 6: Markup (Lerner Index) Over Time
-
-  Treatment should show higher markups diverging from the competitive baseline (1.0). Already in plot_markup_over_time().
-
-  Figure 7: Rent Burden Distribution
-
-  Overlaid histograms or density plots of rent-to-income ratio by condition, with 30% and 50% thresholds. Shows the welfare shift. You have plot_rent_burden_distribution().
-
-  Figure 8: Rent Burden by Income Quintile
-
-  Grouped bar chart: mean rent burden by income quintile × condition. This is the distributional equity figure — expect low-income quintiles to be hit hardest. This one you'd need to create.
-
-  Figure 9: Homelessness Over Time
-
-  Control vs treatment lines. Shows whether Hub pricing pushes tenants out of the market entirely. You have plot_homeless_over_time().
-
-  Figure 10: Consumer Surplus Over Time
-
-  Affordability headroom comparison. You have plot_consumer_surplus().
-
-  Figure 11: Treatment Effect by Market Size
-
-  Faceted or grouped: price premium (treatment - control) / control for N=20 vs N=50. Could be a bar chart with CIs or a coefficient plot from Table 4 regressions.
-
-  Figure 12: Tenant Mobility / Churn
-
-  Moves per timestep, control vs treatment. Higher churn under treatment could indicate tenants searching more desperately for affordable options. You have plot_tenant_mobility().
-
-  ---
-  Statistical Tests & Regressions
-
-  Regressions (use statsmodels or linearmodels for panel FE):
-  1. OLS/FE panel regression on ln(price) — your main specification
-  2. Probit/logit on cost-burdened indicator (binary DV)
-  3. OLS on rent burden (continuous)
-  4. DID-style if you frame control as pre and treatment as post (though here it's cross-sectional matched-seed, so it's more like a randomized experiment)
-
-  Tests:
-  - Welch's t-test or Mann-Whitney U for price differences between conditions (Table 5 / robustness)
-  - F-test for joint significance of interaction terms
-  - Clustered standard errors at the episode level (episodes are independent, landlord-months within an episode are not)
-
-  Additional ideas:
-  - Gini coefficient on rents within each condition — does Hub increase or decrease rent inequality among landlords?
-  - Quantile regression on prices at 10th, 50th, 90th percentile — does the Hub raise the floor, the ceiling, or both?
-  - Compliance analysis (treatment only): what's the compliance rate? Do landlords that comply more see higher/lower profits? This is two_level-specific.
-  - Dynamic treatment effects: does the price premium grow over time? Plot β₁(t) from a time-interacted regression.
-
-  ---
-  Coefficient Interpretations (for your bullet points)
-
-  For the main specification ln(price) = α + β₁·Treatment + ...:
-  - β₁ (Treatment): A 1-unit change (0→1, control→treatment) is associated with a β₁ × 100% increase in rent. E.g., β₁ = 0.08 → Hub coordination raises rents by 8% on average.
-  - β₂ (Time): Monthly price drift — captures organic price trends independent of treatment.
-  - β₃ (Treatment × Time): Whether the treatment effect widens or narrows over time. Positive → Hub's price premium grows as it learns.
-  - β₃ (Treatment × N): Whether the Hub's impact is stronger in more competitive markets (more landlords).
-
-  ---
-  File Organization Suggestion
-
-  reports/
-    morkner_rowan_quantitative.qmd    # Main document (imports results)
-    analysis/
-      load_data.py                     # DuckDB → DataFrames
-      summary_stats.py                 # Table 1
-      regressions.py                   # Tables 2–4
-      figures.py                       # All figures (saves to reports/figures/)
-    figures/
-      fig01_income_dist.png
-      fig02_price_trajectories.png
-      ...
-
-  This way you run each analysis script independently, it saves outputs (CSVs for tables, PNGs for figures), and the QMD just includes them.
+Would you want help drafting a template cold email for any of these?
