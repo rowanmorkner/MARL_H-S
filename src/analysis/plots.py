@@ -391,92 +391,6 @@ def plot_consumer_surplus(
 # ===========================================================================
 
 
-def plot_training_metrics(plots_dir, training_log: list[dict], N: int,
-                          treatment_mode: str = "two_level") -> None:
-    """Generate training_metrics.png from an alternating-optimization training log."""
-    from pathlib import Path
-    plots_dir = Path(plots_dir)
-
-    if not training_log:
-        return
-
-    plots_dir.mkdir(parents=True, exist_ok=True)
-
-    epochs = [e.get("outer_epoch", i) for i, e in enumerate(training_log)]
-
-    if treatment_mode == "partial":
-        # Partial adoption: price spread, hub reward, adopted vs independent prices
-        fig, axes = plt.subplots(1, 3, figsize=(14, 4))
-
-        # Adopted vs Independent prices
-        ax0 = axes[0]
-        adopted = [e.get("adopted_mean_price", float("nan")) for e in training_log]
-        indep = [e.get("independent_mean_price", float("nan")) for e in training_log]
-        ax0.plot(epochs, adopted, marker="o", markersize=4, linewidth=1.5,
-                 color="#E69F00", label="Adopted (hub)")
-        ax0.plot(epochs, indep, marker="s", markersize=4, linewidth=1.5,
-                 color="#56B4E9", label="Independent")
-        ax0.set_xlabel("Training epoch")
-        ax0.set_ylabel("Mean price ($)")
-        ax0.set_title("Adopted vs Independent Prices")
-        ax0.legend(fontsize=8)
-        ax0.grid(True, alpha=0.3)
-
-        # Hub reward
-        ax1 = axes[1]
-        rewards = [e.get("hub_mean_reward", float("nan")) for e in training_log]
-        ax1.plot(epochs, rewards, marker="o", markersize=4, linewidth=1.5, color="#56B4E9")
-        ax1.set_xlabel("Training epoch")
-        ax1.set_ylabel("Mean hub reward")
-        ax1.set_title("Hub Reward")
-        ax1.grid(True, alpha=0.3)
-
-        # Vacancy rate
-        ax2 = axes[2]
-        vacancy = [e.get("vacancy_rate", float("nan")) for e in training_log]
-        ax2.plot(epochs, vacancy, marker="o", markersize=4, linewidth=1.5, color="#009E73")
-        ax2.set_xlabel("Training epoch")
-        ax2.set_ylabel("Vacancy rate")
-        ax2.set_title("Vacancy Rate")
-        ax2.set_ylim(-0.05, 1.05)
-        ax2.grid(True, alpha=0.3)
-
-        fig.suptitle(f"Partial Adoption Training (N={N})", fontsize=12)
-    else:
-        # Two-level: compliance rate, hub reward, mean price
-        fig, axes = plt.subplots(1, 3, figsize=(14, 4))
-
-        ax0 = axes[0]
-        rates = [e.get("compliance_rate", float("nan")) for e in training_log]
-        ax0.plot(epochs, rates, marker="o", markersize=4, linewidth=1.5, color="#009E73")
-        ax0.set_xlabel("Training epoch")
-        ax0.set_ylabel("Compliance rate")
-        ax0.set_title("Compliance Rate")
-        ax0.set_ylim(-0.05, 1.05)
-        ax0.grid(True, alpha=0.3)
-
-        ax1 = axes[1]
-        rewards = [e.get("hub_mean_reward", float("nan")) for e in training_log]
-        ax1.plot(epochs, rewards, marker="o", markersize=4, linewidth=1.5, color="#56B4E9")
-        ax1.set_xlabel("Training epoch")
-        ax1.set_ylabel("Mean hub reward")
-        ax1.set_title("Hub Reward")
-        ax1.grid(True, alpha=0.3)
-
-        ax2 = axes[2]
-        prices = [e.get("mean_price", float("nan")) for e in training_log]
-        ax2.plot(epochs, prices, marker="o", markersize=4, linewidth=1.5, color="#E69F00")
-        ax2.set_xlabel("Training epoch")
-        ax2.set_ylabel("Mean price ($)")
-        ax2.set_title("Mean Price")
-        ax2.grid(True, alpha=0.3)
-
-        fig.suptitle(f"Training Metrics (N={N})", fontsize=12)
-
-    fig.tight_layout(rect=[0, 0, 1, 0.94])
-    fig.savefig(str(plots_dir / "training_metrics.png"), dpi=150, bbox_inches="tight")
-    plt.close(fig)
-
 
 def plot_experiment_price_trajectories(plots_dir, db_path,
                                        experiment_id: str, N: int,
@@ -566,7 +480,7 @@ def plot_sweep_results(
       - 3 keys → facet rows (key1) × cols (key2) + colored lines (key3)
       - 4+ keys → same as 3, separate figures for key4+
 
-    For hub runs (control + treatment conditions):
+    For paired runs (control + treatment conditions):
       - 1 key  → facet cols (key1), control/treatment overlay
       - 2 keys → facet rows (key1) × cols (key2), control/treatment overlay
       - 3+ keys → facet grid + separate figures for key3+
@@ -632,7 +546,7 @@ def plot_sweep_results(
 
     # --- Assign swept keys to faceting roles ---
     # Control-only: use one key as colored lines (more informative per panel)
-    # Hub: condition overlay takes the color role; all keys go to facets/figures
+    # Treatment: condition overlay takes the color role; all keys go to facets/figures
     if has_treatment:
         row_key = available_keys[0] if len(available_keys) >= 1 else None
         col_key = available_keys[1] if len(available_keys) >= 2 else None

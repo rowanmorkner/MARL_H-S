@@ -37,21 +37,18 @@ def main():
 
     # Print table
     header = (
-        f"{'Config':<32} {'N':>3} {'Comply':>7} {'Price':>8} {'Hub Rew':>8} "
-        f"{'PriceCV':>8} {'Vacancy':>8} {'Conv':>5} {'Time':>6}"
+        f"{'Config':<32} {'N':>3} {'Reward':>8} {'Time':>6}"
     )
     print(header)
     print("-" * len(header))
 
-    for r in sorted(results, key=lambda x: (x["num_landlords"], -x["compliance_rate"])):
-        conv = "Y" if r["converged"] else "N"
-        total_time = r.get("control_time_s", 0) + r.get("treatment_time_s", 0)
+    for r in sorted(results, key=lambda x: x.get("num_landlords", 0)):
+        total_time = r.get("control_time_s", 0)
         mins = total_time / 60
+        reward = r.get("control_eval_reward", 0)
         print(
-            f"{r['label']:<32} {r['num_landlords']:>3} {r['compliance_rate']:>7.3f} "
-            f"${r['mean_price']:>7.0f} {r['hub_mean_reward']:>8.4f} "
-            f"{r['price_cv']:>8.4f} {r['vacancy_rate']:>8.4f} "
-            f"{conv:>5} {mins:>5.1f}m"
+            f"{r.get('label', 'unknown'):<32} {r.get('num_landlords', 0):>3} "
+            f"{reward:>8.4f} {mins:>5.1f}m"
         )
 
     print()
@@ -59,11 +56,9 @@ def main():
     # Write CSV
     csv_path = results_dir / "summary.csv"
     fields = [
-        "label", "num_landlords", "variant", "bonus", "info_adv",
-        "compliance_rate", "mean_price", "hub_mean_reward",
-        "price_cv", "vacancy_rate", "hhi",
-        "converged", "epochs_run", "control_time_s", "treatment_time_s",
-        "experiment_id",
+        "label", "num_landlords",
+        "control_eval_reward", "control_time_s",
+        "total_time_s", "experiment_id",
     ]
 
     with open(csv_path, "w", newline="") as f:

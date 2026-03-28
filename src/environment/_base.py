@@ -167,30 +167,3 @@ class HousingEnvCore:
             np.full(count, vacancy),
         ]).astype(np.float32)
         return np.clip(obs, 0.0, 1.0)
-
-    def _build_hub_obs(self) -> NDArray[np.float32]:
-        """
-        Build hub observation: (4*N + 3) vector with per-landlord features + market globals.
-
-        Layout: [occ_0, price_0, expiry_0, rev_0, ..., vacancy, mean_price, total_rev]
-        """
-        assert self._last_result is not None
-        result = self._last_result
-        N = self._config.num_landlords
-        units = self._config.units_per_landlord
-
-        obs = np.zeros(4 * N + 3, dtype=np.float32)
-
-        # Strided assignment: all N landlord features at once
-        obs[0:4*N:4] = result.occupancy
-        obs[1:4*N:4] = log_price_obs(self._prices, self._price_norm)
-        obs[2:4*N:4] = (
-            self._cached_expiring_leases / (result.occupancy * units + 1.0)
-        )
-        obs[3:4*N:4] = result.revenue / self._revenue_norm
-
-        obs[4 * N + 0] = result.vacancies / self._config.num_tenants
-        obs[4 * N + 1] = float(log_price_obs(np.mean(self._prices), self._price_norm))
-        obs[4 * N + 2] = float(np.sum(result.revenue)) / (self._revenue_norm * N)
-
-        return np.clip(obs, 0.0, 1.0)

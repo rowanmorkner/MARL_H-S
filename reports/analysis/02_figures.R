@@ -17,7 +17,8 @@ library(scales)
 library(patchwork)
 
 con <- connect_db()
-panel <- load_panel(con) |> prep_panel()
+run_configs <- load_run_configs(con)
+panel <- load_panel(con) |> prep_panel(run_configs)
 tenants <- load_tenant_snapshots(con) |> prep_tenants()
 tenant_hist <- tryCatch(load_tenant_history(con), error = function(e) NULL)
 if (!is.null(con)) dbDisconnect(con)
@@ -72,7 +73,7 @@ make_fig_income <- function() {
 
 
 # ============================================================================
-# Figure 2: Price Trajectories — Control vs Treatment
+# Figure 2: Price Trajectories — PPO vs Baseline
 # ============================================================================
 make_fig_price_trajectories <- function() {
   price_ts <- agg_ts(panel, price)
@@ -90,12 +91,12 @@ make_fig_price_trajectories <- function() {
     scale_fill_manual(values = COLOR_PALETTE, labels = CONDITION_LABELS) +
     scale_y_continuous(labels = dollar_format()) +
     labs(
-      title = "Figure 2: Mean Rental Price Over Time by Pricing Regime",
+      title = "Figure 2: Mean Rental Price Over Time by Agent Type",
       subtitle = sprintf("95%% CI across %d independent training runs (seeds)", nr),
       x = "Month",
       y = "Mean Monthly Rent ($)",
-      color = "Pricing Regime",
-      fill = "Pricing Regime",
+      color = "Agent Type",
+      fill = "Agent Type",
       caption = paste0("Two-level aggregation: mean within run, then mean ± SE across runs. ",
                         "Marginal cost = $", MARGINAL_COST, "/month.")
     ) +
@@ -134,13 +135,13 @@ make_fig_price_density <- function() {
     scale_fill_manual(values = COLOR_PALETTE, labels = CONDITION_LABELS) +
     scale_x_continuous(labels = dollar_format()) +
     labs(
-      title = "Figure 3: Steady-State Price Distribution by Pricing Regime",
+      title = "Figure 3: Steady-State Price Distribution by Agent Type",
       subtitle = paste0("Run-level mean prices, months ", steady_state_start, "–", max_t,
                          ". Dashed lines = grand means."),
       x = "Mean Monthly Rent ($)",
       y = "Density",
-      fill = "Pricing Regime",
-      color = "Pricing Regime",
+      fill = "Agent Type",
+      color = "Agent Type",
       caption = paste0("Each observation = one run's mean price in steady state. ",
                         "N = ", nr, " runs per condition. ",
                         "Dotted line = marginal cost ($", MARGINAL_COST, ").")
@@ -153,7 +154,7 @@ make_fig_price_density <- function() {
 
 
 # ============================================================================
-# Figure 4: Price Correlation Heatmaps (Control vs Treatment)
+# Figure 4: Price Correlation Heatmaps (PPO vs Baseline)
 # ============================================================================
 make_fig_price_correlation <- function() {
   make_cor_panel <- function(cond, label) {
@@ -181,8 +182,8 @@ make_fig_price_correlation <- function() {
             axis.text.y = element_text(size = 7))
   }
 
-  p1 <- make_cor_panel("control", "Independent Pricing (Control)")
-  p2 <- make_cor_panel("treatment", "Hub-Coordinated Pricing (Treatment)")
+  p1 <- make_cor_panel("control", "PPO Agents")
+  p2 <- make_cor_panel("baseline", "Rule-Based Competitive")
 
   if (is.null(p1) || is.null(p2)) {
     message("Skipping Figure 4: insufficient data for correlation heatmap")
@@ -191,8 +192,8 @@ make_fig_price_correlation <- function() {
 
   p <- p1 + p2 +
     plot_annotation(
-      title = "Figure 4: Pairwise Landlord Price Correlation by Pricing Regime",
-      subtitle = "Higher correlation in treatment suggests coordinated pricing behavior",
+      title = "Figure 4: Pairwise Landlord Price Correlation by Agent Type",
+      subtitle = "Higher correlation among PPO agents may indicate tacit coordination",
       caption = "Pearson correlation of monthly price series between all landlord pairs.",
       theme = theme_pub()
     )
@@ -253,8 +254,8 @@ make_fig_hhi <- function() {
       subtitle = sprintf("95%% CI across %d independent training runs", nr),
       x = "Month",
       y = "HHI",
-      color = "Pricing Regime",
-      fill = "Pricing Regime",
+      color = "Agent Type",
+      fill = "Agent Type",
       caption = paste0("DOJ/FTC thresholds: >1,500 moderate, >2,500 highly concentrated. ",
                         "HHI computed from revenue shares per timestep.")
     ) +
@@ -284,8 +285,8 @@ make_fig_markup <- function() {
       subtitle = sprintf("95%% CI across %d independent training runs", nr),
       x = "Month",
       y = "Lerner Index",
-      color = "Pricing Regime",
-      fill = "Pricing Regime",
+      color = "Agent Type",
+      fill = "Agent Type",
       caption = paste0("Marginal cost = $", MARGINAL_COST,
                         "/month. Higher values indicate greater market power.")
     ) +
@@ -326,12 +327,12 @@ make_fig_rent_burden <- function() {
     scale_fill_manual(values = COLOR_PALETTE, labels = CONDITION_LABELS) +
     scale_x_continuous(labels = percent_format()) +
     labs(
-      title = "Figure 7: Rent Burden Distribution by Pricing Regime",
+      title = "Figure 7: Rent Burden Distribution by Agent Type",
       subtitle = "Rent-to-income ratio for housed tenants",
       x = "Rent Burden (Annual Rent / Annual Income)",
       y = "Density",
-      fill = "Pricing Regime",
-      color = "Pricing Regime",
+      fill = "Agent Type",
+      color = "Agent Type",
       caption = paste0("Orange: ", AFFORDABILITY_SOFT * 100,
                         "% cost-burdened threshold. Red: ", AFFORDABILITY_HARD * 100,
                         "% severe burden ceiling. Excludes unhoused tenants and initial period.")
@@ -386,11 +387,11 @@ make_fig_burden_quintile <- function() {
     scale_fill_manual(values = COLOR_PALETTE, labels = CONDITION_LABELS) +
     scale_y_continuous(labels = percent_format()) +
     labs(
-      title = "Figure 8: Mean Rent Burden by Income Quintile and Pricing Regime",
+      title = "Figure 8: Mean Rent Burden by Income Quintile and Agent Type",
       subtitle = sprintf("Error bars = 95%% CI across %d training runs. Dashed = 30%% threshold.", nr),
       x = "Income Quintile",
       y = "Mean Rent Burden (Rent / Income)",
-      fill = "Pricing Regime"
+      fill = "Agent Type"
     ) +
     theme_pub()
 
@@ -417,8 +418,8 @@ make_fig_vacancy <- function() {
       subtitle = sprintf("95%% CI across %d independent training runs", nr),
       x = "Month",
       y = "Vacancy Rate",
-      color = "Pricing Regime",
-      fill = "Pricing Regime",
+      color = "Agent Type",
+      fill = "Agent Type",
       caption = "Vacancy rate = fraction of total units unoccupied."
     ) +
     theme_pub()
@@ -467,8 +468,8 @@ make_fig_mobility <- function() {
       subtitle = sprintf("95%% CI across %d independent training runs", nr),
       x = "Month",
       y = "Number of Tenant Moves",
-      color = "Pricing Regime",
-      fill = "Pricing Regime"
+      color = "Agent Type",
+      fill = "Agent Type"
     ) +
     theme_pub()
 
@@ -478,98 +479,28 @@ make_fig_mobility <- function() {
 
 
 # ============================================================================
-# Figure 11: Hub Compliance Over Time (Treatment Only)
-# ============================================================================
-make_fig_compliance <- function() {
-  hub_data <- panel |>
-    filter(condition == "treatment", !is.na(complied))
-
-  if (nrow(hub_data) == 0) {
-    message("Skipping Figure 11: no hub compliance data")
-    return(invisible(NULL))
-  }
-
-  # Two-level: run-level compliance per timestep
-  run_comp <- hub_data |>
-    group_by(experiment_id, timestep) |>
-    summarise(
-      run_compliance  = mean(complied, na.rm = TRUE),
-      run_hub_reward  = mean(hub_reward, na.rm = TRUE),
-      .groups = "drop"
-    )
-
-  comp_ts <- run_comp |>
-    group_by(timestep) |>
-    summarise(
-      mean_compliance = mean(run_compliance),
-      se_compliance   = sd(run_compliance) / sqrt(n()),
-      mean_hub_reward = mean(run_hub_reward),
-      se_hub_reward   = sd(run_hub_reward) / sqrt(n()),
-      n_r             = n(),
-      .groups = "drop"
-    )
-
-  t_crit <- qt(0.975, max(comp_ts$n_r[1] - 1, 1))
-
-  p1 <- ggplot(comp_ts, aes(x = timestep, y = mean_compliance)) +
-    geom_line(color = COLOR_TREATMENT, linewidth = 0.9) +
-    geom_ribbon(aes(ymin = mean_compliance - t_crit * se_compliance,
-                    ymax = mean_compliance + t_crit * se_compliance),
-                fill = COLOR_TREATMENT, alpha = 0.15) +
-    scale_y_continuous(labels = percent_format(), limits = c(0, 1)) +
-    labs(title = "Landlord Compliance with Hub Recommendations",
-         x = "Month", y = "Compliance Rate") +
-    theme_pub()
-
-  p2 <- ggplot(comp_ts, aes(x = timestep, y = mean_hub_reward)) +
-    geom_line(color = COLOR_TREATMENT, linewidth = 0.9) +
-    geom_ribbon(aes(ymin = mean_hub_reward - t_crit * se_hub_reward,
-                    ymax = mean_hub_reward + t_crit * se_hub_reward),
-                fill = COLOR_TREATMENT, alpha = 0.15) +
-    labs(title = "Hub Agent Reward Over Time",
-         x = "Month", y = "Mean Hub Reward") +
-    theme_pub()
-
-  p <- p1 / p2 +
-    plot_annotation(
-      title = "Figure 11: Hub Coordination Dynamics (Treatment Only)",
-      subtitle = sprintf("95%% CI across %d independent training runs", nr),
-      caption = "Top: fraction of landlords exactly matching hub recommendation. Bottom: hub reward signal.",
-      theme = theme_pub()
-    )
-
-  save_fig(p, "fig11_hub_compliance.png", height = 9)
-  p
-}
-
-
-# ============================================================================
-# Figure 12: Price Premium Over Time (Treatment Effect Dynamics)
+# Figure 11: PPO Price Premium Over Baseline by N
 # ============================================================================
 make_fig_price_premium <- function() {
-  if (length(unique(panel$condition)) < 2) {
-    message("Skipping Figure 12: need both conditions")
+  if (!all(c("control", "baseline") %in% unique(panel$condition))) {
+    message("Skipping Figure 11: need both control and baseline conditions")
     return(invisible(NULL))
   }
 
-  # Step 1: episode-level mean price per condition
-  episode_prices <- panel |>
-    group_by(condition, experiment_id, episode_id, timestep) |>
+  # Step 1: run-level mean price per condition
+  run_prices <- panel |>
+    group_by(condition, experiment_id, timestep) |>
     summarise(mean_price = mean(price), .groups = "drop") |>
     pivot_wider(names_from = condition, values_from = mean_price) |>
-    mutate(premium_pct = (treatment - control) / control * 100)
+    filter(!is.na(control), !is.na(baseline)) |>
+    mutate(premium_pct = (control - baseline) / baseline * 100)
 
-  # Step 2: run-level mean premium
-  run_premium <- episode_prices |>
-    group_by(experiment_id, timestep) |>
-    summarise(run_premium = mean(premium_pct, na.rm = TRUE), .groups = "drop")
-
-  # Step 3: across-run statistics
-  premium <- run_premium |>
+  # Step 2: across-run statistics
+  premium <- run_prices |>
     group_by(timestep) |>
     summarise(
-      mean_premium = mean(run_premium, na.rm = TRUE),
-      se_premium   = sd(run_premium, na.rm = TRUE) / sqrt(n()),
+      mean_premium = mean(premium_pct, na.rm = TRUE),
+      se_premium   = sd(premium_pct, na.rm = TRUE) / sqrt(n()),
       n_r          = n(),
       .groups = "drop"
     ) |>
@@ -580,21 +511,21 @@ make_fig_price_premium <- function() {
 
   p <- ggplot(premium, aes(x = timestep, y = mean_premium)) +
     geom_ribbon(aes(ymin = ci_lo, ymax = ci_hi),
-                fill = COLOR_TREATMENT, alpha = 0.15) +
-    geom_line(color = COLOR_TREATMENT, linewidth = 1) +
+                fill = COLOR_IPPO, alpha = 0.15) +
+    geom_line(color = COLOR_IPPO, linewidth = 1) +
     geom_hline(yintercept = 0, linetype = "dashed", color = "grey40") +
     scale_y_continuous(labels = function(x) paste0(round(x, 1), "%")) +
     labs(
-      title = "Figure 12: Hub Price Premium Over Time",
+      title = "Figure 11: PPO Price Premium Over Competitive Baseline",
       subtitle = sprintf("95%% CI across %d independent training runs (seeds)", nr),
       x = "Month",
       y = "Price Premium (%)",
-      caption = paste0("Premium = (Treatment - Control) / Control x 100. ",
-                        "Positive values = Hub raises prices above competitive levels.")
+      caption = paste0("Premium = (PPO - Baseline) / Baseline x 100. ",
+                        "Positive values = PPO agents price above competitive level.")
     ) +
     theme_pub()
 
-  save_fig(p, "fig12_price_premium.png")
+  save_fig(p, "fig11_price_premium.png")
   p
 }
 
@@ -616,7 +547,6 @@ make_fig_rent_burden()
 make_fig_burden_quintile()
 make_fig_vacancy()
 make_fig_mobility()
-make_fig_compliance()
 make_fig_price_premium()
 
 message("\n02_figures.R complete. All figures saved to: ", FIG_DIR)

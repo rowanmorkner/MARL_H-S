@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from gymnasium import Env
-from gymnasium.spaces import Box, Discrete, MultiDiscrete
+from gymnasium.spaces import Box, Discrete
 from stable_baselines3 import PPO
 
 from src.analysis.metrics import (
@@ -52,28 +52,6 @@ class _DummyLandlordEnv(Env):
         return obs, 0.0, False, self._step >= 10, {}
 
 
-class _DummyHubEnv(Env):
-    """Minimal single-agent env matching Hub obs/action spaces."""
-
-    def __init__(self, num_landlords: int):
-        super().__init__()
-        self.observation_space = Box(
-            low=0.0, high=1.0,
-            shape=(4 * num_landlords + 3,),
-            dtype=np.float32,
-        )
-        self.action_space = MultiDiscrete([5] * num_landlords)
-        self._step = 0
-
-    def reset(self, seed=None, options=None):
-        self._step = 0
-        return np.zeros(self.observation_space.shape, dtype=np.float32), {}
-
-    def step(self, action):
-        self._step += 1
-        obs = np.zeros(self.observation_space.shape, dtype=np.float32)
-        return obs, 0.0, False, self._step >= 10, {}
-
 
 def _train_dummy_landlord_model(tmpdir: str, obs_dim: int = 5) -> str:
     """Train a minimal landlord PPO model and return its path."""
@@ -84,15 +62,6 @@ def _train_dummy_landlord_model(tmpdir: str, obs_dim: int = 5) -> str:
     model.save(path)
     return path + ".zip"
 
-
-def _train_dummy_hub_model(tmpdir: str, num_landlords: int) -> str:
-    """Train a minimal hub PPO model and return its path."""
-    env = _DummyHubEnv(num_landlords)
-    model = PPO("MlpPolicy", env, n_steps=10, batch_size=10, n_epochs=1, device="cpu")
-    model.learn(total_timesteps=20)
-    path = str(Path(tmpdir) / "hub_model")
-    model.save(path)
-    return path + ".zip"
 
 
 # ---------------------------------------------------------------------------
@@ -242,45 +211,29 @@ class TestRunExperiment:
         run_experiment produces correct row count with matched-seed episodes.
 
         Uses N=3 landlords, 2 episodes, 10 steps.
-        Expected: 2 episodes * 10 steps * 3 landlords * 2 conditions = 120 rows.
+        With run_baseline=True: 2 episodes * 10 steps * 3 landlords * 2 conditions = 120 rows.
         """
         with tempfile.TemporaryDirectory() as tmpdir:
             N = 3
             # Train dummy control model (5-dim obs for HousingMarketEnv)
             control_path = _train_dummy_landlord_model(tmpdir, obs_dim=5)
 
-            # Train dummy treatment models (4-dim obs for HubSpokeHousingMarketEnv
-            # with default hub_info_advantage=True)
-            treatment_dir = Path(tmpdir) / "treatment"
-            treatment_dir.mkdir()
-
-            # Landlord model for treatment (4-dim obs)
-            ll_env = _DummyLandlordEnv(obs_dim=4)
-            ll_model = PPO("MlpPolicy", ll_env, n_steps=10, batch_size=10, n_epochs=1, device="cpu")
-            ll_model.learn(total_timesteps=20)
-            ll_model.save(str(treatment_dir / "landlord_model"))
-
-            # Hub model
-            hub_path = _train_dummy_hub_model(tmpdir, num_landlords=N)
-            import shutil
-            shutil.copy(hub_path, str(treatment_dir / "hub_model.zip"))
-
             # Build config
             config = SimulationConfig(
                 num_tenants=30, num_landlords=N, num_steps=10, seed=42,
             )
 
-            # Run experiment
+            # Run experiment with control + baseline
             from src.evaluation import run_experiment
             db_path = Path(tmpdir) / "test.duckdb"
             total_rows = run_experiment(
                 control_model_path=control_path,
-                treatment_dir=str(treatment_dir),
                 config=config,
                 episodes=2,
                 experiment_id="test_exp",
                 db_path=db_path,
                 base_seed=100,
+                run_baseline=True,
             )
 
             # 2 episodes * 10 steps * 3 landlords * 2 conditions = 120
@@ -294,18 +247,11 @@ class TestRunExperiment:
             ctrl_count = conn.execute(
                 "SELECT COUNT(*) FROM experiment_panel WHERE condition = 'control'"
             ).fetchone()
-            treat_count = conn.execute(
-                "SELECT COUNT(*) FROM experiment_panel WHERE condition = 'treatment'"
+            baseline_count = conn.execute(
+                "SELECT COUNT(*) FROM experiment_panel WHERE condition = 'baseline'"
             ).fetchone()
             assert ctrl_count is not None and ctrl_count[0] == 60
-            assert treat_count is not None and treat_count[0] == 60
-
-            # Treatment rows should have non-null hub columns
-            hub_nulls = conn.execute(
-                "SELECT COUNT(*) FROM experiment_panel "
-                "WHERE condition = 'treatment' AND hub_recommendation_action IS NULL"
-            ).fetchone()
-            assert hub_nulls is not None and hub_nulls[0] == 0
+            assert baseline_count is not None and baseline_count[0] == 60
 
             conn.close()
 

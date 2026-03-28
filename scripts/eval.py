@@ -54,13 +54,6 @@ CONFIG = {
     "nested_logit": None,             # None = use training config value
     "nest_dissimilarity": None,       # None = use training config value
 
-    # ── Treatment Evaluation ──
-    # Set True to also evaluate treatment models (hub) if they exist.
-    # When False, only evaluates control (IPPO) models.
-    "eval_treatment": True,
-    "treatment_mode": None,           # used when eval_treatment=True
-    "num_adopted": None,              # used for partial mode; None = use training config
-
     # ── Output ──
     "db_name": "eval_sweep.duckdb",   # DuckDB file name (inside output dir)
 
@@ -77,8 +70,7 @@ from src.config import SimulationConfig
 from src.sweep import build_sweep_grid, make_param_key, write_sweep_summary
 
 # Keys that are eval-specific control flags (not sweepable market parameters)
-_EVAL_NON_SWEEPABLE = {"model_dir", "sweep", "eval_treatment", "treatment_mode",
-                       "num_adopted", "db_name", "eval_episodes"}
+_EVAL_NON_SWEEPABLE = {"model_dir", "sweep", "db_name", "eval_episodes"}
 
 
 def _build_eval_grid(config: dict) -> tuple[list[str], list[dict]]:
@@ -110,7 +102,7 @@ def _discover_models(model_dir: Path) -> list[dict]:
     """Find all trained models in a sweep or single-run directory.
 
     Returns list of dicts with keys:
-        run_label, run_dir, control_model, treatment_dir, training_config
+        run_label, run_dir, control_model, training_config
     """
     models = []
 
@@ -125,7 +117,6 @@ def _discover_models(model_dir: Path) -> list[dict]:
             "run_label": model_dir.name,
             "run_dir": model_dir,
             "control_model": model_dir / "control" / "ippo_model.zip",
-            "treatment_dir": model_dir / "treatment" if (model_dir / "treatment").exists() else None,
             "training_config": training_config,
         })
         return models
@@ -143,13 +134,10 @@ def _discover_models(model_dir: Path) -> list[dict]:
             with open(config_path) as f:
                 training_config = json.load(f)
 
-        treatment_dir = run_dir / "treatment" if (run_dir / "treatment").exists() else None
-
         models.append({
             "run_label": run_dir.name,
             "run_dir": run_dir,
             "control_model": control_model,
-            "treatment_dir": treatment_dir,
             "training_config": training_config,
         })
 
@@ -219,7 +207,6 @@ def main() -> None:
         json.dump(config, f, indent=2, default=str)
 
     total_runs = len(models) * len(eval_configs)
-    eval_treatment = config.get("eval_treatment", False)
 
     print("=" * 60)
     print(f"EVALUATION SWEEP: {len(models)} models × {len(eval_configs)} configs = {total_runs} runs")
@@ -230,7 +217,6 @@ def main() -> None:
         for key in swept_keys:
             print(f"  Sweep {key}: {config[key]}")
     print(f"  Episodes per run: {config['eval_episodes']}")
-    print(f"  Treatment eval: {eval_treatment}")
     print(f"  Output: {eval_dir}")
     print()
 
@@ -256,31 +242,15 @@ def main() -> None:
                 param_suffix = make_param_key(swept_keys, eval_override)
                 experiment_id = f"{run_label}_{param_suffix}" if param_suffix != "default" else run_label
 
-                treatment_mode = config.get("treatment_mode", "two_level")
-                num_adopted = config.get("num_adopted") or training_config.get("num_adopted")
-
                 try:
-                    if eval_treatment and model_info["treatment_dir"] is not None:
-                        total_rows = run_experiment(
-                            control_model_path=str(model_info["control_model"]),
-                            treatment_dir=str(model_info["treatment_dir"]),
-                            config=sim_config,
-                            episodes=config["eval_episodes"],
-                            experiment_id=experiment_id,
-                            db_path=db_path,
-                            treatment_mode=treatment_mode,
-                            num_adopted=num_adopted,
-                        )
-                    else:
-                        total_rows = run_experiment(
-                            control_model_path=str(model_info["control_model"]),
-                            treatment_dir=str(model_info["run_dir"] / "control"),
-                            config=sim_config,
-                            episodes=config["eval_episodes"],
-                            experiment_id=experiment_id,
-                            db_path=db_path,
-                            treatment_mode="control_only",
-                        )
+                    total_rows = run_experiment(
+                        control_model_path=str(model_info["control_model"]),
+                        config=sim_config,
+                        episodes=config["eval_episodes"],
+                        experiment_id=experiment_id,
+                        db_path=db_path,
+                        run_baseline=True,
+                    )
 
                     result = {
                         "run_label": run_label,

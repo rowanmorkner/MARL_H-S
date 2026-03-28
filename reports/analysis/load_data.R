@@ -126,14 +126,39 @@ load_tenant_history <- function(con, run_id = NULL, timestep = 0) {
   as_tibble(df)
 }
 
+# ── Load run configs (maps experiment_id → swept economic parameters) ──
+load_run_configs <- function(con) {
+  if (is.null(con)) return(NULL)
+  tables <- dbListTables(con)
+  if (!"run_configs" %in% tables) {
+    message("run_configs table not found — config params won't be available for regressions")
+    return(NULL)
+  }
+  dbGetQuery(con, "SELECT * FROM run_configs") |> as_tibble()
+}
+
 # ── Prepare panel data with computed columns ──
-prep_panel <- function(df, marginal_cost = MARGINAL_COST) {
+prep_panel <- function(df, run_configs = NULL) {
+  # Join swept parameters from run_configs if available
+  if (!is.null(run_configs)) {
+    # Avoid column collisions — run_configs has num_landlords and seed too
+    config_cols <- run_configs |>
+      select(experiment_id, marginal_cost, moving_cost,
+             lease_term_months, excess_supply_ratio, price_sensitivity,
+             incumbency_bonus, outside_option_quality, city)
+    df <- df |> left_join(config_cols, by = "experiment_id")
+  }
+
+  # Use per-row marginal_cost if joined, otherwise fall back to global constant
   df |>
     mutate(
-      treatment       = as.integer(condition == "treatment"),
+      mc              = if ("marginal_cost" %in% names(.)) marginal_cost else MARGINAL_COST,
+      rl_agent        = as.integer(condition == "control"),
       log_price       = log(price),
-      markup          = (price - marginal_cost) / marginal_cost,
-      lerner_index    = (price - marginal_cost) / price,
+      log_N           = log(num_landlords),
+      N_factor        = factor(num_landlords),
+      markup          = (price - mc) / mc,
+      lerner_index    = (price - mc) / price,
       condition_label = factor(
         condition,
         levels = names(CONDITION_LABELS),

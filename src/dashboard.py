@@ -2,12 +2,12 @@
 Persistent Rich terminal dashboard for the entire simulation lifecycle.
 
 One dashboard pops up at the start and stays in-place through control
-training, treatment training (with alternating epochs), evaluation,
+training, evaluation,
 and plotting.  When training completes it prints a final summary and
 disappears.
 
 Usage (orchestrator):
-    with SimulationDashboard(num_landlords=30, treatment_mode="partial") as dash:
+    with SimulationDashboard(num_landlords=30) as dash:
         cb = dash.make_callback(total_timesteps, "Control IPPO")
         model.learn(total_timesteps, callback=cb)
         ...
@@ -67,18 +67,23 @@ class SimulationDashboard:
     def __init__(
         self,
         num_landlords: int = 0,
-        treatment_mode: str = "",
         num_tenants: int = 1000,
-        num_adopted: int | None = None,
+        sweep_index: int = 0,
+        sweep_total: int = 0,
+        sweep_label: str = "",
     ):
         self._console = Console()
         self._live: Optional[Live] = None
 
         # Static config
         self._N = num_landlords
-        self._mode = treatment_mode
         self._T = num_tenants
-        self._K = num_adopted
+
+        # Sweep progress
+        self._sweep_index = sweep_index
+        self._sweep_total = sweep_total
+        self._sweep_label = sweep_label
+        self._sweep_start: Optional[float] = None
 
         # Phase
         self._phase = ""
@@ -104,7 +109,6 @@ class SimulationDashboard:
         # Timing
         self._start_time = 0.0
         self._control_time: Optional[float] = None
-        self._treatment_time: Optional[float] = None
 
     # -- Context manager ----------------------------------------------------
 
@@ -115,8 +119,21 @@ class SimulationDashboard:
     def __exit__(self, *exc: Any) -> None:
         self.stop()
 
+    def set_sweep_progress(
+        self,
+        index: int,
+        total: int,
+        label: str = "",
+    ) -> None:
+        self._sweep_index = index
+        self._sweep_total = total
+        self._sweep_label = label
+        self._refresh()
+
     def start(self) -> None:
         self._start_time = time.perf_counter()
+        if self._sweep_start is None:
+            self._sweep_start = self._start_time
         self._live = Live(
             self._render(),
             console=self._console,
@@ -184,12 +201,9 @@ class SimulationDashboard:
     def set_timing(
         self,
         control_time: float | None = None,
-        treatment_time: float | None = None,
     ) -> None:
         if control_time is not None:
             self._control_time = control_time
-        if treatment_time is not None:
-            self._treatment_time = treatment_time
         self._refresh()
 
     def make_callback(
@@ -216,6 +230,25 @@ class SimulationDashboard:
     def _render(self, final: bool = False) -> Panel:
         elements: list[Any] = []
         total_elapsed = time.perf_counter() - self._start_time if self._start_time else 0
+
+        # ── Sweep progress (top section) ──
+        if self._sweep_total > 0:
+            sweep_num = self._sweep_index + 1
+            sweep_hdr = f"[bold]Sweep[/]  [cyan]{sweep_num}[/] / {self._sweep_total}"
+            if self._sweep_label:
+                sweep_hdr += f"    [dim]{self._sweep_label}[/]"
+            # ETA from average time per completed run
+            if self._sweep_start and self._sweep_index > 0:
+                sweep_elapsed = time.perf_counter() - self._sweep_start
+                avg_per_run = sweep_elapsed / self._sweep_index
+                remaining_runs = self._sweep_total - self._sweep_index
+                sweep_eta = avg_per_run * remaining_runs
+                sweep_hdr += f"    [dim]ETA {_fmt_time(sweep_eta)}[/]"
+            elements.append(Text.from_markup(sweep_hdr))
+            elements.append(ProgressBar(
+                total=self._sweep_total, completed=self._sweep_index, width=40,
+            ))
+            elements.append(Text(""))
 
         # ── Row 1: Phase + Epoch + Status ──
         parts = []
@@ -285,17 +318,10 @@ class SimulationDashboard:
         if m:
             elements.append(Text(""))
             live_parts: list[str] = []
-            if "adopted_mean_price" in m and "independent_mean_price" in m:
-                live_parts.append(
-                    f"[bold]Adopted:[/] ${m['adopted_mean_price']:,.0f}  "
-                    f"[bold]Indep:[/] ${m['independent_mean_price']:,.0f}"
-                )
-            elif "mean_price" in m:
+            if "mean_price" in m:
                 live_parts.append(f"[bold]Mean Price:[/] ${m['mean_price']:,.0f}")
             if "vacancy_rate" in m:
                 live_parts.append(f"[bold]Vacancy:[/] {m['vacancy_rate']:.1%}")
-            if "compliance_rate" in m:
-                live_parts.append(f"[bold]Compliance:[/] {m['compliance_rate']:.1%}")
             if live_parts:
                 elements.append(Text.from_markup("  " + "    ".join(live_parts)))
 
@@ -308,17 +334,7 @@ class SimulationDashboard:
                 border_style="dim blue", padding=(0, 1), expand=True,
             )
             htbl.add_column("#", style="bold", justify="right", width=3)
-            # Detect available columns from the first record
-            has_ippo = "landlord_mean_reward" in hist[0] or "ippo_training_time_s" in hist[0]
-            has_hub = "hub_mean_reward" in hist[0]
-            has_compliance = "compliance_rate" in hist[0]
-
-            if has_ippo:
-                htbl.add_column("IPPO Rew", justify="right", width=9)
-            if has_hub:
-                htbl.add_column("Hub Rew", justify="right", width=9)
-            if has_compliance:
-                htbl.add_column("Comply", justify="right", width=7)
+            htbl.add_column("Reward", justify="right", width=9)
             htbl.add_column("Mean $", justify="right", width=8)
             htbl.add_column("PCV", justify="right", width=6)
             htbl.add_column("Vac", justify="right", width=5)
@@ -326,15 +342,8 @@ class SimulationDashboard:
 
             for rec in hist[-6:]:
                 row: list[str] = [str(rec.get("outer_epoch", 0) + 1)]
-                if has_ippo:
-                    v = rec.get("landlord_mean_reward")
-                    row.append(f"{v:.4f}" if v is not None else "")
-                if has_hub:
-                    v = rec.get("hub_mean_reward")
-                    row.append(f"{v:.4f}" if v is not None else "")
-                if has_compliance:
-                    v = rec.get("compliance_rate")
-                    row.append(f"{v:.1%}" if v is not None else "")
+                v = rec.get("landlord_mean_reward")
+                row.append(f"{v:.4f}" if v is not None else "")
                 v = rec.get("mean_price")
                 row.append(f"${v:,.0f}" if v is not None else "")
                 v = rec.get("price_cv")
@@ -351,21 +360,15 @@ class SimulationDashboard:
         time_parts = [f"[bold]Total:[/] {_fmt_time(total_elapsed)}"]
         if self._control_time is not None:
             time_parts.append(f"[bold]Control:[/] {_fmt_time(self._control_time)}")
-        if self._treatment_time is not None:
-            time_parts.append(f"[bold]Treatment:[/] {_fmt_time(self._treatment_time)}")
         elements.append(Text.from_markup("  " + "     ".join(time_parts)))
 
         # ── Panel ──
         title_parts = []
+        if self._sweep_total > 0:
+            title_parts.append(f"Sweep {self._sweep_index + 1}/{self._sweep_total}")
         if self._N:
             title_parts.append(f"N={self._N}")
-        if self._mode and self._mode != "control_only":
-            label = self._mode
-            if self._K is not None and self._mode == "partial":
-                label = f"partial (K={self._K})"
-            title_parts.append(label)
-        elif self._mode == "control_only":
-            title_parts.append("control only")
+        title_parts.append("IPPO")
         title = " │ ".join(title_parts) if title_parts else "Simulation"
 
         border = "green" if final or self._status == "done" else "blue"
@@ -456,9 +459,7 @@ class DashboardCallback(BaseCallback):
                         break
             if isinstance(info, dict):
                 updates = {}
-                for key in ("mean_price", "adopted_mean_price",
-                            "independent_mean_price", "vacancy_rate",
-                            "compliance_rate"):
+                for key in ("mean_price", "vacancy_rate"):
                     if key in info:
                         updates[key] = info[key]
                 if updates:

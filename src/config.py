@@ -56,14 +56,6 @@ class SimulationConfig:
     agent_type: str = "RLAgent"  # "OccupancyRuleAgent", "RLAgent", "RandomAgent"
     rl_model_path: str = ""                 # Path to trained SB3 model (.zip)
 
-    # Hub-and-Spoke parameters
-    hub_reward_variant: str = "linear"       # "linear", "power_law", "compliance_bonus", "profit_delta"
-    hub_reward_alpha: float = 1.5            # Exponent for power-law reward variant
-    hub_compliance_threshold: float = 0.5    # Min compliance rate for bonus variant
-    hub_compliance_beta: float = 0.5         # Bonus magnitude for compliance bonus variant
-    hub_info_advantage: bool = True           # Treatment landlords lose market stats; hub rec is their only market intel
-    landlord_compliance_bonus: float = 0.0    # Added to landlord reward × compliance_score (0 = off)
-
     # Price bounds
     price_floor: float = 500.0         # Minimum price landlords can charge
     price_ceiling: float = 5000.0      # Maximum price landlords can charge
@@ -159,14 +151,14 @@ class TrainingConfig:
 _SIM_CONFIG_FIELDS = {f.name for f in SimulationConfig.__dataclass_fields__.values()}
 
 
-def configs_from_dict(config: dict) -> tuple[SimulationConfig, TrainingConfig, TrainingConfig]:
-    """Build SimulationConfig + two TrainingConfigs from a flat config dict.
+def configs_from_dict(config: dict) -> tuple[SimulationConfig, TrainingConfig]:
+    """Build SimulationConfig + TrainingConfig from a flat config dict.
 
     Any key matching a SimulationConfig field is passed through; unrecognized
     keys are silently ignored (they belong to training or sweep config).
 
     Returns:
-        (sim_config, control_train_config, treatment_train_config)
+        (sim_config, train_config)
     """
     sim_kwargs = {k: v for k, v in config.items() if k in _SIM_CONFIG_FIELDS}
     # Backward compat: convert old initial_rent_range tuple to initial_rent + spread
@@ -178,22 +170,10 @@ def configs_from_dict(config: dict) -> tuple[SimulationConfig, TrainingConfig, T
         sim_kwargs["initial_rent_spread"] = spread
     sim_config = SimulationConfig(**sim_kwargs)
 
-    control_train_config = TrainingConfig(
+    train_config = TrainingConfig(
         episodes=config.get("control_episodes", 500),
         learning_rate=config.get("control_lr", 3e-4),
         batch_size=config.get("control_batch_size", 64),
     )
 
-    # Landlord episodes for treatment: steps / (num_steps * num_landlords)
-    landlord_steps = config.get("landlord_steps", 100_000)
-    treatment_episodes = max(
-        1,
-        landlord_steps // (config.get("num_steps", 120) * config.get("num_landlords", 5)),
-    )
-    treatment_train_config = TrainingConfig(
-        episodes=treatment_episodes,
-        learning_rate=config.get("treatment_lr", 3e-4),
-        batch_size=config.get("treatment_batch_size", 2048),
-    )
-
-    return sim_config, control_train_config, treatment_train_config
+    return sim_config, train_config

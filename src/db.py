@@ -122,6 +122,30 @@ CREATE TABLE IF NOT EXISTS experiment_tenant_snapshot (
     elasticity    REAL
 );
 
+-- Run configs: maps experiment_id to all swept economic parameters.
+-- One row per experiment. Joined with experiment_panel in R for regressions.
+CREATE TABLE IF NOT EXISTS run_configs (
+    experiment_id            TEXT PRIMARY KEY,
+    num_landlords            INTEGER,
+    num_tenants              INTEGER,
+    num_steps                INTEGER,
+    initial_rent             DOUBLE,
+    marginal_cost            DOUBLE,
+    moving_cost              DOUBLE,
+    lease_term_months        INTEGER,
+    excess_supply_ratio      DOUBLE,
+    price_sensitivity        DOUBLE,
+    incumbency_bonus         DOUBLE,
+    outside_option_quality   DOUBLE,
+    outside_option_cost      DOUBLE,
+    soft_affordability_threshold DOUBLE,
+    burden_steepness         DOUBLE,
+    brand_pref_weight        DOUBLE,
+    quality_baseline         DOUBLE,
+    city                     TEXT,
+    seed                     INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS summary_stats (
     run_id                INTEGER PRIMARY KEY REFERENCES runs(run_id),
     mean_markup           REAL,
@@ -344,6 +368,37 @@ def insert_tenant_snapshot_rows(
     ]
     df = pd.DataFrame(rows, columns=columns)
     conn.execute("INSERT INTO experiment_tenant_snapshot SELECT * FROM df")
+
+
+def insert_run_config(
+    conn: duckdb.DuckDBPyConnection,
+    experiment_id: str,
+    config: SimulationConfig,
+) -> None:
+    """Insert run config for joining with panel data in analysis."""
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO run_configs (
+            experiment_id, num_landlords, num_tenants, num_steps,
+            initial_rent, marginal_cost, moving_cost, lease_term_months,
+            excess_supply_ratio, price_sensitivity, incumbency_bonus,
+            outside_option_quality, outside_option_cost,
+            soft_affordability_threshold, burden_steepness,
+            brand_pref_weight, quality_baseline, city, seed
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            experiment_id,
+            config.num_landlords, config.num_tenants, config.num_steps,
+            config.initial_rent, config.marginal_cost, config.moving_cost,
+            config.lease_term_months, config.excess_supply_ratio,
+            config.price_sensitivity, config.incumbency_bonus,
+            config.outside_option_quality, config.outside_option_cost,
+            config.soft_affordability_threshold, config.burden_steepness,
+            config.brand_pref_weight, config.quality_baseline,
+            getattr(config, 'city', ''), config.seed,
+        ],
+    )
 
 
 def insert_summary_stats(

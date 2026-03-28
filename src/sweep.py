@@ -23,27 +23,13 @@ from src.orchestrator import run_single
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # Keys that cannot be swept (control flags, not parameters)
-NON_SWEEPABLE_KEYS = {"sweep", "hub", "tensorboard", "sweep_resume"}
-
-# Keys only relevant when hub=True
-HUB_ONLY_KEYS = {
-    "hub_reward_variant", "hub_reward_alpha", "hub_compliance_threshold",
-    "hub_compliance_beta", "landlord_compliance_bonus",
-    "treatment_mode", "num_adopted",
-    "outer_epochs", "landlord_steps", "hub_steps",
-    "landlord_rollouts", "hub_rollouts", "hub_lr",
-    "treatment_lr", "treatment_batch_size",
-    "convergence_window", "reward_var_threshold",
-    "compliance_slope_threshold", "price_cv_threshold",
-    "hub_arch", "hub_embed_dim", "hub_num_heads",
-}
+NON_SWEEPABLE_KEYS = {"sweep", "tensorboard", "sweep_resume"}
 
 # Short abbreviations for sweep directory naming
 KEY_ABBREV = {
     "num_landlords": "nl", "num_tenants": "nt", "marginal_cost": "mc",
     "initial_rent": "ir", "num_steps": "ns", "seed": "s",
-    "hub_reward_variant": "rv", "treatment_mode": "tm", "num_adopted": "na",
-    "outer_epochs": "oe", "control_episodes": "ce", "num_envs": "ne",
+    "control_episodes": "ce", "num_envs": "ne",
     "eval_steps": "es", "eval_episodes": "ee",
     # fallback: first letter of each underscore-split word
 }
@@ -54,7 +40,6 @@ def build_sweep_grid(config: dict) -> tuple[list[str], list[dict]]:
 
     Returns (swept_keys, list_of_scalar_configs).
     """
-    hub_enabled = config.get("hub", True)
     swept_keys = []
     swept_values = []
     base = dict(config)
@@ -63,11 +48,6 @@ def build_sweep_grid(config: dict) -> tuple[list[str], list[dict]]:
         if not isinstance(val, list):
             continue
         if key in NON_SWEEPABLE_KEYS:
-            continue
-        if not hub_enabled and key in HUB_ONLY_KEYS:
-            print(f"  [sweep] Skipping hub-only key '{key}' (hub=False), "
-                  f"using first value: {val[0]}")
-            base[key] = val[0]
             continue
         swept_keys.append(key)
         swept_values.append(val)
@@ -155,7 +135,6 @@ def _migrate_manifest_keys(manifest: dict) -> None:
 
 _DEFAULT_METRIC_COLS = [
     "control_eval_reward", "control_training_time_s",
-    "treatment_training_time_s", "converged", "converge_reason",
     "total_time_s", "error",
 ]
 
@@ -195,7 +174,7 @@ def print_sweep_table(
     if not results:
         return
 
-    metric_cols = ["control_eval_reward", "total_time_s", "converged", "error"]
+    metric_cols = ["control_eval_reward", "total_time_s", "error"]
     headers = ["#"] + swept_keys + metric_cols
     rows = []
     for i, r in enumerate(results):
@@ -322,16 +301,17 @@ def run_sweep(config: dict) -> list[dict]:
             run_timestamp = f"{timestamp}_{idx + 1:03d}"
 
             try:
-                summary = run_single(cfg, run_dir, run_timestamp, db_path=db_path)
+                summary = run_single(
+                    cfg, run_dir, run_timestamp, db_path=db_path,
+                    sweep_index=idx, sweep_total=len(configs),
+                    sweep_label=label, sweep_start=sweep_t0,
+                )
             except Exception:
                 tb = traceback.format_exc()
                 print(f"\n  ERROR in {label}:\n{tb}")
                 summary = {
                     "control_eval_reward": None,
                     "control_training_time_s": None,
-                    "treatment_training_time_s": None,
-                    "converged": None,
-                    "converge_reason": None,
                     "total_time_s": round(time.perf_counter() - sweep_t0, 1),
                     "error": tb.splitlines()[-1],
                 }

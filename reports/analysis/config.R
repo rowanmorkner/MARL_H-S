@@ -39,9 +39,9 @@ PLOT_HEIGHT <- 6
 PLOT_DPI    <- 300
 
 # Color palette: colorblind-safe
-COLOR_CONTROL   <- "#2166AC"  # blue
-COLOR_TREATMENT <- "#B2182B"  # red
-COLOR_PALETTE   <- c("control" = COLOR_CONTROL, "treatment" = COLOR_TREATMENT)
+COLOR_IPPO     <- "#2166AC"  # blue
+COLOR_BASELINE <- "#D6604D"  # red-orange
+COLOR_PALETTE  <- c("control" = COLOR_IPPO, "baseline" = COLOR_BASELINE)
 
-CONDITION_LABELS <- c("control" = "Independent Pricing (IPPO)",
-                      "treatment" = "Hub-Coordinated Pricing")
+CONDITION_LABELS <- c("control"  = "PPO Agents",
+                      "baseline" = "Rule-Based Competitive")
