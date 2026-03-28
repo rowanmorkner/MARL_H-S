@@ -1,8 +1,9 @@
 """
-Paired Control vs Treatment evaluation pipeline.
+Evaluation pipeline: run trained or rule-based agents through the housing
+simulation and record per-landlord-month panel data to DuckDB.
 
-Runs matched-seed episodes through both a Control (IPPO) model and a Treatment
-(Hub + landlord) model, recording per-landlord-month panel data to DuckDB.
+Supports IPPO (control), rule-based baseline (OccupancyRuleAgent), and
+legacy hub treatment modes.
 """
 
 from pathlib import Path
@@ -11,11 +12,10 @@ from typing import Optional
 import numpy as np
 from stable_baselines3 import PPO
 
+from src.agents.base import OccupancyRuleAgent
 from src.config import SimulationConfig
 from src.db import get_db, init_schema, insert_panel_rows, insert_tenant_snapshot_rows
 from src.environment.housing_env import HousingMarketEnv
-from src.environment.hub_spoke_env import HubSpokeHousingMarketEnv
-from src.training import create_frozen_hub_policy
 
 
 def _extract_hub_fields(mode, i, env, action, infos, reward, num_adopted=None):
@@ -23,7 +23,7 @@ def _extract_hub_fields(mode, i, env, action, infos, reward, num_adopted=None):
 
     Returns (hub_rec_action, hub_rec_price, landlord_action, complied, hub_reward).
     """
-    if mode == "control":
+    if mode in ("control", "rule_baseline"):
         return None, None, int(action[f"landlord_{i}"]), None, None
 
     if mode == "two_level":
@@ -68,18 +68,21 @@ def _run_episode(
     Run one evaluation episode and return (panel_rows, tenant_rows).
 
     Args:
-        mode: "control", "two_level", "direct", or "partial".
+        mode: "control", "rule_baseline", "two_level", "direct", or "partial".
     """
     N = config.num_landlords
     units = config.units_per_landlord
 
     # --- Create environment ---
-    is_multi_agent = mode in ("control", "two_level")
+    is_multi_agent = mode in ("control", "two_level", "rule_baseline")
+    is_rule_based = mode == "rule_baseline"
 
-    if mode == "control":
+    if mode in ("control", "rule_baseline"):
         env = HousingMarketEnv(config=config)
-        model = control_model
+        model = control_model  # unused for rule_baseline
     elif mode == "two_level":
+        from src.environment.hub_spoke_env import HubSpokeHousingMarketEnv
+        from src.training import create_frozen_hub_policy
         hub_policy = create_frozen_hub_policy(hub_model, N)
         env = HubSpokeHousingMarketEnv(config=config, hub_policy=hub_policy)
         model = landlord_model
@@ -94,11 +97,31 @@ def _run_episode(
         )
         model = hub_model
 
+    # --- Create rule-based agents if needed ---
+    rule_agents = None
+    if is_rule_based:
+        target_occ = 1.0 - config.target_vacancy_rate
+        rule_agents = [
+            OccupancyRuleAgent(
+                landlord_id=i,
+                initial_price=config.initial_rent,
+                target_occupancy=target_occ,
+                price_floor=config.price_floor,
+                price_ceiling=config.price_ceiling,
+            )
+            for i in range(N)
+        ]
+
     # --- Reset ---
     if is_multi_agent:
         observations, _ = env.reset(seed=seed)
     else:
         obs, _ = env.reset(seed=seed)
+
+    # Sync rule agents' prices to the environment's randomized initial prices
+    if rule_agents is not None:
+        for i, ra in enumerate(rule_agents):
+            ra.reset(initial_price=float(env._prices[i]))
 
     rows: list[tuple] = []
     tenant_rows: list[tuple] = []
@@ -107,9 +130,17 @@ def _run_episode(
         # --- Step ---
         if is_multi_agent:
             actions = {}
-            for i, agent in enumerate(env.agents):
-                a, _ = model.predict(observations[agent], deterministic=True)
-                actions[agent] = int(a)
+            if is_rule_based:
+                for i, agent_name in enumerate(env.agents):
+                    occ = float(observations[agent_name][0])
+                    vacancy = float(observations[agent_name][4])
+                    a = rule_agents[i].act(occ, 0.0, vacancy)
+                    rule_agents[i].apply_action(a)
+                    actions[agent_name] = a
+            else:
+                for i, agent_name in enumerate(env.agents):
+                    a, _ = model.predict(observations[agent_name], deterministic=True)
+                    actions[agent_name] = int(a)
             observations, rewards, terminated, truncated, infos = env.step(actions)
             action = actions  # for _extract_hub_fields
             reward = None
@@ -189,12 +220,13 @@ def run_experiment(
     base_seed: int = 1000,
     treatment_mode: str = "two_level",
     num_adopted: Optional[int] = None,
+    run_baseline: bool = False,
 ) -> int:
     """
     Run evaluation episodes and write results to DuckDB.
 
-    Supports paired Control vs Treatment evaluation, or control-only mode
-    (set treatment_mode="control_only").
+    Supports paired Control vs Treatment evaluation, control-only mode
+    (set treatment_mode="control_only"), and rule-based baseline evaluation.
 
     Args:
         control_model_path: Path to the IPPO .zip model file.
@@ -206,6 +238,8 @@ def run_experiment(
         db_path: DuckDB file path (uses default if None).
         base_seed: Seeds are base_seed + episode_id for reproducibility.
         treatment_mode: "two_level", "direct", "partial", or "control_only".
+        run_baseline: If True, also run OccupancyRuleAgent baseline episodes
+            with matched seeds for comparison against IPPO.
 
     Returns:
         Total number of panel rows inserted.
@@ -254,8 +288,8 @@ def run_experiment(
         seed = base_seed + ep
         print(f"\n  Episode {ep}/{episodes} (seed={seed})")
 
-        # --- Control ---
-        print(f"    Running Control...")
+        # --- Control (IPPO) ---
+        print(f"    Running Control (IPPO)...")
         control_rows, control_tenant_rows = _run_episode(
             config, "control", control_model=control_model, seed=seed,
         )
@@ -268,6 +302,22 @@ def run_experiment(
             ))
         for row in control_tenant_rows:
             all_tenant_rows.append((experiment_id, ep, "control", *row))
+
+        # --- Baseline (OccupancyRuleAgent, matched seed) ---
+        if run_baseline:
+            print(f"    Running Baseline (OccupancyRuleAgent)...")
+            baseline_rows, baseline_tenant_rows = _run_episode(
+                config, "rule_baseline", seed=seed,
+            )
+            for row in baseline_rows:
+                all_rows.append((
+                    experiment_id, ep, *row[:2],
+                    "baseline",
+                    *row[2:],
+                    N, seed,
+                ))
+            for row in baseline_tenant_rows:
+                all_tenant_rows.append((experiment_id, ep, "baseline", *row))
 
         # --- Treatment (skip in control_only mode) ---
         if not control_only:

@@ -303,6 +303,7 @@ def run_single(config: dict, results_dir: Path, timestamp: str,
                 experiment_id=experiment_id,
                 db_path=db_path,
                 treatment_mode="control_only",
+                run_baseline=True,
             )
 
         # ==============================================================

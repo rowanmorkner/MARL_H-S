@@ -121,7 +121,7 @@ class OccupancyRuleAgent(BaseAgent):
     - at target → hold
     """
 
-    __slots__ = ("_target_occupancy", "_panic_threshold", "_num_landlords")
+    __slots__ = ("_target_occupancy", "_panic_threshold")
 
     def __init__(
         self,
@@ -129,21 +129,15 @@ class OccupancyRuleAgent(BaseAgent):
         initial_price: float,
         target_occupancy: float = 0.93,
         panic_threshold: float = 0.05,
-        num_landlords: int = 5,
         **kwargs: float,
     ):
         super().__init__(landlord_id, initial_price, **kwargs)
         self._target_occupancy = target_occupancy
         self._panic_threshold = panic_threshold
-        self._num_landlords = num_landlords
 
     def act(self, occupancy: float, revenue: float, market_vacancy: float) -> int:
-        # REVIEW(logic): target_share divides market-wide occupancy by num_landlords, but
-        # act() receives per-landlord occupancy (0-1 utilization). If target_occupancy=0.93
-        # and num_landlords=5, target_share=0.186, but occupancy is ~0.9. Scale mismatch?
-        # Expected share: target market occupancy divided equally among landlords
-        target_share = self._target_occupancy / self._num_landlords
-        deviation = occupancy - target_share
+        # occupancy is per-landlord utilization (0-1), compare directly to target
+        deviation = occupancy - self._target_occupancy
 
         if deviation < -self._panic_threshold:
             return 0  # Panic Cut: -5%

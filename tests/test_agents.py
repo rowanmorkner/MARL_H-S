@@ -145,7 +145,7 @@ class TestOccupancyRuleAgent:
         agent = OccupancyRuleAgent(
             landlord_id=0, initial_price=1500.0, target_occupancy=0.93,
         )
-        action = agent.act(occupancy=0.30, revenue=30000, market_vacancy=0.02)
+        action = agent.act(occupancy=0.97, revenue=30000, market_vacancy=0.02)
         assert action in [3, 4]
 
     def test_holds_at_target(self):
@@ -154,7 +154,7 @@ class TestOccupancyRuleAgent:
             landlord_id=0, initial_price=1500.0,
             target_occupancy=0.93, panic_threshold=0.05,
         )
-        action = agent.act(occupancy=0.186, revenue=18600, market_vacancy=0.07)
+        action = agent.act(occupancy=0.93, revenue=18600, market_vacancy=0.07)
         assert action == 2
 
     def test_panic_cut_triggers(self):
@@ -172,7 +172,7 @@ class TestOccupancyRuleAgent:
             landlord_id=0, initial_price=1500.0,
             target_occupancy=0.93, panic_threshold=0.05,
         )
-        action = agent.act(occupancy=0.35, revenue=35000, market_vacancy=0.01)
+        action = agent.act(occupancy=1.0, revenue=35000, market_vacancy=0.01)
         assert action == 4
 
     def test_convergence_over_time(self):
