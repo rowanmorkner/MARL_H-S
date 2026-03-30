@@ -17,14 +17,16 @@ library(scales)
 library(patchwork)
 
 con <- connect_db()
-run_configs <- load_run_configs(con)
-panel <- load_panel(con) |> prep_panel(run_configs)
-tenants <- load_tenant_snapshots(con) |> prep_tenants()
-tenant_hist <- tryCatch(load_tenant_history(con), error = function(e) NULL)
+# Time-series panel: run-level means at every timestep (for trajectory plots)
+ts_panel <- load_ts_panel(con)
+# Steady-state panel: landlord-level data for last 120 months (for distributions/analysis)
+panel <- load_steady_panel(con) |> prep_panel()
+tenant_summary <- load_tenant_summary(con)
 if (!is.null(con)) dbDisconnect(con)
 
 nr <- n_runs(panel)
-cat(sprintf("\nIndependent training runs (seeds): %d\n", nr))
+cat(sprintf("\nSteady-state panel: %s rows, %d independent runs\n",
+            format(nrow(panel), big.mark = ","), nr))
 
 
 # ============================================================================
@@ -76,7 +78,19 @@ make_fig_income <- function() {
 # Figure 2: Price Trajectories — PPO vs Baseline
 # ============================================================================
 make_fig_price_trajectories <- function() {
-  price_ts <- agg_ts(panel, price)
+  # Use pre-aggregated time-series panel (run-level means at every timestep)
+  price_ts <- ts_panel |>
+    group_by(condition, timestep) |>
+    summarise(
+      mean_val = mean(mean_price, na.rm = TRUE),
+      se_val   = sd(mean_price, na.rm = TRUE) / sqrt(n()),
+      n_runs   = n(),
+      .groups  = "drop"
+    ) |>
+    mutate(
+      ci_lo = mean_val - qt(0.975, pmax(n_runs - 1, 1)) * se_val,
+      ci_hi = mean_val + qt(0.975, pmax(n_runs - 1, 1)) * se_val
+    )
 
   p <- ggplot(price_ts, aes(x = timestep, y = mean_val,
                              color = condition, fill = condition)) +

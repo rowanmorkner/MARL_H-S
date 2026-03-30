@@ -10,7 +10,7 @@ PROJECT_ROOT <- "/home/rowan/githuball/MARL_H-S"
 # Point to the DuckDB file containing experiment_panel data.
 # For calibration: all_experiments.duckdb (has old two-level runs)
 # For final results: swap to the new sweep DB path
-DB_PATH <- file.path(PROJECT_ROOT, "results/all_experiments.duckdb")
+DB_PATH <- file.path(PROJECT_ROOT, "results/sweep_20260327_233247/sweep.duckdb")
 
 # Which experiment(s) to analyze.
 # Set to NULL to use ALL experiments in the database.

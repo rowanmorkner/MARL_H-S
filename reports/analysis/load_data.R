@@ -3,6 +3,9 @@
 # ============================================================================
 # Sources config.R, connects to DuckDB, and provides helper functions.
 # All other analysis scripts source this file.
+#
+# IMPORTANT: With 64M+ panel rows, queries filter in SQL before loading.
+# Never do SELECT * FROM experiment_panel without a WHERE clause.
 
 # Source config.R (works from project root, reports/, or reports/analysis/)
 for (.p in c("config.R", "analysis/config.R", "reports/analysis/config.R")) {
@@ -24,7 +27,6 @@ if (HAS_DUCKDB) {
 }
 
 # ── Database Connection ──
-# Falls back to CSV if DuckDB version is incompatible
 USE_CSV_FALLBACK <- FALSE
 
 connect_db <- function(db_path = DB_PATH) {
@@ -38,121 +40,93 @@ connect_db <- function(db_path = DB_PATH) {
     dbGetQuery(con, "SELECT 1")
     con
   }, error = function(e) {
-    warning("DuckDB connection failed: ", e$message,
-            "\nFalling back to CSV files in ", TABLE_DIR)
+    warning("DuckDB connection failed: ", e$message)
     USE_CSV_FALLBACK <<- TRUE
     NULL
   })
 }
 
-# ── Load experiment_panel ──
-load_panel <- function(con, experiment_ids = EXPERIMENT_IDS) {
-  # CSV fallback
-  csv_path <- file.path(TABLE_DIR, "calibration_panel.csv")
-  if (is.null(con) && file.exists(csv_path)) {
-    message("Loading panel from CSV fallback: ", csv_path)
-    df <- read.csv(csv_path)
-    if (!is.null(experiment_ids)) {
-      df <- df[df$experiment_id %in% experiment_ids, ]
-    }
-    return(as_tibble(df))
-  }
-
-  if (is.null(experiment_ids)) {
-    df <- dbGetQuery(con, "SELECT * FROM experiment_panel")
-  } else {
-    ids <- paste0("'", experiment_ids, "'", collapse = ", ")
-    df <- dbGetQuery(con, paste0(
-      "SELECT * FROM experiment_panel WHERE experiment_id IN (", ids, ")"
-    ))
-  }
-  as_tibble(df)
+# ── Load steady-state panel (timestep >= ss_start) ──
+# Filters in SQL to avoid loading 64M rows. Joins run_configs for swept params.
+load_steady_panel <- function(con, ss_start = 120) {
+  query <- sprintf("
+    SELECT p.experiment_id, p.episode_id, p.timestep, p.landlord_id,
+           p.condition, p.price, p.occupancy, p.revenue, p.profit,
+           p.vacancy_rate, p.market_mean_price, p.moves, p.expiry_risk,
+           p.num_landlords, p.seed,
+           c.marginal_cost, c.moving_cost, c.lease_term_months,
+           c.excess_supply_ratio, c.price_sensitivity, c.incumbency_bonus,
+           c.city
+    FROM experiment_panel p
+    LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
+    WHERE p.timestep >= %d
+  ", ss_start)
+  dbGetQuery(con, query) |> as_tibble()
 }
 
-# ── Load experiment_tenant_snapshot (if available) ──
-load_tenant_snapshots <- function(con, experiment_ids = EXPERIMENT_IDS) {
-  # CSV fallback
-  csv_path <- file.path(TABLE_DIR, "calibration_tenant_snapshots.csv")
-  if (is.null(con) && file.exists(csv_path)) {
-    message("Loading tenant snapshots from CSV fallback: ", csv_path)
-    df <- read.csv(csv_path)
-    if (!is.null(experiment_ids)) {
-      df <- df[df$experiment_id %in% experiment_ids, ]
-    }
-    if (nrow(df) == 0) return(NULL)
-    return(as_tibble(df))
-  }
-  if (is.null(con)) return(NULL)
-  tables <- dbListTables(con)
-  if (!"experiment_tenant_snapshot" %in% tables) {
-    message("experiment_tenant_snapshot table not found — skipping tenant-level analysis")
-    return(NULL)
-  }
-  if (is.null(experiment_ids)) {
-    df <- dbGetQuery(con, "SELECT * FROM experiment_tenant_snapshot")
-  } else {
-    ids <- paste0("'", experiment_ids, "'", collapse = ", ")
-    df <- dbGetQuery(con, paste0(
-      "SELECT * FROM experiment_tenant_snapshot WHERE experiment_id IN (", ids, ")"
-    ))
-  }
-  if (nrow(df) == 0) {
-    message("experiment_tenant_snapshot is empty — skipping tenant-level analysis")
-    return(NULL)
-  }
-  as_tibble(df)
+# ── Load time-series panel (all timesteps, aggregated per experiment × timestep) ──
+# Returns run-level mean prices by timestep for time-series plots.
+load_ts_panel <- function(con) {
+  query <- "
+    SELECT experiment_id, condition, num_landlords, timestep,
+           AVG(price) AS mean_price,
+           AVG(occupancy) AS mean_occupancy,
+           AVG(vacancy_rate) AS mean_vacancy,
+           AVG(profit) AS mean_profit,
+           AVG(revenue) AS mean_revenue
+    FROM experiment_panel
+    GROUP BY experiment_id, condition, num_landlords, timestep
+  "
+  dbGetQuery(con, query) |> as_tibble()
 }
 
-# ── Load tenant_history (for income distribution, any run) ──
-load_tenant_history <- function(con, run_id = NULL, timestep = 0) {
-  # CSV fallback
-  csv_path <- file.path(TABLE_DIR, "calibration_tenants.csv")
-  if (is.null(con) && file.exists(csv_path)) {
-    message("Loading tenant history from CSV fallback: ", csv_path)
-    return(as_tibble(read.csv(csv_path)))
-  }
-
-  if (is.null(run_id)) {
-    df <- dbGetQuery(con, paste0(
-      "SELECT * FROM tenant_history WHERE timestep = ", timestep,
-      " LIMIT 10000"
-    ))
-  } else {
-    df <- dbGetQuery(con, paste0(
-      "SELECT * FROM tenant_history WHERE run_id = ", run_id,
-      " AND timestep = ", timestep
-    ))
-  }
-  as_tibble(df)
-}
-
-# ── Load run configs (maps experiment_id → swept economic parameters) ──
+# ── Load run configs ──
 load_run_configs <- function(con) {
   if (is.null(con)) return(NULL)
   tables <- dbListTables(con)
   if (!"run_configs" %in% tables) {
-    message("run_configs table not found — config params won't be available for regressions")
+    message("run_configs table not found")
     return(NULL)
   }
   dbGetQuery(con, "SELECT * FROM run_configs") |> as_tibble()
 }
 
-# ── Prepare panel data with computed columns ──
-prep_panel <- function(df, run_configs = NULL) {
-  # Join swept parameters from run_configs if available
-  if (!is.null(run_configs)) {
-    # Avoid column collisions — run_configs has num_landlords and seed too
-    config_cols <- run_configs |>
-      select(experiment_id, marginal_cost, moving_cost,
-             lease_term_months, excess_supply_ratio, price_sensitivity,
-             incumbency_bonus, outside_option_quality, city)
-    df <- df |> left_join(config_cols, by = "experiment_id")
+# ── Load tenant snapshots (aggregated in SQL — 14B rows too large for R) ──
+load_tenant_summary <- function(con, ss_start = 120) {
+  if (is.null(con)) return(NULL)
+  tables <- dbListTables(con)
+  if (!"experiment_tenant_snapshot" %in% tables) {
+    message("experiment_tenant_snapshot not found — skipping tenant analysis")
+    return(NULL)
   }
+  query <- sprintf("
+    SELECT experiment_id, condition,
+           AVG(income) AS mean_income,
+           AVG(CASE WHEN current_rent > 0 THEN current_rent END) AS mean_rent,
+           AVG(CASE WHEN income > 0 THEN (current_rent * 12.0) / income END) AS mean_rent_burden,
+           AVG(CASE WHEN income > 0 AND (current_rent * 12.0) / income > %.2f THEN 1.0 ELSE 0.0 END) AS pct_cost_burdened,
+           AVG(CASE WHEN income > 0 AND (current_rent * 12.0) / income > %.2f THEN 1.0 ELSE 0.0 END) AS pct_severe_burden,
+           AVG(CASE WHEN landlord_id < 0 THEN 1.0 ELSE 0.0 END) AS homelessness_rate,
+           AVG(elasticity) AS mean_elasticity
+    FROM experiment_tenant_snapshot
+    WHERE timestep >= %d
+    GROUP BY experiment_id, condition
+  ", AFFORDABILITY_SOFT, AFFORDABILITY_HARD, ss_start)
 
-  # Use per-row marginal_cost if joined, otherwise fall back to global constant
+  tryCatch({
+    dbGetQuery(con, query) |> as_tibble()
+  }, error = function(e) {
+    message("Tenant query failed (table may be too large): ", e$message)
+    NULL
+  })
+}
+
+# ── Prepare panel data with computed columns ──
+prep_panel <- function(df) {
+  # marginal_cost comes from the SQL join with run_configs
   df |>
     mutate(
-      mc              = if ("marginal_cost" %in% names(.)) marginal_cost else MARGINAL_COST,
+      mc              = ifelse("marginal_cost" %in% names(df), marginal_cost, MARGINAL_COST),
       rl_agent        = as.integer(condition == "control"),
       log_price       = log(price),
       log_N           = log(num_landlords),
@@ -167,52 +141,18 @@ prep_panel <- function(df, run_configs = NULL) {
     )
 }
 
-# ── Prepare tenant snapshot data ──
-prep_tenants <- function(df) {
-  if (is.null(df)) return(NULL)
-  df |>
-    mutate(
-      rent_burden    = ifelse(income > 0, (current_rent * 12) / income, NA_real_),
-      cost_burdened  = rent_burden > AFFORDABILITY_SOFT,
-      severe_burden  = rent_burden > AFFORDABILITY_HARD,
-      housed         = landlord_id >= 0,
-      income_quintile = ntile(income, 5),
-      condition_label = factor(
-        condition,
-        levels = names(CONDITION_LABELS),
-        labels = CONDITION_LABELS
-      )
-    )
-}
-
 # ============================================================================
 # Two-level aggregation helpers
 # ============================================================================
-# Each experiment_id is one independent training run (one training seed).
-# Within a run, eval episodes share the same trained model and are NOT
-# independent. The true unit of replication is the experiment_id.
-#
-# Pattern: collapse within experiment_id first, then compute statistics
-# across experiment_ids for proper standard errors.
-# ============================================================================
 
 #' Aggregate a time-series variable with proper two-level SEs.
-#'
-#' Step 1: mean within each (condition, experiment_id, timestep)
-#' Step 2: mean and SE across experiment_ids
-#'
-#' @param df Panel dataframe with columns: condition, experiment_id, timestep, and `var`
-#' @param var Unquoted column name to aggregate
-#' @return Tibble with condition, timestep, mean_val, se_val, ci_lo, ci_hi, n_runs
 agg_ts <- function(df, var) {
   var_sym <- rlang::ensym(var)
 
-  # Step 1: collapse within each run
   run_means <- df |>
     group_by(condition, experiment_id, timestep) |>
     summarise(run_mean = mean(!!var_sym, na.rm = TRUE), .groups = "drop")
 
-  # Step 2: across-run statistics
   run_means |>
     group_by(condition, timestep) |>
     summarise(
@@ -227,7 +167,6 @@ agg_ts <- function(df, var) {
     )
 }
 
-#' Count the number of independent runs in the panel.
 n_runs <- function(df) {
   length(unique(df$experiment_id))
 }
@@ -247,7 +186,6 @@ theme_pub <- function(base_size = 12) {
     )
 }
 
-# ── Helper: save a ggplot ──
 save_fig <- function(p, filename, width = PLOT_WIDTH, height = PLOT_HEIGHT,
                      dpi = PLOT_DPI) {
   filepath <- file.path(FIG_DIR, filename)
@@ -256,7 +194,6 @@ save_fig <- function(p, filename, width = PLOT_WIDTH, height = PLOT_HEIGHT,
   message("Saved: ", filepath)
 }
 
-# ── Helper: save a table object ──
 save_table <- function(obj, filename) {
   filepath <- file.path(TABLE_DIR, filename)
   saveRDS(obj, filepath)
@@ -265,5 +202,4 @@ save_table <- function(obj, filename) {
 
 message("load_data.R ready | DB: ", DB_PATH,
         " | Experiments: ",
-        if (is.null(EXPERIMENT_IDS)) "ALL" else paste(EXPERIMENT_IDS, collapse = ", "),
-        " | Two-level aggregation: cluster by experiment_id (training seed)")
+        if (is.null(EXPERIMENT_IDS)) "ALL" else paste(EXPERIMENT_IDS, collapse = ", "))
