@@ -10,7 +10,7 @@ format:
     fig-height: 4
     documentclass: article
     geometry:
-      - margin=1in
+      - margin=.75in
     fontsize: 12pt
     linestretch: 1.5
     include-in-header:
@@ -21,6 +21,11 @@ format:
         \floatplacement{table}{H}
         \usepackage{amsmath}
         \usepackage{amssymb}
+  docx:
+    toc: false
+    number-sections: true
+    fig-width: 6.5
+    fig-height: 4
 bibliography: references.bib
 csl: apa.csl
 ---
