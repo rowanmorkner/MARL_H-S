@@ -1,0 +1,133 @@
+---
+title: "Reliable Panel — Low-CV Configs Only"
+output: html_document
+---
+
+# Overview
+
+Loads the steady-state panel (t >= 120) for IPPO control configs that passed
+the seed-robustness filter (low training-seed CV). Uses all 3 training seeds
+but only 1 eval seed per trained model, since eval-seed variance is negligible.
+
+```{r setup, message=FALSE}
+library(DBI)
+library(dplyr)
+library(duckdb)
+
+DB_PATH <- "/home/rowan/githuball/MARL_H-S/results/sweep_20260327_233247/sweep.duckdb"
+
+config_vars <- c("num_landlords", "marginal_cost", "moving_cost",
+                 "lease_term_months", "excess_supply_ratio", "price_sensitivity")
+```
+
+## Step 1: Identify low-CV configs from t=120 snapshot
+
+```{r compute-cv}
+con <- dbConnect(duckdb(), dbdir = DB_PATH, read_only = TRUE)
+
+# Small query: just t=120 to compute CVs
+snapshot <- dbGetQuery(con, "
+  SELECT p.experiment_id, p.landlord_id, p.price,
+         p.num_landlords,
+         c.seed AS train_seed,
+         p.seed AS eval_seed,
+         c.marginal_cost, c.moving_cost, c.lease_term_months,
+         c.excess_supply_ratio, c.price_sensitivity
+  FROM experiment_panel p
+  LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
+  WHERE p.condition = 'control'
+    AND p.timestep = 120
+") |> as_tibble()
+
+# Market-level mean price per config x train_seed (avg over eval seeds)
+train_means <- snapshot |>
+  group_by(across(all_of(config_vars)), train_seed, eval_seed) |>
+  summarise(market_price = mean(price, na.rm = TRUE), .groups = "drop") |>
+  group_by(across(all_of(config_vars)), train_seed) |>
+  summarise(mean_price = mean(market_price), .groups = "drop")
+
+# CV across training seeds per config
+config_cv <- train_means |>
+  group_by(across(all_of(config_vars))) |>
+  summarise(
+    cv_train = sd(mean_price) / mean(mean_price),
+    .groups = "drop"
+  )
+
+cv_threshold <- quantile(config_cv$cv_train, 0.75, na.rm = TRUE)
+cat(sprintf("CV threshold (75th percentile): %.4f\n", cv_threshold))
+cat(sprintf("Configs total: %d | Kept: %d | Dropped: %d\n",
+            nrow(config_cv),
+            sum(config_cv$cv_train < cv_threshold),
+            sum(config_cv$cv_train >= cv_threshold)))
+```
+
+```{r filter-configs}
+good_configs <- config_cv |>
+  filter(cv_train < cv_threshold) |>
+  select(all_of(config_vars))
+
+good_configs
+```
+
+## Step 2: Load steady-state panel for reliable configs, 1 eval seed
+
+```{r load-reliable-panel}
+# Find the minimum eval seed per experiment (first eval episode)
+first_eval <- dbGetQuery(con, "
+  SELECT experiment_id, MIN(seed) AS first_eval_seed
+  FROM experiment_panel
+  WHERE condition = 'control'
+  GROUP BY experiment_id
+") |> as_tibble()
+
+# Full steady-state panel
+full_panel <- dbGetQuery(con, "
+  SELECT p.experiment_id, p.episode_id, p.timestep, p.landlord_id,
+         p.condition, p.price, p.occupancy, p.revenue, p.profit,
+         p.vacancy_rate, p.market_mean_price, p.moves, p.expiry_risk,
+         p.num_landlords,
+         c.seed AS train_seed,
+         p.seed AS eval_seed,
+         c.marginal_cost, c.moving_cost, c.lease_term_months,
+         c.excess_supply_ratio, c.price_sensitivity, c.incumbency_bonus,
+         c.city
+  FROM experiment_panel p
+  LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
+  WHERE p.condition = 'control'
+    AND p.timestep >= 120
+") |> as_tibble()
+
+# Keep only first eval seed per experiment
+full_panel <- full_panel |>
+  inner_join(first_eval, by = "experiment_id") |>
+  filter(eval_seed == first_eval_seed) |>
+  select(-first_eval_seed)
+
+# Keep only low-CV configs
+reliable_panel <- full_panel |>
+  semi_join(good_configs, by = config_vars)
+
+dbDisconnect(con)
+
+cat(sprintf("Reliable panel: %s rows, %d experiments, %d configs\n",
+            format(nrow(reliable_panel), big.mark = ","),
+            length(unique(reliable_panel$experiment_id)),
+            nrow(good_configs)))
+```
+
+```{r summary}
+glimpse(reliable_panel)
+
+# Quick sanity check: 1 eval seed per experiment, 3 train seeds per config
+reliable_panel |>
+  group_by(across(all_of(config_vars))) |>
+  summarise(
+    n_train_seeds = n_distinct(train_seed),
+    n_eval_seeds  = n_distinct(eval_seed),
+    .groups = "drop"
+  ) |>
+  count(n_train_seeds, n_eval_seeds, name = "n_configs")
+
+save(reliable_panel, file = "reliable_panel.rdata")
+```

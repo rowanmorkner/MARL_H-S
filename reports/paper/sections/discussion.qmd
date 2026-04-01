@@ -1,0 +1,43 @@
+<!-- Discussion section -->
+
+The results demonstrate that independent PPO agents consistently learn supra-competitive pricing in a structurally rich housing market simulation. This section discusses the implications, relates the findings to existing literature, and acknowledges limitations.
+
+## Implications for Algorithmic Pricing in Housing
+
+The finding that PPO agents learn prices far above competitive levels---even without any communication, data sharing, or coordination mechanism---has direct relevance to ongoing policy debates about algorithmic pricing in rental markets. The magnitude of the price premium (approximately 7x at the market-wide mean) exceeds what has been documented in simpler Bertrand oligopoly settings, suggesting that housing market frictions may amplify rather than attenuate algorithmic pricing power.
+
+The strong monotonic relationship between market concentration and PPO prices provides an empirically grounded mechanism linking market structure to algorithmic pricing risk. In markets where a few large landlords control most of the housing stock, algorithmic pricing tools may converge to higher equilibrium rents regardless of whether they explicitly coordinate. This finding complements the empirical evidence on RealPage and similar platforms by showing that even without the explicit data-sharing channel that RealPage provides, independent optimization can produce qualitatively similar outcomes.
+
+The role of moving costs is particularly noteworthy. High moving costs amplify the competition effect by locking tenants into incumbent landlords, effectively segmenting the market and reducing competitive pressure. This suggests that policies reducing tenant mobility barriers---such as relocation assistance programs or limits on move-in fees---could serve as indirect checks on algorithmic pricing power.
+
+## Relationship to Existing Literature
+
+The results are broadly consistent with @calvano2020artificial's finding that independent algorithms learn tacit collusion, but extend it in several important dimensions. First, the use of PPO rather than Q-learning demonstrates that collusion-like outcomes are not an artifact of tabular methods but persist with modern deep RL architectures. Second, the housing market setting introduces frictions absent from standard Bertrand models---lease contracts, capacity constraints, tenant heterogeneity, and spatial differentiation---and these frictions appear to *strengthen* rather than weaken the supra-competitive pricing finding.
+
+The declining price premium with $N$ is consistent with @klein2021autonomous's finding that collusion becomes harder to sustain with more competitors, though the magnitude of the effect depends on housing-specific frictions. Even at $N = 20$, PPO prices remain substantially above competitive levels, suggesting that in friction-rich environments, algorithmic pricing power persists at higher levels of competition than in frictionless models.
+
+## Limitations
+
+Several limitations warrant discussion:
+
+**Simulation vs. reality.** The simulation, while structurally rich, remains a simplification. Real housing markets feature heterogeneous housing units, dynamic supply through construction, regulatory constraints (rent control, zoning), information asymmetries, and macro-economic shocks. The extent to which simulation findings transfer to real market dynamics is uncertain.
+
+**PPO is not RealPage.** PPO learns pricing from scratch through trial-and-error interaction with the market. RealPage aggregates proprietary data across landlords and recommends specific prices. The learning mechanisms are fundamentally different, and PPO's supra-competitive pricing should not be interpreted as direct evidence of what RealPage does or doesn't do.
+
+**Competitive baseline choice.** The OccupancyRuleAgent is a heuristic, not an analytical Nash equilibrium. While it represents a plausible competitive strategy, the true competitive benchmark for this market is unknown. The price premium should be interpreted relative to this specific baseline, not as an absolute measure of market distortion.
+
+**Training seed variance and non-stationarity.** The substantial training-seed variance (CV $\approx 0.07$, with CV $> 1.5$ for some configurations) is a direct consequence of the non-stationarity inherent in multi-agent reinforcement learning. Unlike single-agent RL, where the environment is stationary and convergence guarantees apply, each landlord agent in IPPO faces a learning problem whose dynamics change as the other agents simultaneously update their policies. The optimal pricing strategy for landlord $j$ depends on the strategies of landlords $j' \neq j$, which are themselves changing during training---a moving target that can lead to qualitatively different equilibria depending on the trajectory of early learning. This non-stationarity is most severe in configurations with wide feasible pricing spaces (high marginal cost, slack supply), where multiple equilibria coexist and small differences in early-epoch dynamics compound across training. The result is that different weight initializations lead to qualitatively different learned strategies---a form of path dependence that is a structural feature of MARL, not an artifact of insufficient training. While this limits the precision of point estimates, it is itself an economically meaningful finding: algorithmic pricing outcomes in multi-agent markets are inherently sensitive to initial conditions, suggesting that real-world deployments of competing pricing algorithms may produce unpredictable market outcomes.
+
+**Homogeneous algorithm.** All landlords use the same PPO architecture with shared parameters. Real markets feature heterogeneous algorithms, hand-tuned strategies, and mixed algorithmic/human decision-making. The IPPO setup represents an extreme case.
+
+## Future Directions
+
+Several extensions would strengthen these findings:
+
+1. **Deviation experiments** (Calvano-style): Forcing one agent to temporarily undercut and measuring whether others punish the deviation would distinguish tacit collusion from independently high pricing.
+
+2. **Heterogeneous agents**: Mixing PPO agents with Q-learners or rule-based agents would test whether collusive outcomes require algorithmic homogeneity.
+
+3. **Cross-training**: Training agents in different market environments and then competing them against each other would test the robustness of learned strategies to opponent novelty.
+
+4. **Dynamic supply**: Introducing endogenous construction decisions would test whether the high PPO prices attract entry that erodes the premium over time.

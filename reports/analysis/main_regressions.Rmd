@@ -1,0 +1,456 @@
+---
+title: "Main Regressions — IPPO Pricing Equilibria"
+subtitle: "Market Structure, Frictions, and RL Pricing in Simulated Housing Markets"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: show
+---
+
+# Overview
+
+This notebook estimates the core regressions for the capstone paper. We study
+how market structure parameters (number of competitors, costs, frictions) affect
+the pricing equilibria learned by independent PPO landlord agents.
+
+**Design**: Each "experiment" trains N independent PPO landlords from scratch
+under a specific parameter configuration. We compare IPPO outcomes against a
+competitive baseline (OccupancyRuleAgent that targets optimal vacancy). The
+parameter sweep varies N, marginal cost, moving cost, lease terms, excess supply,
+and price sensitivity, with 3 training seeds per config.
+
+**Identification**: Because the simulation is fully controlled, all variation in
+market structure is exogenous. The key econometric concern is not endogeneity but
+rather training-seed instability — different random seeds can produce different
+learned equilibria for the same config. We address this by (a) clustering
+standard errors at the experiment level, and (b) running robustness checks
+excluding high-CV configs.
+
+```{r setup, message=FALSE, warning=FALSE}
+library(DBI)
+library(dplyr)
+library(tidyr)
+library(duckdb)
+library(fixest)
+library(knitr)
+
+DB_PATH <- "/home/rowan/githuball/MARL_H-S/results/sweep_20260327_233247/sweep.duckdb"
+DATA_DIR <- "/home/rowan/githuball/MARL_H-S/reports/analysis/data"
+
+# Ensure output directory exists
+if (!dir.exists(DATA_DIR)) dir.create(DATA_DIR, recursive = TRUE)
+
+# fixest display settings
+setFixest_dict(c(
+  log_price         = "log(Price)",
+  log_N             = "log(N Landlords)",
+  log_mc            = "log(Marginal Cost)",
+  log_movcost       = "log(Moving Cost)",
+  log_lease         = "log(Lease Term)",
+  log_esr           = "log(ESR)",
+  log_ps            = "log(Price Sensitivity)",
+  is_ippo           = "IPPO (=1)",
+  lerner            = "Lerner Index",
+  log_lerner        = "log(Lerner Index)",
+  condition         = "Condition"
+))
+```
+
+
+# 1. Data Loading
+
+Load both IPPO (control) and baseline steady-state panels (t >= 120) and join
+with run configs to get parameter values.
+
+```{r load-data, message=FALSE}
+con <- dbConnect(duckdb(), dbdir = DB_PATH, read_only = TRUE)
+
+panel <- dbGetQuery(con, "
+  SELECT p.experiment_id, p.episode_id, p.timestep, p.landlord_id,
+         p.condition, p.price, p.occupancy, p.revenue, p.profit,
+         p.vacancy_rate, p.market_mean_price, p.moves, p.expiry_risk,
+         p.num_landlords,
+         c.seed AS train_seed,
+         p.seed AS eval_seed,
+         c.marginal_cost, c.moving_cost, c.lease_term_months,
+         c.excess_supply_ratio, c.price_sensitivity, c.incumbency_bonus,
+         c.city
+  FROM experiment_panel p
+  LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
+  WHERE p.timestep >= 120
+") |> as_tibble()
+
+dbDisconnect(con)
+
+cat(sprintf("Panel loaded: %s rows\n", format(nrow(panel), big.mark = ",")))
+cat(sprintf("  Conditions: %s\n", paste(unique(panel$condition), collapse = ", ")))
+cat(sprintf("  Experiments: %d\n", n_distinct(panel$experiment_id)))
+cat(sprintf("  Timestep range: %d–%d\n", min(panel$timestep), max(panel$timestep)))
+```
+
+```{r construct-vars}
+# Construct analysis variables
+panel <- panel |>
+  mutate(
+    # Lerner index: markup over marginal cost as fraction of price
+    lerner = (price - marginal_cost) / price,
+    # Log transforms for regression
+    log_price   = log(price),
+    log_N       = log(num_landlords),
+    log_mc      = log(marginal_cost),
+    log_movcost = log(moving_cost),
+    log_lease   = log(lease_term_months),
+    log_esr     = log(excess_supply_ratio),
+    log_ps      = log(price_sensitivity),
+    # Condition indicator
+    is_ippo     = as.integer(condition == "control")
+  )
+
+# Collapse to landlord-level steady-state means
+# (average over timesteps 120-240 and eval seeds within each experiment × landlord)
+landlord_means <- panel |>
+  group_by(experiment_id, landlord_id, condition, num_landlords, train_seed,
+           marginal_cost, moving_cost, lease_term_months,
+           excess_supply_ratio, price_sensitivity) |>
+  summarise(
+    price        = mean(price, na.rm = TRUE),
+    occupancy    = mean(occupancy, na.rm = TRUE),
+    revenue      = mean(revenue, na.rm = TRUE),
+    profit       = mean(profit, na.rm = TRUE),
+    vacancy_rate = mean(vacancy_rate, na.rm = TRUE),
+    lerner       = mean(lerner, na.rm = TRUE),
+    n_obs        = n(),
+    .groups      = "drop"
+  ) |>
+  mutate(
+    log_price   = log(price),
+    log_N       = log(num_landlords),
+    log_mc      = log(marginal_cost),
+    log_movcost = log(moving_cost),
+    log_lease   = log(lease_term_months),
+    log_esr     = log(excess_supply_ratio),
+    log_ps      = log(price_sensitivity),
+    is_ippo     = as.integer(condition == "control")
+  )
+
+cat(sprintf("Landlord-level means: %s rows\n",
+            format(nrow(landlord_means), big.mark = ",")))
+```
+
+
+# 2. Summary Statistics
+
+## 2.1 Overall by Condition
+
+```{r summary-by-condition}
+summary_condition <- panel |>
+  group_by(condition) |>
+  summarise(
+    mean_price     = mean(price, na.rm = TRUE),
+    sd_price       = sd(price, na.rm = TRUE),
+    mean_occupancy = mean(occupancy, na.rm = TRUE),
+    mean_profit    = mean(profit, na.rm = TRUE),
+    mean_vacancy   = mean(vacancy_rate, na.rm = TRUE),
+    mean_lerner    = mean(lerner, na.rm = TRUE),
+    sd_lerner      = sd(lerner, na.rm = TRUE),
+    n              = n(),
+    .groups        = "drop"
+  )
+
+kable(summary_condition, digits = 3,
+      caption = "Summary statistics by condition (steady state, t >= 120)")
+```
+
+The IPPO agents learn to price above the competitive baseline, consistent with
+independent profit maximization exceeding the competitive outcome. The Lerner
+index measures the proportional markup: values near zero indicate competitive
+pricing, while higher values indicate market power.
+
+## 2.2 By Condition x Number of Landlords
+
+```{r summary-by-condition-N}
+summary_cond_N <- panel |>
+  group_by(condition, num_landlords) |>
+  summarise(
+    mean_price     = mean(price, na.rm = TRUE),
+    sd_price       = sd(price, na.rm = TRUE),
+    mean_occupancy = mean(occupancy, na.rm = TRUE),
+    mean_profit    = mean(profit, na.rm = TRUE),
+    mean_vacancy   = mean(vacancy_rate, na.rm = TRUE),
+    mean_lerner    = mean(lerner, na.rm = TRUE),
+    n              = n(),
+    .groups        = "drop"
+  )
+
+kable(summary_cond_N, digits = 3,
+      caption = "Summary statistics by condition x number of landlords")
+```
+
+The key pattern to watch: as N increases, do IPPO prices converge toward the
+competitive baseline? Standard oligopoly theory predicts that Cournot/Bertrand
+markups decline as 1/N, so we expect the IPPO–baseline price gap to shrink with
+more competitors.
+
+## 2.3 Lerner Index by Key Parameters
+
+```{r summary-lerner-by-params}
+# Lerner index by N for IPPO only
+lerner_by_N <- panel |>
+  filter(condition == "control") |>
+  group_by(num_landlords) |>
+  summarise(
+    mean_lerner = mean(lerner, na.rm = TRUE),
+    sd_lerner   = sd(lerner, na.rm = TRUE),
+    median_lerner = median(lerner, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+kable(lerner_by_N, digits = 4,
+      caption = "IPPO Lerner Index by number of landlords")
+
+# Lerner index by marginal cost for IPPO
+lerner_by_mc <- panel |>
+  filter(condition == "control") |>
+  group_by(marginal_cost) |>
+  summarise(
+    mean_lerner = mean(lerner, na.rm = TRUE),
+    sd_lerner   = sd(lerner, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+kable(lerner_by_mc, digits = 4,
+      caption = "IPPO Lerner Index by marginal cost")
+```
+
+
+# 3. Main Regressions
+
+All regressions use log-linear specifications to yield elasticity
+interpretations. Standard errors are clustered at the experiment level
+(training seed) throughout, since the seed-robustness analysis showed that
+training-seed variation is the dominant source of outcome uncertainty.
+
+## 3a. Pooled OLS: IPPO vs Baseline
+
+This regression estimates the overall IPPO pricing premium and how it interacts
+with market concentration. The coefficient on `is_ippo` captures the average
+log-price difference between IPPO and the competitive baseline, holding market
+structure constant. The interaction `is_ippo × log(N)` tests whether the IPPO
+premium shrinks as the number of competitors increases.
+
+```{r reg-pooled-ols}
+# Use landlord-level means to avoid inflating N with repeated timesteps
+reg_pooled <- feols(
+  log_price ~ is_ippo * log_N + log_mc + log_movcost + log_lease +
+              log_esr + log_ps,
+  data    = landlord_means,
+  cluster = ~experiment_id
+)
+
+summary(reg_pooled)
+```
+
+**Interpretation**: The coefficient on `is_ippo` is the average log-point
+premium that IPPO agents charge over the competitive baseline when N = 1
+(i.e., exp(coef) - 1 gives the percentage premium at the reference point). The
+interaction `is_ippo:log_N` shows how this premium changes with market size — a
+negative coefficient means IPPO agents converge toward competitive pricing as
+the market becomes less concentrated, consistent with standard oligopoly
+theory.
+
+The `log_mc` coefficient should be close to the cost pass-through elasticity. A
+value of 1 implies full cost pass-through; values below 1 indicate that
+landlords absorb some cost increases.
+
+
+## 3b. Within-IPPO Analysis: What Drives Learned Prices?
+
+Restricting to IPPO (control) only, we estimate how market structure parameters
+affect the prices that RL agents learn to charge. Landlord fixed effects absorb
+time-invariant landlord heterogeneity (quality draws, position).
+
+```{r reg-within-ippo}
+ippo_means <- landlord_means |> filter(condition == "control")
+
+reg_ippo <- feols(
+  log_price ~ log_N + log_mc + log_movcost + log_lease + log_esr + log_ps
+              | landlord_id,
+  data    = ippo_means,
+  cluster = ~experiment_id
+)
+
+summary(reg_ippo)
+```
+
+**Interpretation**: Each coefficient is an elasticity — the percentage change in
+learned equilibrium price for a 1% change in the parameter.
+
+- **log(N)**: The competition effect. A coefficient of -0.5 would mean doubling
+  the number of landlords reduces prices by about 50% — aggressive competition.
+  Cournot theory predicts markups scale as 1/N, implying an elasticity near -1
+  in concentrated markets.
+
+- **log(Marginal Cost)**: Cost pass-through. Values near 1 mean full pass-through;
+  <1 means agents partially absorb costs.
+
+- **log(Moving Cost)**: Search friction. Higher moving costs lock tenants in,
+  giving landlords local market power. A positive coefficient confirms that
+  reduced tenant mobility enables higher prices.
+
+- **log(Lease Term)**: Contract friction. Longer leases reduce shopping frequency,
+  potentially enabling higher prices but also making vacancy costlier.
+
+- **log(ESR)**: Excess supply ratio — the supply-side pressure. More slack
+  should push prices down (negative coefficient).
+
+- **log(Price Sensitivity)**: Demand elasticity. More price-sensitive tenants
+  should constrain markups (negative coefficient).
+
+
+## 3c. Friction Interactions: Do Frictions Moderate Competition?
+
+The central question: does the competition effect depend on market frictions?
+Standard theory predicts that switching costs and contract length should dampen
+the disciplining effect of competition. We test this by interacting log(N) with
+the three friction parameters.
+
+```{r reg-friction-interactions}
+reg_frictions <- feols(
+  log_price ~ log_N * (log_movcost + log_lease + log_esr) +
+              log_mc + log_ps
+              | landlord_id,
+  data    = ippo_means,
+  cluster = ~experiment_id
+)
+
+summary(reg_frictions)
+```
+
+**Interpretation of interaction terms**:
+
+- **log(N) x log(Moving Cost)**: A positive coefficient means that higher
+  moving costs weaken the competition effect — even with many competitors,
+  landlords can charge more when tenants face high switching costs. This is the
+  classic Klemperer (1987) result that switching costs soften competition.
+
+- **log(N) x log(Lease Term)**: A positive coefficient means longer leases
+  reduce the frequency of tenant shopping, insulating landlords from
+  competitive pressure even in thicker markets.
+
+- **log(N) x log(ESR)**: A negative coefficient means that excess supply
+  *amplifies* the competition effect — more competitors + more vacant units
+  together push prices down faster than either alone.
+
+
+## 3d. Robustness: Excluding MC=500 Configs
+
+The seed-robustness analysis (clean_data.Rmd) found that MC=500 configurations
+exhibit extreme training-seed instability (CV > 1.5). These configs have
+multiple viable pricing equilibria, and the point estimates are unreliable. We
+re-run the within-IPPO specification excluding them.
+
+```{r reg-robustness-no-mc500}
+ippo_robust <- ippo_means |> filter(marginal_cost != 500)
+
+reg_ippo_robust <- feols(
+  log_price ~ log_N + log_mc + log_movcost + log_lease + log_esr + log_ps
+              | landlord_id,
+  data    = ippo_robust,
+  cluster = ~experiment_id
+)
+
+summary(reg_ippo_robust)
+```
+
+```{r robustness-comparison}
+cat(sprintf(
+  "Full sample: %d obs from %d experiments\nRobust sample (excl. MC=500): %d obs from %d experiments\n",
+  nrow(ippo_means), n_distinct(ippo_means$experiment_id),
+  nrow(ippo_robust), n_distinct(ippo_robust$experiment_id)
+))
+```
+
+**Interpretation**: If the key coefficients (especially log_N and log_movcost)
+are qualitatively similar but with tighter standard errors, the results are
+robust. If sign or magnitude changes substantially, the MC=500 configs were
+driving the results through their instability rather than through meaningful
+economic variation.
+
+
+# 4. Regression Tables
+
+## 4.1 Main Table: Pooled and Within-IPPO
+
+```{r table-main, results='asis'}
+etable(
+  reg_pooled, reg_ippo, reg_ippo_robust,
+  headers = c("Pooled OLS", "IPPO (FE)", "IPPO (FE, robust)"),
+  title   = "Table 1: Determinants of Equilibrium Rental Prices",
+  notes   = c(
+    "Dependent variable: log(price). Steady-state observations (t >= 120).",
+    "Landlord-level means across timesteps and eval seeds.",
+    "Standard errors clustered at experiment (training seed) level.",
+    "'Robust' excludes MC=500 configs with high training-seed instability (CV > 1.5)."
+  ),
+  tex     = FALSE
+)
+```
+
+## 4.2 Friction Interactions Table
+
+```{r table-frictions, results='asis'}
+etable(
+  reg_ippo, reg_frictions,
+  headers = c("Base IPPO (FE)", "Friction Interactions (FE)"),
+  title   = "Table 2: Friction Interactions with Market Concentration",
+  notes   = c(
+    "Dependent variable: log(price). IPPO condition only.",
+    "Steady-state landlord-level means. Landlord FE included.",
+    "Standard errors clustered at experiment (training seed) level."
+  ),
+  tex     = FALSE
+)
+```
+
+
+# 5. Save Outputs
+
+```{r save-outputs}
+# Save regression objects for use in the paper
+reg_list <- list(
+  pooled       = reg_pooled,
+  ippo_fe      = reg_ippo,
+  ippo_robust  = reg_ippo_robust,
+  frictions    = reg_frictions
+)
+saveRDS(reg_list, file = file.path(DATA_DIR, "main_regressions.rds"))
+
+# Save summary stats tables
+saveRDS(summary_condition, file = file.path(DATA_DIR, "summary_by_condition.rds"))
+saveRDS(summary_cond_N, file = file.path(DATA_DIR, "summary_by_condition_N.rds"))
+saveRDS(lerner_by_N, file = file.path(DATA_DIR, "lerner_by_N.rds"))
+
+cat("Saved to:", DATA_DIR, "\n")
+list.files(DATA_DIR, pattern = "\\.rds$")
+```
+
+
+# 6. Summary of Expected Results
+
+The regressions test three core hypotheses:
+
+1. **Competition effect**: IPPO agents learn lower prices as N increases
+   (negative coefficient on log_N). This confirms that independent RL agents
+   reproduce the standard oligopoly result without being programmed to do so.
+
+2. **Friction moderation**: Moving costs, lease terms, and supply conditions
+   moderate the competition effect. Higher frictions insulate landlords from
+   competitive pressure, allowing higher markups even in thick markets.
+
+3. **IPPO premium**: IPPO agents charge above the competitive baseline, but the
+   gap narrows with N. In the limit, IPPO pricing should converge to the
+   competitive outcome — the Cournot convergence theorem.
+
+The robustness check excluding MC=500 configs ensures that results are driven by
+stable equilibria rather than by averaging across bimodal policy distributions.

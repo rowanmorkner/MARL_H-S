@@ -1,0 +1,527 @@
+---
+title: "Publication Figures: IPPO Pricing Equilibria"
+output: html_document
+---
+
+```{r setup, message=FALSE, warning=FALSE}
+library(DBI)
+library(dplyr)
+library(duckdb)
+library(ggplot2)
+library(tidyr)
+library(scales)
+
+DB_PATH <- "/home/rowan/githuball/MARL_H-S/results/sweep_20260327_233247/sweep.duckdb"
+FIG_DIR <- "/home/rowan/githuball/MARL_H-S/reports/figures"
+dir.create(FIG_DIR, showWarnings = FALSE, recursive = TRUE)
+
+# Consistent theme for all figures
+theme_paper <- theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(face = "bold", size = 14),
+    plot.subtitle = element_text(color = "grey40", size = 11),
+    strip.text = element_text(face = "bold", size = 12),
+    legend.position = "bottom",
+    legend.title = element_text(face = "bold"),
+    panel.grid.minor = element_blank(),
+    plot.margin = margin(10, 15, 10, 10)
+  )
+
+# Condition palette and labels
+condition_colors <- c("control" = "#D55E00", "baseline" = "#0072B2")
+condition_labels <- c("control" = "PPO Agents", "baseline" = "Competitive Baseline")
+
+save_fig <- function(plot, filename, width = 8, height = 5) {
+  ggsave(
+    file.path(FIG_DIR, filename),
+    plot = plot,
+    width = width,
+    height = height,
+    dpi = 300,
+    bg = "white"
+  )
+  cat(sprintf("Saved %s (%d x %d)\n", filename, width, height))
+}
+```
+
+# Figure 1: Mean Price by N and Condition
+
+THE key figure. Shows mean steady-state price with 95% confidence intervals,
+by number of landlords and condition.
+
+```{r fig01, fig.width=8, fig.height=5}
+con <- dbConnect(duckdb(), dbdir = DB_PATH, read_only = TRUE)
+
+fig01_data <- dbGetQuery(con, "
+  SELECT
+    num_landlords,
+    condition,
+    AVG(price) AS mean_price,
+    STDDEV(price) AS sd_price,
+    COUNT(*) AS n
+  FROM experiment_panel
+  WHERE timestep >= 120
+  GROUP BY num_landlords, condition
+  ORDER BY num_landlords, condition
+") |>
+  as_tibble() |>
+  mutate(
+    se = sd_price / sqrt(n),
+    ci_lo = mean_price - 1.96 * se,
+    ci_hi = mean_price + 1.96 * se,
+    condition_label = condition_labels[condition],
+    N = factor(num_landlords)
+  )
+
+dbDisconnect(con)
+
+p1 <- ggplot(fig01_data, aes(x = N, y = mean_price,
+                             color = condition_label,
+                             shape = condition_label)) +
+  geom_pointrange(
+    aes(ymin = ci_lo, ymax = ci_hi),
+    position = position_dodge(width = 0.4),
+    size = 0.8, linewidth = 0.9
+  ) +
+  scale_color_manual(values = c("PPO Agents" = "#D55E00",
+                                "Competitive Baseline" = "#0072B2")) +
+  scale_shape_manual(values = c("PPO Agents" = 16,
+                                "Competitive Baseline" = 17)) +
+  labs(
+    title = "Steady-State Prices by Market Concentration",
+    subtitle = "Mean price with 95% CI, averaged over all parameter configurations (t >= 120)",
+    x = "Number of Landlords (N)",
+    y = "Mean Price (USD/month)",
+    color = "Condition",
+    shape = "Condition"
+  ) +
+  theme_paper
+
+save_fig(p1, "fig01_price_by_n_condition.png")
+p1
+```
+
+# Figure 2: Price Density by N and Condition
+
+Full distribution of steady-state prices, faceted by number of landlords.
+
+```{r fig02, fig.width=10, fig.height=6}
+con <- dbConnect(duckdb(), dbdir = DB_PATH, read_only = TRUE)
+
+# Sample to keep density estimation tractable.
+# For each N x condition, take a random subsample of landlord-level observations.
+fig02_data <- dbGetQuery(con, "
+  SELECT num_landlords, condition, price
+  FROM experiment_panel
+  WHERE timestep >= 120
+  USING SAMPLE 2 PERCENT (bernoulli)
+") |>
+  as_tibble() |>
+  mutate(
+    condition_label = condition_labels[condition],
+    N_label = paste0("N = ", num_landlords)
+  )
+
+dbDisconnect(con)
+
+# Order facets by N
+fig02_data$N_label <- factor(fig02_data$N_label,
+                             levels = c("N = 2", "N = 5", "N = 10", "N = 20"))
+
+p2 <- ggplot(fig02_data, aes(x = price, fill = condition_label,
+                              color = condition_label)) +
+  geom_density(alpha = 0.35, linewidth = 0.7) +
+  facet_wrap(~ N_label, scales = "free_y", ncol = 2) +
+  scale_fill_manual(values = c("PPO Agents" = "#D55E00",
+                               "Competitive Baseline" = "#0072B2")) +
+  scale_color_manual(values = c("PPO Agents" = "#D55E00",
+                                "Competitive Baseline" = "#0072B2")) +
+  scale_x_continuous(labels = dollar_format()) +
+  labs(
+    title = "Distribution of Steady-State Prices",
+    subtitle = "Density of landlord-level prices (t >= 120), by market size",
+    x = "Price (USD/month)",
+    y = "Density",
+    fill = "Condition",
+    color = "Condition"
+  ) +
+  theme_paper
+
+save_fig(p2, "fig02_price_density.png", width = 10, height = 6)
+p2
+```
+
+# Figure 3: Price Convergence Over Time (IPPO Only)
+
+Time series of mean market price across the 240-month evaluation period,
+showing convergence dynamics. Faceted by N.
+
+```{r fig03, fig.width=10, fig.height=6}
+con <- dbConnect(duckdb(), dbdir = DB_PATH, read_only = TRUE)
+
+fig03_data <- dbGetQuery(con, "
+  SELECT
+    num_landlords,
+    timestep,
+    AVG(market_mean_price) AS mean_mkt_price,
+    STDDEV(market_mean_price) / SQRT(COUNT(*)) AS se
+  FROM experiment_panel
+  WHERE condition = 'control'
+  GROUP BY num_landlords, timestep
+  ORDER BY num_landlords, timestep
+") |>
+  as_tibble() |>
+  mutate(
+    N_label = paste0("N = ", num_landlords),
+    ci_lo = mean_mkt_price - 1.96 * se,
+    ci_hi = mean_mkt_price + 1.96 * se
+  )
+
+dbDisconnect(con)
+
+fig03_data$N_label <- factor(fig03_data$N_label,
+                             levels = c("N = 2", "N = 5", "N = 10", "N = 20"))
+
+p3 <- ggplot(fig03_data, aes(x = timestep, y = mean_mkt_price)) +
+  geom_ribbon(aes(ymin = ci_lo, ymax = ci_hi), alpha = 0.2, fill = "#D55E00") +
+  geom_line(color = "#D55E00", linewidth = 0.7) +
+  geom_vline(xintercept = 120, linetype = "dashed", color = "grey50", linewidth = 0.4) +
+  annotate("text", x = 125, y = Inf, label = "Steady state",
+           hjust = 0, vjust = 1.5, size = 3, color = "grey50") +
+  facet_wrap(~ N_label, scales = "free_y", ncol = 2) +
+  scale_y_continuous(labels = dollar_format()) +
+  labs(
+    title = "Price Convergence During Evaluation",
+    subtitle = "PPO agents: mean market price over 240-month episodes (shaded = 95% CI)",
+    x = "Month",
+    y = "Mean Market Price (USD/month)"
+  ) +
+  theme_paper
+
+save_fig(p3, "fig03_price_convergence.png", width = 10, height = 6)
+p3
+```
+
+# Figure 4: Lerner Index (Markup) by N and Condition
+
+Shows markups above marginal cost using the Lerner index: (P - MC) / P.
+
+```{r fig04, fig.width=8, fig.height=5}
+con <- dbConnect(duckdb(), dbdir = DB_PATH, read_only = TRUE)
+
+fig04_data <- dbGetQuery(con, "
+  SELECT
+    p.num_landlords,
+    p.condition,
+    AVG((p.price - c.marginal_cost) / p.price) AS mean_lerner,
+    STDDEV((p.price - c.marginal_cost) / p.price) AS sd_lerner,
+    COUNT(*) AS n
+  FROM experiment_panel p
+  LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
+  WHERE p.timestep >= 120
+    AND p.price > 0
+  GROUP BY p.num_landlords, p.condition
+  ORDER BY p.num_landlords, p.condition
+") |>
+  as_tibble() |>
+  mutate(
+    se = sd_lerner / sqrt(n),
+    ci_lo = mean_lerner - 1.96 * se,
+    ci_hi = mean_lerner + 1.96 * se,
+    condition_label = condition_labels[condition],
+    N = factor(num_landlords)
+  )
+
+dbDisconnect(con)
+
+p4 <- ggplot(fig04_data, aes(x = N, y = mean_lerner,
+                             color = condition_label,
+                             shape = condition_label)) +
+  geom_pointrange(
+    aes(ymin = ci_lo, ymax = ci_hi),
+    position = position_dodge(width = 0.4),
+    size = 0.8, linewidth = 0.9
+  ) +
+  scale_color_manual(values = c("PPO Agents" = "#D55E00",
+                                "Competitive Baseline" = "#0072B2")) +
+  scale_shape_manual(values = c("PPO Agents" = 16,
+                                "Competitive Baseline" = 17)) +
+  scale_y_continuous(labels = percent_format()) +
+  labs(
+    title = "Market Power: Lerner Index by Concentration",
+    subtitle = "Mean (P - MC) / P with 95% CI (t >= 120)",
+    x = "Number of Landlords (N)",
+    y = "Lerner Index",
+    color = "Condition",
+    shape = "Condition"
+  ) +
+  theme_paper
+
+save_fig(p4, "fig04_markup_by_n.png")
+p4
+```
+
+# Figure 5: Friction Interactions (2x2 Panel)
+
+How the N-price relationship varies with each friction parameter.
+Each panel shows mean IPPO price by N, with separate lines per friction level.
+
+```{r fig05, fig.width=10, fig.height=8}
+con <- dbConnect(duckdb(), dbdir = DB_PATH, read_only = TRUE)
+
+# Moving cost interaction
+fig05a <- dbGetQuery(con, "
+  SELECT
+    p.num_landlords,
+    c.moving_cost,
+    AVG(p.price) AS mean_price
+  FROM experiment_panel p
+  LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
+  WHERE p.condition = 'control'
+    AND p.timestep >= 120
+  GROUP BY p.num_landlords, c.moving_cost
+") |> as_tibble() |>
+  mutate(param_value = factor(moving_cost),
+         param_label = "Moving Cost (USD)",
+         N = num_landlords)
+
+# Lease term interaction
+fig05b <- dbGetQuery(con, "
+  SELECT
+    p.num_landlords,
+    c.lease_term_months,
+    AVG(p.price) AS mean_price
+  FROM experiment_panel p
+  LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
+  WHERE p.condition = 'control'
+    AND p.timestep >= 120
+  GROUP BY p.num_landlords, c.lease_term_months
+") |> as_tibble() |>
+  mutate(param_value = factor(lease_term_months),
+         param_label = "Lease Term (months)",
+         N = num_landlords)
+
+# Excess supply ratio interaction
+fig05c <- dbGetQuery(con, "
+  SELECT
+    p.num_landlords,
+    c.excess_supply_ratio,
+    AVG(p.price) AS mean_price
+  FROM experiment_panel p
+  LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
+  WHERE p.condition = 'control'
+    AND p.timestep >= 120
+  GROUP BY p.num_landlords, c.excess_supply_ratio
+") |> as_tibble() |>
+  mutate(param_value = factor(excess_supply_ratio),
+         param_label = "Excess Supply Ratio",
+         N = num_landlords)
+
+# Price sensitivity interaction
+fig05d <- dbGetQuery(con, "
+  SELECT
+    p.num_landlords,
+    c.price_sensitivity,
+    AVG(p.price) AS mean_price
+  FROM experiment_panel p
+  LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
+  WHERE p.condition = 'control'
+    AND p.timestep >= 120
+  GROUP BY p.num_landlords, c.price_sensitivity
+") |> as_tibble() |>
+  mutate(param_value = factor(price_sensitivity),
+         param_label = "Price Sensitivity (beta)",
+         N = num_landlords)
+
+dbDisconnect(con)
+
+fig05_combined <- bind_rows(fig05a, fig05b, fig05c, fig05d)
+
+# Order facets logically
+fig05_combined$param_label <- factor(
+  fig05_combined$param_label,
+  levels = c("Moving Cost (USD)", "Lease Term (months)",
+             "Excess Supply Ratio", "Price Sensitivity (beta)")
+)
+
+p5 <- ggplot(fig05_combined, aes(x = N, y = mean_price,
+                                  color = param_value,
+                                  group = param_value)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2.5) +
+  facet_wrap(~ param_label, scales = "free_y", ncol = 2) +
+  scale_x_continuous(breaks = c(2, 5, 10, 20)) +
+  scale_y_continuous(labels = dollar_format()) +
+  scale_color_viridis_d(option = "D", end = 0.85) +
+  labs(
+    title = "How Frictions Mediate the Concentration-Price Relationship",
+    subtitle = "PPO agents: mean steady-state price by N, across friction levels (t >= 120)",
+    x = "Number of Landlords (N)",
+    y = "Mean Price (USD/month)",
+    color = "Parameter\nLevel"
+  ) +
+  theme_paper +
+  theme(legend.position = "right")
+
+save_fig(p5, "fig05_friction_interactions.png", width = 10, height = 8)
+p5
+```
+
+# Figure 6: Occupancy by N and Condition
+
+Do higher IPPO prices come at the cost of higher vacancies?
+
+```{r fig06, fig.width=8, fig.height=5}
+con <- dbConnect(duckdb(), dbdir = DB_PATH, read_only = TRUE)
+
+fig06_data <- dbGetQuery(con, "
+  SELECT
+    num_landlords,
+    condition,
+    AVG(occupancy) AS mean_occ,
+    STDDEV(occupancy) AS sd_occ,
+    COUNT(*) AS n
+  FROM experiment_panel
+  WHERE timestep >= 120
+  GROUP BY num_landlords, condition
+  ORDER BY num_landlords, condition
+") |>
+  as_tibble() |>
+  mutate(
+    se = sd_occ / sqrt(n),
+    ci_lo = mean_occ - 1.96 * se,
+    ci_hi = mean_occ + 1.96 * se,
+    condition_label = condition_labels[condition],
+    N = factor(num_landlords)
+  )
+
+dbDisconnect(con)
+
+p6 <- ggplot(fig06_data, aes(x = N, y = mean_occ,
+                             color = condition_label,
+                             shape = condition_label)) +
+  geom_pointrange(
+    aes(ymin = ci_lo, ymax = ci_hi),
+    position = position_dodge(width = 0.4),
+    size = 0.8, linewidth = 0.9
+  ) +
+  scale_color_manual(values = c("PPO Agents" = "#D55E00",
+                                "Competitive Baseline" = "#0072B2")) +
+  scale_shape_manual(values = c("PPO Agents" = 16,
+                                "Competitive Baseline" = 17)) +
+  scale_y_continuous(labels = percent_format()) +
+  labs(
+    title = "Occupancy Rate by Market Concentration",
+    subtitle = "Mean occupancy with 95% CI (t >= 120)",
+    x = "Number of Landlords (N)",
+    y = "Mean Occupancy Rate",
+    color = "Condition",
+    shape = "Condition"
+  ) +
+  theme_paper
+
+save_fig(p6, "fig06_occupancy_by_n.png")
+p6
+```
+
+# Figure 7: Profit by N and Condition
+
+```{r fig07, fig.width=8, fig.height=5}
+con <- dbConnect(duckdb(), dbdir = DB_PATH, read_only = TRUE)
+
+fig07_data <- dbGetQuery(con, "
+  SELECT
+    num_landlords,
+    condition,
+    AVG(profit) AS mean_profit,
+    STDDEV(profit) AS sd_profit,
+    COUNT(*) AS n
+  FROM experiment_panel
+  WHERE timestep >= 120
+  GROUP BY num_landlords, condition
+  ORDER BY num_landlords, condition
+") |>
+  as_tibble() |>
+  mutate(
+    se = sd_profit / sqrt(n),
+    ci_lo = mean_profit - 1.96 * se,
+    ci_hi = mean_profit + 1.96 * se,
+    condition_label = condition_labels[condition],
+    N = factor(num_landlords)
+  )
+
+dbDisconnect(con)
+
+p7 <- ggplot(fig07_data, aes(x = N, y = mean_profit,
+                             color = condition_label,
+                             shape = condition_label)) +
+  geom_pointrange(
+    aes(ymin = ci_lo, ymax = ci_hi),
+    position = position_dodge(width = 0.4),
+    size = 0.8, linewidth = 0.9
+  ) +
+  scale_color_manual(values = c("PPO Agents" = "#D55E00",
+                                "Competitive Baseline" = "#0072B2")) +
+  scale_shape_manual(values = c("PPO Agents" = 16,
+                                "Competitive Baseline" = 17)) +
+  scale_y_continuous(labels = dollar_format(scale = 1)) +
+  labs(
+    title = "Landlord Profit by Market Concentration",
+    subtitle = "Mean per-landlord monthly profit with 95% CI (t >= 120)",
+    x = "Number of Landlords (N)",
+    y = "Mean Profit (USD/month)",
+    color = "Condition",
+    shape = "Condition"
+  ) +
+  theme_paper
+
+save_fig(p7, "fig07_profit_by_n.png")
+p7
+```
+
+# Figure 8: Training Seed Variance
+
+Box plot of market-level mean prices across training seeds, by N.
+Shows how much PPO outcomes vary with random initialization.
+
+```{r fig08, fig.width=8, fig.height=5}
+con <- dbConnect(duckdb(), dbdir = DB_PATH, read_only = TRUE)
+
+# Compute market-level mean price per experiment x eval seed in SQL,
+# then bring into R for the box plot.
+fig08_data <- dbGetQuery(con, "
+  SELECT
+    p.experiment_id,
+    p.num_landlords,
+    p.seed AS eval_seed,
+    c.seed AS train_seed,
+    AVG(p.market_mean_price) AS mean_mkt_price
+  FROM experiment_panel p
+  LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
+  WHERE p.condition = 'control'
+    AND p.timestep >= 120
+  GROUP BY p.experiment_id, p.num_landlords, p.seed, c.seed
+") |>
+  as_tibble() |>
+  mutate(N = factor(num_landlords))
+
+dbDisconnect(con)
+
+p8 <- ggplot(fig08_data, aes(x = N, y = mean_mkt_price)) +
+  geom_boxplot(
+    fill = "#D55E00", alpha = 0.3,
+    color = "#D55E00",
+    outlier.size = 0.8, outlier.alpha = 0.4
+  ) +
+  scale_y_continuous(labels = dollar_format()) +
+  labs(
+    title = "Training Seed Variation in PPO Prices",
+    subtitle = "Distribution of market mean prices across experiments and seeds (t >= 120)",
+    x = "Number of Landlords (N)",
+    y = "Market Mean Price (USD/month)"
+  ) +
+  theme_paper
+
+save_fig(p8, "fig08_seed_variance.png")
+p8
+```

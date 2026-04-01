@@ -1,0 +1,281 @@
+---
+title: "Market Structure and Algorithmic Pricing: How Competition and Frictions Shape Reinforcement Learning Equilibria in Rental Housing"
+author: "Rowan Morkner"
+date: "2026-04-02"
+format:
+  pdf:
+    toc: false
+    number-sections: true
+    fig-width: 6.5
+    fig-height: 4
+    documentclass: article
+    geometry:
+      - margin=1in
+    fontsize: 12pt
+    linestretch: 1.5
+    include-in-header:
+      text: |
+        \usepackage{booktabs}
+        \usepackage{longtable}
+        \usepackage{float}
+        \floatplacement{table}{H}
+        \usepackage{amsmath}
+        \usepackage{amssymb}
+bibliography: references.bib
+csl: apa.csl
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE,
+                      fig.pos = "H", out.width = "100%")
+library(dplyr)
+library(ggplot2)
+library(knitr)
+
+FIG_DIR <- "../figures"
+
+include_fig <- function(filename) {
+  path <- file.path(FIG_DIR, filename)
+  if (file.exists(path)) {
+    knitr::include_graphics(path)
+  } else {
+    cat(paste0("*[Figure not yet generated: ", filename, "]*\n\n"))
+  }
+}
+```
+
+\begin{abstract}
+This paper investigates how market structure and housing market frictions shape pricing equilibria when landlords employ independent reinforcement learning algorithms. Using a multi-agent simulation with 1,000 heterogeneous tenants---whose incomes are calibrated to American Community Survey data for Sacramento, CA---and landlords who learn pricing strategies via Proximal Policy Optimization (PPO), I examine whether algorithmic pricing leads to supra-competitive outcomes and how market concentration mediates this effect. Across a parameter sweep of 2,916 configurations varying the number of landlords (2--20), moving costs, lease terms, supply elasticity, and tenant price sensitivity, I find that PPO agents converge to prices substantially above a competitive rule-based baseline, with the magnitude of the price premium declining monotonically with the number of competitors. Markets with fewer landlords, higher moving costs, and tighter supply exhibit the largest deviations from competitive pricing. These findings contribute to the growing literature on algorithmic collusion by extending the analysis from stylized Bertrand oligopoly to a realistic housing market environment with search frictions, lease contracts, capacity constraints, and heterogeneous tenants.
+\end{abstract}
+
+# Introduction
+
+The rapid adoption of algorithmic pricing tools in rental housing markets has attracted significant regulatory and academic scrutiny. The U.S. Department of Justice's antitrust case against RealPage---a firm whose YieldStar software coordinates rent recommendations across competing landlords using shared proprietary data---raises fundamental questions about whether algorithmic pricing can facilitate supra-competitive outcomes even without explicit coordination among firms [@DOJ2024realpage].
+
+A growing body of theoretical and computational research demonstrates that independent learning algorithms can converge to collusive pricing equilibria without any communication or data sharing. @calvano2020artificial showed that tabular Q-learning agents in a simple Bertrand oligopoly learn to sustain supra-competitive prices and punish deviations, exhibiting behavior consistent with tacit collusion. Subsequent work has explored the robustness of this finding across different algorithmic architectures, market structures, and competitive conditions [@banchio2022artificial; @klein2021autonomous; @johnson2023platform].
+
+However, most existing studies employ stylized market models---typically symmetric firms, homogeneous goods, zero switching costs, and frictionless demand---that omit the key features distinguishing housing markets from textbook oligopoly. Rental housing is characterized by long-term lease contracts that lock in prices, substantial moving costs that create incumbent advantages, capacity constraints that limit each landlord's ability to serve the entire market, heterogeneous tenants with differing incomes and location preferences, and inelastic demand driven by the essential nature of shelter. These frictions may either facilitate or impede algorithmic collusion, and their net effect is an empirical question that existing literature has not addressed.
+
+This paper asks: **How do market structure parameters---particularly the number of competing landlords and housing-specific frictions---shape the pricing equilibria that emerge when landlords independently optimize using reinforcement learning?**
+
+To answer this question, I develop a multi-agent reinforcement learning (MARL) simulation of a rental housing market. The simulation features a detailed physics engine with 1,000 heterogeneous tenants whose incomes are drawn from Census microdata, a McFadden conditional logit tenant decision model incorporating price sensitivity, incumbency bias, affordability constraints, spatial differentiation, and an explicit outside option, and independent landlord agents who learn pricing via Proximal Policy Optimization (PPO). I compare PPO agent outcomes against a competitive heuristic baseline (an occupancy-targeting rule-based agent) across 2,916 configurations varying six market structure parameters, each with three training seeds for robustness.
+
+The main findings are threefold. First, PPO agents consistently learn prices well above the competitive baseline across all configurations, with mean steady-state prices approximately seven times higher than the rule-based benchmark. Second, this price premium is strongly mediated by market concentration: markets with only two landlords exhibit mean prices more than twice those in twenty-landlord markets. Third, housing market frictions---particularly moving costs and supply tightness---significantly amplify the competition effect, with high-friction environments sustaining larger deviations from competitive pricing.
+
+These results contribute to the algorithmic collusion literature in three ways. First, they extend the analysis from stylized Bertrand models to a structurally rich housing market environment, demonstrating that the collusion finding is robust to---and potentially amplified by---realistic market frictions. Second, they provide the first systematic parameter sweep examining how market structure interacts with algorithmic learning in a housing context. Third, by using PPO rather than Q-learning, they address the question of whether collusion results generalize beyond simple tabular algorithms to modern deep reinforcement learning methods used in contemporary pricing software.
+
+The remainder of the paper is organized as follows. Section 2 reviews the relevant literature. Section 3 describes the simulation model in detail. Section 4 outlines the experimental design. Section 5 presents the results. Section 6 discusses implications, limitations, and directions for future work. Section 7 concludes.
+
+
+# Literature Review
+
+{{< include sections/lit_review.qmd >}}
+
+
+# Model
+
+This section describes the simulation environment in detail. The model consists of three components: (1) a tenant decision model governing housing demand, (2) a physics engine simulating market dynamics at monthly frequency, and (3) landlord agents who set prices via either reinforcement learning or heuristic rules. The full simulation code is open-source and available at [github.com/rowanmorkner/MARL_H-S](https://github.com/rowanmorkner/MARL_H-S).
+
+## Tenant Population
+
+The simulation models $T = 1{,}000$ heterogeneous tenants. Each tenant $i$ is characterized by a state vector with six attributes maintained as columns of an $(T \times 6)$ matrix:
+
+1. **Income** ($y_i$): Monthly income drawn from the American Community Survey (ACS) Public Use Microdata Sample for Sacramento, CA, filtered to working-age renters (ages 18--65). This calibration produces a realistic right-skewed income distribution with median approximately \$45,000/year.
+
+2. **Current rent** ($r_i$): The rent tenant $i$ currently pays (0 if homeless).
+
+3. **Landlord ID** ($\ell_i$): The index of the landlord where tenant $i$ currently resides ($-1$ if homeless).
+
+4. **Lease timer** ($\tau_i$): Months remaining on the current lease. When $\tau_i = 0$, the tenant becomes a *shopper* who evaluates all options. Lease timers are staggered at initialization to prevent mass migration events.
+
+5. **Brand preference** ($b_i$): A signed scalar capturing horizontal taste differentiation (Hotelling-style). The magnitude is income-correlated via a softplus transformation, following @bayer2007migration's finding that higher-income households have stronger quality preferences.
+
+6. **Location** ($x_i$): Position on a $[0, 1]$ line segment. Commute disutility is proportional to $|x_i - x_j|$ for landlord $j$'s location, creating spatial market segmentation.
+
+## Housing Supply
+
+The market has $N$ landlords, each owning $\lceil T \cdot (1 + \text{ESR}) / N \rceil$ housing units, where ESR is the excess supply ratio. At ESR = 0.07 (the U.S. national vacancy rate), total capacity exceeds total tenants by approximately 7%. Each landlord $j$ is characterized by:
+
+- **Quality** ($q_j$): Drawn uniformly from $[-1, 1]$ each episode (domain randomization), interacting with tenant brand preferences.
+- **Location** ($x_j$): Drawn uniformly from $[0, 1]$, creating spatial differentiation.
+- **Price** ($p_j$): Set by the landlord agent each period.
+- **Marginal cost** ($c$): Fixed per-unit monthly cost (identical across landlords).
+
+## Tenant Decision Model
+
+Tenant choice follows a McFadden conditional logit framework with several extensions for housing market realism. When a tenant's lease expires ($\tau_i = 0$), they evaluate $N + 1$ options: move to any of the $N$ landlords, or exit the market (the outside option).
+
+### Utility Specification
+
+The utility of tenant $i$ choosing landlord $j$ is:
+
+$$
+U_{ij} = \underbrace{q_0 + w_b \cdot b_i \cdot q_j}_{\text{quality}} - \underbrace{\beta \cdot \frac{p_j}{s_i}}_{\text{price disutility}} - \underbrace{\beta \cdot \frac{m}{L \cdot s_i} \cdot \mathbf{1}[j \neq \ell_i]}_{\text{switching cost}} - \underbrace{w_c \cdot |x_i - x_j|}_{\text{commute}} - \underbrace{B(p_j, y_i)}_{\text{burden penalty}}
+$$
+
+where:
+
+- $q_0 = 5.0$ is baseline housing quality
+- $w_b = 0.5$ is the brand preference weight
+- $\beta$ is price sensitivity (the McFadden price coefficient)
+- $s_i = y_i / 12{,}000$ is income scale (monthly income in \$1,000s)
+- $m$ is the moving cost (amortized over lease term $L$)
+- $w_c = 2.0$ is the commute weight
+- $\mathbf{1}[j \neq \ell_i]$ indicates whether tenant $i$ would be switching landlords
+
+The **burden penalty** $B(p_j, y_i)$ implements a soft affordability constraint:
+
+$$
+B(p_j, y_i) = \alpha \cdot \max\left(\frac{p_j}{y_i/12} - 0.30,\ 0\right)^2
+$$
+
+with steepness $\alpha = 50$. Rents below 30\% of monthly income incur no penalty; above 30\%, the penalty increases quadratically. A hard ceiling at 50\% of monthly income sets utility to $-\infty$, representing absolute inability to pay.
+
+### Renewal Option
+
+Tenants whose leases expire at their current landlord receive a modified utility:
+
+$$
+U_{i,\ell_i}^{\text{renew}} = q_0 + w_b \cdot b_i \cdot q_{\ell_i} - \beta \cdot \frac{p_{\ell_i}^{\text{renew}}}{s_i} + \kappa - w_c \cdot |x_i - x_{\ell_i}| - B(p_{\ell_i}^{\text{renew}}, y_i)
+$$
+
+The incumbency bonus $\kappa = 2.0$ captures status quo bias and the psychic costs of moving [@genesove2001loss; @clark2017moving]. Crucially, renewal incurs no switching cost.
+
+### Outside Option
+
+The outside option (exiting the market) has utility:
+
+$$
+U_{i,\text{out}} = u_{\text{out}} - \beta \cdot \frac{c_{\text{out}}}{s_i}
+$$
+
+where $u_{\text{out}} = -6.0$ is the quality of homelessness and $c_{\text{out}} = \$800$ is its monthly cost. This creates a smooth downward-sloping demand curve: as rents rise, lower-income tenants exit rather than facing a discontinuous demand cliff.
+
+### Choice Probabilities
+
+Given the utility matrix, tenant $i$ selects option $j$ with probability:
+
+$$
+\Pr(j \mid i) = \frac{\exp(U_{ij})}{\sum_{k=0}^{N} \exp(U_{ik})}
+$$
+
+using the numerically stable softmax (subtract maximum utility before exponentiation). Choices are sampled stochastically from this distribution each period.
+
+### Capacity Enforcement
+
+After all shoppers make choices, landlords whose units are oversubscribed trigger a cascade: excess tenants (randomly selected) are reassigned to landlords with remaining capacity, or become homeless if no capacity exists. This prevents artificial over-concentration.
+
+## Simulation Dynamics
+
+The physics engine operates at monthly frequency. Each timestep proceeds through six stages:
+
+1. **Lease tick**: All lease timers decrement by 1.
+2. **Shopper identification**: Tenants with $\tau_i \leq 0$ enter the market.
+3. **Utility computation**: Full $(S \times N+1)$ utility matrix computed for $S$ shoppers.
+4. **Choice sampling**: Stochastic logit choice for each shopper.
+5. **State update**: Tenant states (landlord ID, rent, lease timer) updated.
+6. **Capacity enforcement**: Overflow cascade for oversubscribed landlords.
+
+All operations are fully vectorized in NumPy with zero Python loops in hot paths (except the capacity overflow cascade), enabling rapid simulation for large-scale parameter sweeps.
+
+## Landlord Agents
+
+### PPO Agents (Treatment)
+
+Each landlord is modeled as an independent agent in a PettingZoo `ParallelEnv` [@terry2021pettingzoo], trained via Proximal Policy Optimization (PPO) [@schulman2017proximal] using Stable-Baselines3 [@raffin2021stable]. Key design choices:
+
+**Observation space** ($\mathbb{R}^5$): Each agent observes five normalized features:
+
+1. Own occupancy rate $\in [0, 1]$
+2. Own rent (log-normalized): $\log(p_j) / \log(p_{\max})$
+3. Lease expiry risk: fraction of tenants whose leases expire next period
+4. Market mean rent (log-normalized)
+5. Market vacancy rate
+
+**Action space** (Discrete(5)): Five multiplicative price adjustments applied to the current price:
+
+| Action | Multiplier | Interpretation |
+|--------|-----------|----------------|
+| 0 | 0.95 | Panic cut ($-5\%$) |
+| 1 | 0.99 | Small cut ($-1\%$) |
+| 2 | 1.00 | Hold |
+| 3 | 1.01 | Small hike ($+1\%$) |
+| 4 | 1.05 | Aggressive hike ($+5\%$) |
+
+**Reward**: Normalized profit $(R_j - C) / \hat{R}$, where $R_j$ is monthly revenue, $C$ is total cost, and $\hat{R}$ is expected revenue at the initial rent level. Normalization stabilizes PPO training across different rent levels.
+
+**Training**: A single shared-parameter PPO policy is trained across all $N$ agents simultaneously via SuperSuit's `pettingzoo_env_to_vec_env_v1`, which presents each agent as an independent sub-environment. This is the Independent PPO (IPPO) paradigm: agents share network architecture and training data but each agent's observation is local to its own market position. The shared policy learns a general pricing strategy that conditions on the agent's own state, not on agent identity.
+
+PPO hyperparameters: learning rate $3 \times 10^{-4}$, batch size 64, 3 epochs per update, discount factor $\gamma = 0.99$, network architecture $(64, 64)$ fully connected. Training runs for 500 episodes per configuration.
+
+**Domain randomization**: Per-landlord quality draws are re-sampled each episode, and initial rents are randomized $\pm 10\%$ around a log-uniformly sampled base rent ($\pm 50\%$ of \$1,000). This prevents overfitting to specific market configurations.
+
+### Competitive Baseline (OccupancyRuleAgent)
+
+The competitive baseline is a heuristic agent that adjusts prices based on occupancy relative to a vacancy target of 7\%:
+
+$$
+a_j = \begin{cases}
+\text{Panic cut} & \text{if occupancy} < \text{target} - 0.05 \\
+\text{Small cut} & \text{if occupancy} < \text{target} \\
+\text{Hold} & \text{if occupancy} = \text{target} \\
+\text{Small hike} & \text{if occupancy} > \text{target} \\
+\text{Aggressive hike} & \text{if occupancy} > \text{target} + 0.05
+\end{cases}
+$$
+
+This agent represents a plausible competitive pricing strategy: cut prices when vacancies are high, raise them when demand is strong. It serves as the benchmark against which PPO pricing behavior is evaluated.
+
+
+# Experimental Design
+
+## Parameter Sweep
+
+To systematically investigate how market structure affects pricing equilibria, I conduct a full-factorial parameter sweep across six dimensions:
+
+| Parameter | Values | Rationale |
+|-----------|--------|-----------|
+| Number of landlords ($N$) | 2, 5, 10, 20 | Market concentration |
+| Marginal cost ($c$) | \$200, \$350, \$500 | Profit margin space |
+| Moving cost ($m$) | \$250, \$750, \$1,500 | Switching friction |
+| Lease term ($L$) | 1, 6, 12 months | Contract duration |
+| Excess supply ratio (ESR) | 0.02, 0.05, 0.10 | Supply tightness |
+| Price sensitivity ($\beta$) | 0.01, 0.02, 0.04 | Demand elasticity |
+
+The full factorial yields $4 \times 3^5 = 972$ unique configurations. Each configuration is trained with 3 independent random seeds (controlling weight initialization, income draws, and quality randomization), producing 2,916 total training runs. All configurations use Sacramento, CA Census income distributions and the default parameters listed in Section 3.
+
+## Evaluation Protocol
+
+For each trained PPO model, I run evaluation episodes under two conditions with matched random seeds:
+
+1. **Control (IPPO)**: The trained PPO policy controls all $N$ landlords, acting deterministically.
+2. **Baseline**: $N$ independent `OccupancyRuleAgent` instances control the landlords.
+
+Matched seeds ensure identical tenant populations, income draws, and initial conditions across conditions, enabling direct comparison. Each evaluation episode runs for 240 simulated months (20 years). I use the steady-state period ($t \geq 120$, i.e., months 121--240) for cross-sectional analysis, allowing 10 years for transient dynamics to dissipate.
+
+## Seed Robustness
+
+Following preliminary analysis, I decompose outcome variance into two components: training-seed variance (differences in learned policies due to PPO weight initialization) and evaluation-seed variance (stochastic simulation noise for a fixed policy). Training-seed coefficient of variation (CV) is approximately 0.071, while evaluation-seed CV is approximately 0.007---an order of magnitude smaller. This confirms that policy learning, not simulation noise, is the primary source of outcome variation, and motivates clustering standard errors at the training-seed level in all regressions.
+
+Configurations with marginal cost $c = \$500$ exhibit extreme training-seed instability (CV $> 1.5$), reflecting genuine multiplicity in the pricing equilibrium space. I report results both with and without these configurations.
+
+
+# Results
+
+{{< include sections/results.qmd >}}
+
+
+# Discussion
+
+{{< include sections/discussion.qmd >}}
+
+
+# Conclusion
+
+{{< include sections/conclusion.qmd >}}
+
+
+# References {.unnumbered}
+
+::: {#refs}
+:::

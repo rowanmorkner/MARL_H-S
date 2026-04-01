@@ -1,67 +1,85 @@
-This research is really clarifying. Here's my honest take:
+1. What's your deadline? This determines how ambitious we can
+   be with additional analysis.
 
-  The Calvano-style pivot is a much stronger paper. Here's why:
+   the deadline for the first draft is in 2 days but the final paper is due in 1 month. 
+   -- lets be ambitious. 
 
-  Calvano's power comes from its simplicity — simultaneous Q-learning, no hub, no alternating optimization, no warm-start issues. The result is clean:
-  "algorithms learn tacit collusion without communicating." Your current architecture introduces so many ML-specific complications (alternating optimization,
-  compliance mechanics, warm-start artifacts, observation space mismatches) that it's impossible to tell if your results are economic or engineering.
+2. What format/template does your program require? (LaTeX,
+  Word, Quarto? APA, Chicago? Page/word count limits? Required
+  sections like abstract, lit review, methodology, etc.?)
 
-  The good news: you already have 80% of what you need. Your IPPO control group IS basically the Calvano setup applied to housing. N independent PPO agents
-  learning to price simultaneously against heterogeneous tenants with real frictions. The question is: do they learn supra-competitive prices compared to the
-  competitive equilibrium?
+  lets go with quarto. apa citation, no page limit but around 16-20 is good (not including figures and tables)
 
-  A clean paper structure would be:
+  3. What discipline is this capstone for? Economics, CS,
+  public policy, something interdisciplinary? This shapes the
+  framing significantly — an econ paper would center the
+  collusion question, a CS paper would center the MARL
+  methodology.
+  the capstone is for economics. there are already some good souces in the design doc and readme. and my previous lit review and stepping stone reports are in the @reports folder. however you will be pivoting to a new question (the effect of market structure parameters on RL pricing equilibria) so you may want to do some additional lit review on that specific question.
 
-  1. Replicate Calvano with PPO in a simple Bertrand setting (establish that PPO can/can't collude — this is actively contested in the literature)
-  2. Add housing frictions using your existing physics engine (leases, switching costs, income heterogeneity, capacity) and test if collusion survives
-  3. Vary N — does collusion break down with more landlords?
+  Research Framing
 
-  You drop the hub entirely. No alternating optimization, no compliance, no training artifacts. Your HousingMarketEnv + IPPO training loop already does this. The
-   benchmark becomes an analytical competitive equilibrium or your OccupancyRuleAgent, not a control vs treatment comparison.
+  4. Which framing from your pivot doc are you going with?
+  Specifically:
+    - Pure "do PPO agents learn tacit collusion in housing
+  markets?" (Calvano extension)
+    - More descriptive "how do market structure parameters
+  affect RL pricing equilibria?"
+    - Or something else? The pivot doc lists several
+I think the literature is pretty settled on the first question, so I think the second one is more interesting and novel. It also allows for more interesting analysis and discussion of the results. 
+
+  experimental design options (mixing agent types,
+  cross-training, etc.) — have you settled on the simplest path
+   (just IPPO vs OccupancyRuleAgent baseline)?
+
+I think the simplest path is the best for now. we can always add more experiments later if we have time and it seems interesting.
+
+  5. What's your competitive benchmark? The pivot doc mentions
+  both analytical Nash equilibrium and the OccupancyRuleAgent.
+  Have you run OccupancyRuleAgent episodes, or is the current
+  data only IPPO control?
+
+  i ran both ippo and occupancy rule agent episodes. the current data includes both. however i have not done any analysis on the occupancy rule agent data yet, so that is something we can work on together. 
+
+  Data & Analysis
+
+  6. What's actually in your sweep database right now? I see
+  sweep_20260327_233247 — is this the final data, or do you
+  need more runs? What parameter grid was swept (N values,
+  marginal costs, etc.)?
+  the info about what parameters were swept are in the config table of the database.
+
+  7. Your clean_data.Rmd findings are substantial (seed
+  variance decomposition, the MC=500 instability). Is this the
+  extent of your analysis so far, or have you done more work
+  that isn't in these notebooks?
+this is the extent of my analysis so far. I am basically using this to weed out configs that were too unstable to be worth analyzing further. I have not done any analysis on the occupancy rule agent data yet, so that is something we can work on together.
+
+  8. Do you want the analysis done in R (matching your existing
+   pipeline and your preference), or are you open to Python for
+   anything?
+
+    I prefer R, but I am open to Python for anything that is easier to do in Python. I am also open to doing some analysis in Python if it allows us to do something that we wouldn't be able to do in R. However, I would like to keep the majority of the analysis in R to match my existing pipeline and my preference.
+
+  Scope
+
+  9. How much do you want to lean on the simulation design
+  itself as a contribution? Your physics engine is genuinely
+  sophisticated — calibrated Census incomes, McFadden logit,
+  lease frictions, etc. Do you want a significant chunk of the
+  paper devoted to model description, or keep it tight?
+
+  I want it to be clear and detailed, dont mince words on the model description. I think the sophistication of the model is one of the main contributions of the paper, so I want to make sure that it is well-described and that the reader understands the assumptions and mechanics of the model. However, I also want to make sure that we have enough space to discuss the results and their implications, so I don't want to devote too much space to the model description at the expense of the analysis and discussion.
+
+  10. Any specific literature you've already read beyond
+  Calvano et al. (2020) and the "Learning Collusion in
+  Episodic, Inventory-Constrained Markets" paper you linked?
+  This helps me avoid recommending things you've already seen.
+
+  as mentioned above, there are some good sources in the design doc and readme. and my previous lit review and stepping stone reports are in the @reports folder. however you will be pivoting to a new question (the effect of market structure parameters on RL pricing equilibria) so you may want to do some additional lit review on that specific question. I have not done any lit review on that specific question yet, so that is something we can work on together.
+
+
+  FINAL INSTRUCTIONS: 
+  11. Create a new md file with a detailed checklist and roadmap of what needs to be done to complete the paper. This should include specific tasks, deadlines, and which agent is responsible for each task. This will help us stay organized and on track as we work on the paper.
   
-  The contribution: Calvano used Q-learning in a frictionless market. You use PPO in a market with realistic frictions. That's a legitimate step forward for the
-  literature, and it's defensible economics, not ML debugging.\
-  
-  Great idea — reaching out to researchers directly is one of the best ways to get unstuck on a niche project like yours. Let me find some active MARL researchers and experts you could realistically contact.Okay Rowan, I dug up a solid list of real, contactable MARL researchers — ranging from the field's leading academics to more applied/community-oriented people. Given your housing simulation with PettingZoo/SB3 and the specific challenges you're hitting (reward design, generalization failures, domain randomization), here's who I'd target and how:
-
----
-
-**Tier 1: Most Likely to Respond (applied focus, explicitly open to outreach)**
-
-**Sriram Ganapathi Subramanian** — Assistant Professor, Carleton University & Vector Institute affiliate. His research focuses on MARL sample efficiency and scalability, with applied interests in finance, environment, and autonomous systems. This guy is golden for you because he explicitly invites Canadian organizations and individuals to email him for a meeting (30 min to 1 hour) and actively collaborates with industry. His dissertation was literally about learning from sub-optimal advisors in MARL — directly relevant to your Hub agent design. Contact: look him up at sriramsubramanian.com, email via his Carleton address.
-
-**Sarra Alqahtani** — Associate Professor, Wake Forest University. She studies MARL safety, specifically how agents fail when environments change or agents are compromised — which maps directly to your generalization problem. She received an NSF CAREER award to develop standards and benchmarks for robust multi-agent systems. She's at a teaching-focused university, which often means more accessibility than an R1 giant.
-
-**Stefano V. Albrecht** — Associate Professor, University of Edinburgh. He literally wrote *the* MARL textbook (MIT Press, free PDF at marl-book.com). He explicitly says on his website: "Feel free to contact me if you would like to discuss research ideas. I am more likely to reply if your message includes concrete ideas for research projects." That's a direct invitation. His lab works on warehouse logistics MARL, reward shaping, and credit assignment — all relevant to your project.
-
----
-
-**Tier 2: Top Researchers Worth a Cold Email**
-
-**Kaiqing Zhang** — Assistant Professor, University of Maryland. His research lies at the intersection of control theory, game theory, and reinforcement learning, especially in multi-agent and safety-critical systems. He's published on robust MARL with model uncertainty and reward function design. Email: kaiqing@umd.edu.
-
-**Yaodong Yang** — Assistant Professor, Peking University. Prolific MARL researcher with over 200 papers and 13,000+ citations, author of the "Many-agent Reinforcement Learning" PhD thesis and the MARL game theory overview that's widely cited. He's more of a moonshot contact given he's in Beijing, but his work on policy diversity and cooperative MARL is deeply relevant.
-
-**Matthew E. Taylor** — Professor, University of Alberta (Amii). Frequent collaborator with Sriram Subramanian on applied MARL, transfer learning in multi-agent settings, and advisor-based learning. The Alberta RL ecosystem is probably the best in the world, and Taylor is known for being approachable.
-
----
-
-**Tier 3: Community Channels (often faster than cold emails)**
-
-**Farama Foundation Discord** — PettingZoo has a public Discord server for development and community support at discord.gg/nhvKkYa6qX. Since you're building a custom PettingZoo environment, this is where the people who maintain the actual library hang out. You can get direct help on environment design, API quirks, and SB3 integration.
-
-**r/reinforcementlearning on Reddit** — Active community where applied RL researchers and grad students frequent. Good for "here's my specific problem" posts.
-
-**MARL-Papers GitHub repo** (github.com/LantaoYu/MARL-Papers) — Maintained list of MARL research. The maintainer Lantao Yu and contributors are active and the repo serves as a networking hub for the field.
-
----
-
-**How to Maximize Your Response Rate**
-
-Given your project, here's my advice on the actual outreach:
-
-Keep emails to 4-5 sentences max. Lead with what you're building (MARL housing simulation, landlord pricing agents, PettingZoo/SB3), state the specific technical problem you're stuck on (generalization failure across initial rent conditions, reward function design for a Hub compliance agent), and ask one clear question. Attach nothing. Professors get hundreds of emails — the ones that get replies are short, specific, and show you've read their work.
-
-For Albrecht specifically, reference his textbook chapter on reward shaping or credit assignment. For Sriram, mention his advisor-based MARL work and how it relates to your Hub agent concept. For Alqahtani, frame it around agent robustness under environment perturbation.
-
-Would you want help drafting a template cold email for any of these?
+  12. Start working on the paper, following the checklist and roadmap. Make sure to communicate regularly about progress, any issues that arise, and any adjustments that need to be made to the plan.
