@@ -47,7 +47,7 @@ class HousingEnvCore:
             self._config.initial_rent * self._config.num_tenants / N
         )
         expected_cost = self._config.marginal_cost * self._config.units_per_landlord
-        self._reward_norm: float = max(expected_revenue - expected_cost, 1.0)
+        self._reward_norm: float = max(abs(expected_revenue - expected_cost), 1000.0)
         self._revenue_norm: float = max(expected_revenue, 1.0)
         self._price_norm: float = self._config.price_norm
 
@@ -78,11 +78,8 @@ class HousingEnvCore:
         self._prices[:] = episode_rent * noise
         self._step_count = 0
 
-        # Recompute normalization for this episode's rent level
-        expected_revenue = episode_rent * self._config.num_tenants / N
-        expected_cost = self._config.marginal_cost * self._config.units_per_landlord
-        self._reward_norm = max(expected_revenue - expected_cost, 1.0)
-        self._revenue_norm = max(expected_revenue, 1.0)
+        # Normalization constants stay fixed (set in _init_core) so the
+        # value function sees a consistent reward scale across episodes.
 
         # Run one engine step with initial prices to get baseline metrics
         self._last_result = self._engine.step(self._prices.copy())

@@ -56,6 +56,8 @@ class PhysicsEngine:
         '_landlord_qualities', '_landlord_locations',
         # Census-based income initialization
         '_city', '_census_filter',
+        # Classic utility flag
+        '_classic_utility',
     )
 
     def __init__(self, config: SimulationConfig):
@@ -91,6 +93,7 @@ class PhysicsEngine:
         self._commute_weight = config.commute_weight
         self._nested_logit = config.nested_logit
         self._nest_dissimilarity = config.nest_dissimilarity
+        self._classic_utility = config.classic_utility
         self._city = config.city
         self._census_filter = config.census_filter
 
@@ -288,7 +291,96 @@ class PhysicsEngine:
         """
         Compute utility matrix for all shoppers across all options.
 
-        Utility model (McFadden conditional logit with extensions):
+        Dispatches to either the classic (simplified) or full (McFadden extended)
+        utility model based on the classic_utility config flag.
+        """
+        if self._classic_utility:
+            return self._compute_utilities_classic(shoppers, street_prices, renewal_prices)
+        return self._compute_utilities_full(shoppers, street_prices, renewal_prices)
+
+    def _compute_utilities_classic(
+        self,
+        shoppers: NDArray[np.float32],
+        street_prices: NDArray[np.float32],
+        renewal_prices: NDArray[np.float32]
+    ) -> NDArray[np.float32]:
+        """
+        Classic (simplified) utility model from early project version.
+
+        U_move(i,j) = quality - price_j/income_scale_i - switching_cost/income_scale_i
+        U_stay(i,j) = quality - renewal_j/income_scale_i  (no switching cost)
+
+        No β scaling, no outside option, no soft burden penalty, no incumbency
+        bonus, no commute model. Brand differentiation is a simple ±0.1 split
+        across landlord halves. Hard affordability ceiling only.
+
+        Returns:
+            (num_shoppers, num_landlords) utility matrix (no outside option column).
+        """
+        num_shoppers = shoppers.shape[0]
+
+        utilities = np.zeros((num_shoppers, self.num_landlords), dtype=np.float32)
+
+        incomes = shoppers[:, INCOME]
+        current_landlords = shoppers[:, LANDLORD_ID].astype(np.int32)
+        brand_prefs = shoppers[:, BRAND_PREF]
+
+        income_scale = np.maximum(incomes / 12000.0, 1e-9)
+
+        # Monthly affordability ceiling
+        max_affordable = incomes * (self._affordability_ratio / 12.0)
+
+        # Quality: baseline + simple brand split across landlord halves
+        quality = np.full(
+            (num_shoppers, self.num_landlords), self._quality_baseline, dtype=np.float32
+        )
+        half = self.num_landlords // 2
+        if half > 0:
+            quality[:, :half] += (brand_prefs[:, np.newaxis] * 0.1)
+            quality[:, half:] -= (brand_prefs[:, np.newaxis] * 0.1)
+
+        # Price disutility (no β scaling — raw price/income_scale)
+        price_disutility = street_prices[np.newaxis, :] / income_scale[:, np.newaxis]
+
+        # Switching cost (flat, not amortized over lease)
+        switching_cost = self._switching_cost_base / income_scale[:, np.newaxis]
+
+        # Base utility for moving to any landlord
+        utilities[:, :] = quality - price_disutility - switching_cost
+
+        # Hard affordability ceiling
+        hard_unaffordable = street_prices[np.newaxis, :] > max_affordable[:, np.newaxis]
+        utilities[hard_unaffordable] = -np.inf
+
+        # Renewal option: no switching cost, use renewal price
+        shopper_range = np.arange(num_shoppers)
+        housed_mask = current_landlords >= 0
+        housed_range = shopper_range[housed_mask]
+        housed_landlords = current_landlords[housed_mask]
+
+        if np.any(housed_mask):
+            renewal_price_disutility = (
+                renewal_prices[housed_landlords] / income_scale[housed_mask]
+            )
+            renewal_quality = quality[housed_range, housed_landlords]
+            renewal_utility = renewal_quality - renewal_price_disutility
+            utilities[housed_range, housed_landlords] = renewal_utility
+
+            # Hard ceiling for renewals
+            renewal_hard = renewal_prices[housed_landlords] > max_affordable[housed_mask]
+            if np.any(renewal_hard):
+                utilities[housed_range[renewal_hard], housed_landlords[renewal_hard]] = -np.inf
+
+        return utilities
+
+    def _compute_utilities_full(
+        self,
+        shoppers: NDArray[np.float32],
+        street_prices: NDArray[np.float32],
+        renewal_prices: NDArray[np.float32]
+    ) -> NDArray[np.float32]:
+        """
+        Full utility model (McFadden conditional logit with extensions):
         - U_move(i,j) = quality(i,j) - β·price_j/income_scale_i - switching_cost - burden_penalty
         - U_stay(i,j) = quality(i,j) - β·renewal_j/income_scale_i + incumbency_bonus - burden_penalty
         - U_outside(i) = outside_quality - β·outside_cost/income_scale_i

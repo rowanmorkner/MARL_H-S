@@ -139,13 +139,18 @@ class OccupancyRuleAgent(BaseAgent):
         # occupancy is per-landlord utilization (0-1), compare directly to target
         deviation = occupancy - self._target_occupancy
 
+        # Dead zone of ±3% around target to absorb stochastic noise,
+        # especially with small portfolios (high N) where a single
+        # tenant moving causes large occupancy swings.
+        hold_band = 0.03
+
         if deviation < -self._panic_threshold:
             return 0  # Panic Cut: -5%
-        elif deviation < 0:
+        elif deviation < -hold_band:
             return 1  # Small Cut: -1%
         elif deviation > self._panic_threshold:
             return 4  # Aggressive Hike: +5%
-        elif deviation > 0:
+        elif deviation > hold_band:
             return 3  # Small Hike: +1%
         else:
             return 2  # Hold: 0%

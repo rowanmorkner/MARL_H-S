@@ -44,6 +44,12 @@ class SimulationConfig:
     nested_logit: bool = False           # Use nested stay/move logit (True) or flat logit (False)
     nest_dissimilarity: float = 0.5      # σ_move: move-nest correlation (0 < σ ≤ 1; 1 = flat logit)
 
+    # Classic utility model (simplified, matches early project version)
+    # When True, uses the original utility: quality - price/income_scale - switching_cost
+    # No β scaling, no outside option, no soft burden penalty, no incumbency bonus,
+    # no commute model. Simpler but trains more reliably.
+    classic_utility: bool = False
+
     # Supply structure
     excess_supply_ratio: float = 0.07   # Total units = tenants * (1 + ratio); US avg vacancy ~6.9%
 

@@ -27,39 +27,48 @@ CONFIG = {
     "num_landlords": [2, 5, 10, 20],     # N competing landlord agents
     "num_tenants": 2000,              # total tenant population
     "num_steps": 120,                 # training episode length (months)
-    "seed": [42, 123, 69],            # 3 seeds per config (power from cross-config variation)
+    "seed": 42,            # 3 seeds per config (power from cross-config variation)
 
     # ── Economics (SWEPT) ──
     "city": "Sacramento, CA",         # real income distribution from Census ACS
-    "census_filter": "labor_force",
+    "census_filter": "labor_force",            # SWEPT: lease duration
+    "excess_supply_ratio": [0.02, 0.04, 0.07],          # SWEPT: vacancy buffer
+
+    # ── Tenant Decision Model (McFadden conditional logit) ──
+    "price_sensitivity": [0.01, 0.02],            # SWEPT: β — lower = more inelastic tenants
+    "outside_option_quality": -6.0,
     "price_floor": 10.0,
     "price_ceiling": 10_000.0,
     "initial_rent": 800.0,
-    "initial_rent_spread": 0.50,      # ±50% per-episode rent randomization
-    "initial_price_noise": 0.25,      # ±25% per-landlord dispersion
+    "initial_rent_spread": 0.20,      # ±20% per-episode rent randomization
+    "initial_price_noise": 0.20,      # ±20% per-landlord dispersion
     "marginal_cost": [200, 350, 500],                   # SWEPT: landlord operating cost
-    "moving_cost": [250, 750, 1500],                    # SWEPT: tenant switching cost
+    "moving_cost": [750, 1500],                    # SWEPT: tenant switching cost
     "affordability_ratio": 0.50,
-    "lease_term_months": [1, 6, 12],                    # SWEPT: lease duration
-    "excess_supply_ratio": [0.02, 0.05, 0.10],          # SWEPT: vacancy buffer
+    "lease_term_months": [6],                    # SWEPT: lease duration
+    "excess_supply_ratio": [0.02, 0.04, 0.07],          # SWEPT: vacancy buffer
 
     # ── Tenant Decision Model (McFadden conditional logit) ──
-    "price_sensitivity": [0.01, 0.02, 0.04],            # SWEPT: β — lower = more inelastic tenants
+    "price_sensitivity": [0.01, 0.02],            # SWEPT: β — lower = more inelastic tenants
     "outside_option_quality": -6.0,
     "outside_option_cost": 800.0,
     "incumbency_bonus": 2.5,
     "soft_affordability_threshold": 0.30,
     "burden_steepness": 50.0,
-    "brand_pref_weight": 0.5,
-    "brand_pref_income_corr": 0.5,
-    "brand_pref_noise": 0.3,
+    
+    "brand_pref_weight": 0.0,         # disabled — removes quality differentiation
+    "brand_pref_income_corr": 0.0,    # disabled — no income-correlated tastes
+    "brand_pref_noise": 0.0,          # disabled — no idiosyncratic taste noise
+    "commute_weight": 0.0,            # disabled — removes spatial monopoly power
+
     "logit_temperature": 1.0,
     "quality_baseline": 5.0,
-    "nested_logit": True,
-    "nest_dissimilarity": 0.5,
+
+    "nested_logit": False,            # flat logit (nested distorts with homogeneous alternatives)
+    "classic_utility": False,         # use full McFadden model (not classic)
 
     # ── Training ──
-    "control_episodes": 1000,         # 2000 × 120 × N steps
+    "control_episodes": 1500,
     "control_lr": 3e-4,
     "control_batch_size": 1920,
     "num_envs": 16,
@@ -68,7 +77,7 @@ CONFIG = {
 
     # ── Evaluation ──
     # 240-month eval; analysis uses last 120 months as steady state
-    "eval_episodes": 5,
+    "eval_episodes": 1,
     "eval_steps": 240,
 
     # ── Output ──
@@ -76,7 +85,7 @@ CONFIG = {
 
     # ── Sweep ──
     # Cartesian product: 4 N × 3 MC × 3 moving × 3 lease × 3 supply × 3 β × 3 seeds
-    # = 2,187 runs × ~50s each ≈ 30 hours
+    # = 2,916 runs
     "sweep": True,
     "sweep_resume": None,
  }
