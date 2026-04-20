@@ -1,0 +1,22 @@
+---
+title: "Load Analysis Data"
+output: html_document
+---
+
+```{r load-data}
+library(arrow)
+library(dplyr)
+
+# Steady-state IPPO panel (control condition, t >= 120, joined with configs)
+ippo_panel <- read_parquet("ippo_panel.parquet") %>% as_tibble()
+
+# Steady-state panel for both conditions (control + baseline, joined with configs)
+both_panel <- read_parquet("both_panel.parquet") %>% as_tibble()
+
+# Price convergence time series (all timesteps, control only, pre-aggregated)
+convergence <- read_parquet("convergence.parquet") %>% as_tibble()
+
+# 2% random sample of steady-state prices (for density plots)
+price_sample <- read_parquet("price_sample.parquet") %>% as_tibble()
+
+```

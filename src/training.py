@@ -26,8 +26,63 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import VecEnv
 from stable_baselines3.common.vec_env.base_vec_env import VecEnvIndices
 
-from src.config import SimulationConfig
+import math
+
+from src.config import SimulationConfig, TrainingConfig
 from src.environment import HousingMarketEnv
+
+
+def episodes_for_gradient_updates(
+    gradient_updates: int,
+    sim_config: SimulationConfig,
+    train_config: TrainingConfig,
+) -> int:
+    """
+    Solve for `episodes` so that each policy network receives roughly
+    `gradient_updates` PPO mini-batch updates across training.
+
+    PPO does (buffer_size / batch_size) * n_epochs grad steps per rollout.
+    A shared policy's buffer contains N× more transitions per step than an
+    independent policy's, so shared converges in 1/N the episodes.
+
+    Derivation (num_vec_envs and rollout_steps both cancel):
+      shared:      episodes = G * batch / (N * n_epochs * num_steps)
+      independent: episodes = G * batch / (n_epochs * num_steps)
+    """
+    batch = train_config.batch_size
+    n_epochs = train_config.n_epochs
+    num_steps = sim_config.num_steps
+    N = sim_config.num_landlords
+
+    denom = n_epochs * num_steps
+    if sim_config.policy_mode != "independent":
+        denom *= N
+    return max(1, math.ceil(gradient_updates * batch / denom))
+
+
+def _resolve_training_budget(
+    sim_config: SimulationConfig,
+    train_config: TrainingConfig,
+    verbose: int = 0,
+) -> TrainingConfig:
+    """
+    If train_config.gradient_updates is set, replace episodes with the count
+    needed to hit that target for the given policy_mode. Otherwise return
+    train_config unchanged.
+    """
+    if train_config.gradient_updates is None:
+        return train_config
+    from dataclasses import replace
+    eps = episodes_for_gradient_updates(
+        train_config.gradient_updates, sim_config, train_config,
+    )
+    if verbose:
+        print(
+            f"  [budget] gradient_updates={train_config.gradient_updates}, "
+            f"policy_mode={sim_config.policy_mode}, "
+            f"computed episodes={eps} (was {train_config.episodes})"
+        )
+    return replace(train_config, episodes=eps)
 
 
 # ---------------------------------------------------------------------------
@@ -235,7 +290,31 @@ def train_ippo(
     Returns:
       Dict with keys: model_path, total_timesteps, training_time_s,
                       mean_reward_per_step, total_eval_reward, landlord_model.
+      In independent mode, landlord_model and model_path are lists of length N.
     """
+    # Resolve gradient_updates → episodes before either branch consumes it.
+    train_config = _resolve_training_budget(sim_config, train_config, verbose=verbose)
+
+    if sim_config.policy_mode == "independent":
+        from src.training_independent import train_ippo_independent
+        if zoo_warmstart and verbose:
+            print("  [independent] zoo warm-start not supported; training from scratch.")
+        return train_ippo_independent(
+            sim_config=sim_config,
+            train_config=train_config,
+            save_dir=save_dir,
+            verbose=verbose,
+            tensorboard_dir=tensorboard_dir,
+            num_vec_envs=num_vec_envs,
+            env_class=env_class,
+            env_kwargs=env_kwargs,
+            landlord_models=(
+                landlord_model if isinstance(landlord_model, list) else None
+            ),
+            dashboard=dashboard,
+            extra_callbacks=extra_callbacks,
+        )
+
     # Try zoo warm-start: load pretrained weights and reduce training steps
     if zoo_warmstart and landlord_model is None:
         from src.model_zoo import load_ippo_from_zoo
@@ -270,9 +349,10 @@ def train_ippo(
         env_kwargs=env_kwargs,
     )
 
-    # PPO with shared MLP policy across all agents
-    # n_steps = episode length (one full episode per rollout)
-    n_steps = sim_config.num_steps
+    # PPO rollout length per update. Defaults to one full episode; longer
+    # rollouts span multiple episodes and give GAE more signal when
+    # per-step rewards are noisy.
+    n_steps = train_config.rollout_steps or sim_config.num_steps
 
     # Clamp batch_size so it doesn't exceed the rollout buffer size.
     # buffer_size = n_steps * num_agents_per_env * num_vec_envs
@@ -321,17 +401,11 @@ def train_ippo(
     # Build callback list (economic telemetry when TensorBoard is enabled)
     callbacks = []
     if tensorboard_dir is not None:
-        if num_vec_envs > 1:
-            print("  [warning] EconTelemetryCallback disabled with "
-                  f"num_vec_envs={num_vec_envs} (subprocess mode can't "
-                  "read env internals). SB3 built-in TB logging still works.")
-        else:
-            from src.callbacks import EconTelemetryCallback
-            callbacks.append(EconTelemetryCallback(
-                sim_config=sim_config,
-                vec_env=vec_env,
-                verbose=verbose,
-            ))
+        from src.callbacks import EconTelemetryCallback
+        callbacks.append(EconTelemetryCallback(
+            sim_config=sim_config,
+            verbose=verbose,
+        ))
 
     # Live dashboard callback
     if extra_callbacks:

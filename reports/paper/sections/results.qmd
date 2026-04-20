@@ -8,7 +8,7 @@ library(dplyr)
 library(duckdb)
 library(knitr)
 
-DB_PATH <- "/home/rowan/githuball/MARL_H-S/results/sweep_20260327_233247/sweep.duckdb"
+DB_PATH <- "/home/rowan/githuball/MARL_H-S/results/sweep_20260401_191522/sweep.duckdb"
 con <- dbConnect(duckdb(), dbdir = DB_PATH, read_only = TRUE)
 
 # Load steady-state panel with configs
@@ -57,15 +57,15 @@ panel_summary |>
   )
 ```
 
-PPO agents learn prices substantially above the competitive baseline across all market structures. At $N = 2$, mean PPO prices (\$`r round(panel_summary$mean_price[panel_summary$condition == "control" & panel_summary$num_landlords == 2])`) exceed baseline prices (\$`r round(panel_summary$mean_price[panel_summary$condition == "baseline" & panel_summary$num_landlords == 2])`) by a factor of `r round(panel_summary$mean_price[panel_summary$condition == "control" & panel_summary$num_landlords == 2] / panel_summary$mean_price[panel_summary$condition == "baseline" & panel_summary$num_landlords == 2], 1)`. This premium declines monotonically with the number of competitors, falling to a factor of `r round(panel_summary$mean_price[panel_summary$condition == "control" & panel_summary$num_landlords == 20] / panel_summary$mean_price[panel_summary$condition == "baseline" & panel_summary$num_landlords == 20], 1)` at $N = 20$.
+PPO agents learn prices substantially above the competitive baseline across all market structures. At $N = 2$, mean PPO prices hit the price ceiling of $10k in every configuration. This premium declines consistently and rapidly with the number of competitors, no
 
 ## Price Premium by Market Structure
 
-```{r fig-price-by-n, fig.cap="Mean steady-state price by number of landlords and pricing condition. Error bars show 95\\% confidence intervals. PPO agents learn prices well above the competitive baseline at all market concentrations, with the premium declining as competition increases."}
+```{r fig-price-by-n, fig.cap="Mean steady-state price by number of landlords and pricing condition. PPO agents learn prices well above the competitive baseline at most market concentrations, with the premium declining as competition increases."}
 include_fig("fig01_price_by_n_condition.png")
 ```
 
-Figure 1 illustrates the central finding: PPO prices decrease monotonically with the number of landlords, consistent with the prediction that algorithmic pricing power is greatest in concentrated markets. The competitive baseline shows a much weaker (and opposite-signed) relationship with $N$, as the occupancy-targeting heuristic is less sensitive to market structure.
+Figure 1 illustrates the central finding: PPO prices decrease as number of landlords increases, consistent with the prediction that algorithmic pricing power is greatest in concentrated markets. The competitive baseline shows a much weaker (and opposite-signed) relationship with $N$, as the occupancy-targeting heuristic is less sensitive to market structure.
 
 ## Price Distributions
 
@@ -73,7 +73,6 @@ Figure 1 illustrates the central finding: PPO prices decrease monotonically with
 include_fig("fig02_price_density.png")
 ```
 
-Figure 2 reveals that PPO price distributions are substantially wider and more right-skewed than baseline distributions, particularly in concentrated markets. The bimodality visible at $N = 2$ and $N = 5$ suggests that PPO agents sometimes converge to distinct pricing equilibria across different training seeds and parameter configurations.
 
 ## Convergence Dynamics
 
@@ -93,10 +92,10 @@ reg_tables_path <- "/home/rowan/githuball/MARL_H-S/reports/analysis/data"
 I estimate the following panel regression on the steady-state IPPO data:
 
 $$
-\log(p_{it}) = \beta_1 \log(N) + \beta_2 \log(c) + \beta_3 \log(m) + \beta_4 \log(L) + \beta_5 \log(\text{ESR}) + \beta_6 \log(\beta_{\text{ps}}) + \alpha_i + \varepsilon_{it}
+\log(p_{it}) = \beta_1 \log(N) + \beta_2 \log(c) + \beta_3 \log(m) + \beta_4 \log(\text{ESR}) + \beta_5 \log(\beta_{\text{ps}}) + \alpha_i + \varepsilon_{it}
 $$
 
-where $p_{it}$ is the price set by landlord $i$ in month $t$, $N$ is the number of landlords, and the remaining variables are market structure parameters. $\alpha_i$ are landlord fixed effects, and standard errors are clustered at the experiment level (training seed).
+where $p_{it}$ is the price set by landlord $i$ in month $t$, $N$ is the number of landlords, and the remaining variables are market structure parameters. $\alpha_i$ are landlord fixed effects, and standard errors are clustered at the experiment level.
 
 ```{r main-regression, results='asis'}
 library(fixest)
@@ -105,7 +104,6 @@ setFixest_dict(c(
   num_landlords = "N Landlords",
   marginal_cost = "Marginal Cost",
   moving_cost = "Moving Cost",
-  lease_term_months = "Lease Term",
   excess_supply_ratio = "Supply Ratio",
   price_sensitivity = "Price Sensitivity",
   is_ppo = "PPO Agent",
@@ -130,7 +128,7 @@ ippo_panel <- dbGetQuery(con, "
 # Main specification: within-IPPO
 m1 <- feols(
   log(price) ~ log(num_landlords) + log(marginal_cost) + log(moving_cost) +
-    log(lease_term_months) + log(excess_supply_ratio) + log(price_sensitivity),
+    log(excess_supply_ratio) + log(price_sensitivity),
   data = ippo_panel,
   cluster = ~experiment_id
 )
@@ -138,7 +136,7 @@ m1 <- feols(
 # With landlord fixed effects
 m2 <- feols(
   log(price) ~ log(num_landlords) + log(marginal_cost) + log(moving_cost) +
-    log(lease_term_months) + log(excess_supply_ratio) + log(price_sensitivity) | landlord_id,
+    log(excess_supply_ratio) + log(price_sensitivity) | landlord_id,
   data = ippo_panel,
   cluster = ~experiment_id
 )
@@ -160,7 +158,7 @@ both_panel <- dbGetQuery(con, "
 
 m3 <- feols(
   log(price) ~ is_ppo * log(num_landlords) + log(marginal_cost) + log(moving_cost) +
-    log(lease_term_months) + log(excess_supply_ratio) + log(price_sensitivity),
+    log(excess_supply_ratio) + log(price_sensitivity),
   data = both_panel,
   cluster = ~experiment_id
 )
@@ -168,7 +166,7 @@ m3 <- feols(
 etable(m1, m2, m3,
        headers = c("OLS", "Landlord FE", "Pooled + Interaction"),
        title = "Main Regression Results: Log Price on Market Structure",
-       notes = "Standard errors clustered at experiment (training seed) level.",
+       notes = "Standard errors clustered at experiment level.",
        style.tex = style.tex("aer"),
        tex = TRUE)
 ```
@@ -180,34 +178,27 @@ To test whether housing market frictions moderate the competition effect, I inte
 ```{r friction-interactions, results='asis'}
 m_moving <- feols(
   log(price) ~ log(num_landlords) * log(moving_cost) + log(marginal_cost) +
-    log(lease_term_months) + log(excess_supply_ratio) + log(price_sensitivity) | landlord_id,
-  data = ippo_panel,
-  cluster = ~experiment_id
-)
-
-m_lease <- feols(
-  log(price) ~ log(num_landlords) * log(lease_term_months) + log(marginal_cost) +
-    log(moving_cost) + log(excess_supply_ratio) + log(price_sensitivity) | landlord_id,
+    log(excess_supply_ratio) + log(price_sensitivity) | landlord_id,
   data = ippo_panel,
   cluster = ~experiment_id
 )
 
 m_esr <- feols(
   log(price) ~ log(num_landlords) * log(excess_supply_ratio) + log(marginal_cost) +
-    log(moving_cost) + log(lease_term_months) + log(price_sensitivity) | landlord_id,
+    log(moving_cost) + log(price_sensitivity) | landlord_id,
   data = ippo_panel,
   cluster = ~experiment_id
 )
 
 m_ps <- feols(
   log(price) ~ log(num_landlords) * log(price_sensitivity) + log(marginal_cost) +
-    log(moving_cost) + log(lease_term_months) + log(excess_supply_ratio) | landlord_id,
+    log(moving_cost) + log(excess_supply_ratio) | landlord_id,
   data = ippo_panel,
   cluster = ~experiment_id
 )
 
-etable(m_moving, m_lease, m_esr, m_ps,
-       headers = c("Moving Cost", "Lease Term", "Supply Ratio", "Price Sens."),
+etable(m_moving, m_esr, m_ps,
+       headers = c("Moving Cost", "Supply Ratio", "Price Sens."),
        title = "Friction Interactions with Market Concentration",
        notes = "All specifications include landlord FE. SEs clustered at experiment level.",
        style.tex = style.tex("aer"),
@@ -216,27 +207,6 @@ etable(m_moving, m_lease, m_esr, m_ps,
 
 ```{r fig-friction, fig.cap="Interaction effects: how housing market frictions moderate the relationship between market concentration and PPO pricing. Each panel shows mean steady-state price by number of landlords, stratified by friction level."}
 include_fig("fig05_friction_interactions.png")
-```
-
-### Robustness: Excluding High-Variance Configurations
-
-```{r robustness, results='asis'}
-# Exclude MC=500 configs (CV > 1.5)
-ippo_robust <- ippo_panel |> filter(marginal_cost != 500)
-
-m_robust <- feols(
-  log(price) ~ log(num_landlords) + log(marginal_cost) + log(moving_cost) +
-    log(lease_term_months) + log(excess_supply_ratio) + log(price_sensitivity) | landlord_id,
-  data = ippo_robust,
-  cluster = ~experiment_id
-)
-
-etable(m2, m_robust,
-       headers = c("Full Sample", "Excl. MC=500"),
-       title = "Robustness Check: Excluding High-Variance Configurations",
-       notes = "MC=500 configs exhibit CV > 1.5 across training seeds. Both include landlord FE, clustered SEs.",
-       style.tex = style.tex("aer"),
-       tex = TRUE)
 ```
 
 ## Occupancy and Welfare Effects

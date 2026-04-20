@@ -6,7 +6,8 @@ configs_from_dict() to build configs from plain dicts (see scripts/simulate.py).
 """
 
 from dataclasses import dataclass, field
-from math import ceil, log
+from math import ceil
+from typing import Optional
 # REVIEW(perf): numpy imported only for np.log in income_log_mean property — use math.log instead.
 import numpy as np
 
@@ -44,6 +45,12 @@ class SimulationConfig:
     nested_logit: bool = False           # Use nested stay/move logit (True) or flat logit (False)
     nest_dissimilarity: float = 0.5      # σ_move: move-nest correlation (0 < σ ≤ 1; 1 = flat logit)
 
+    # Classic utility model (simplified, matches early project version)
+    # When True, uses the original utility: quality - price/income_scale - switching_cost
+    # No β scaling, no outside option, no soft burden penalty, no incumbency bonus,
+    # no commute model. Simpler but trains more reliably.
+    classic_utility: bool = False
+
     # Supply structure
     excess_supply_ratio: float = 0.07   # Total units = tenants * (1 + ratio); US avg vacancy ~6.9%
 
@@ -56,9 +63,27 @@ class SimulationConfig:
     agent_type: str = "RLAgent"  # "OccupancyRuleAgent", "RLAgent", "RandomAgent"
     rl_model_path: str = ""                 # Path to trained SB3 model (.zip)
 
-    # Price bounds
-    price_floor: float = 500.0         # Minimum price landlords can charge
-    price_ceiling: float = 5000.0      # Maximum price landlords can charge
+    # Policy architecture:
+    #   "shared"      — one PPO network, all landlords share weights (RealPage analog)
+    #   "independent" — N PPO networks, each landlord has its own weights
+    policy_mode: str = "shared"
+
+    # Price bounds (no longer enforced — kept as legacy fields so old configs still load)
+    price_floor: float = 500.0
+    price_ceiling: float = 5000.0
+
+    # Reference price for log-price observation normalization.
+    # obs = log(max(price, 1)) / log(price_norm). With the default 1000, a
+    # price of $1000 maps to obs=1.0; $10k → 1.33; $1M → 2.0. Unbounded so
+    # the agent keeps receiving a gradient when prices drift above the anchor,
+    # preventing the obs saturation that used to let prices explode.
+    price_norm: float = 1000.0
+
+    # Per-step reward shaping term: reward = profit/reward_norm + coef*Δoccupancy.
+    # Decouples learning signal from lease-expiry timing — gaining/losing a
+    # tenant shows up immediately, instead of waiting 6–12 months for their
+    # lease to roll over into the new price. 0.0 disables shaping.
+    reward_shaping_coef: float = 0.0
 
     # Price initialization
     initial_price_noise: float = 0.10  # ±fraction around initial_rent on reset (per-landlord dispersion)
@@ -85,17 +110,6 @@ class SimulationConfig:
     def total_units(self) -> int:
         """Total housing units across all landlords."""
         return self.units_per_landlord * self.num_landlords
-
-    @property
-    def price_norm(self) -> float:
-        """Normalization constant for log-price observations: log(price_ceiling).
-
-        With log-price normalization, obs = log(price) / log(price_ceiling),
-        mapping any price in [1, price_ceiling] to [0, 1]. Scale-invariant
-        since actions are multiplicative (±%). Constant across episodes
-        regardless of initial_rent sampling.
-        """
-        return log(self.price_ceiling)
 
     @property
     def initial_rent_range(self) -> tuple[float, float]:
@@ -142,6 +156,17 @@ class TrainingConfig:
     n_epochs: int = 3
     gamma: float = 0.99
     net_arch: tuple[int, ...] = (64, 64)
+    # PPO rollout length per update. None → use sim_config.num_steps (legacy).
+    # Setting > num_steps spans multiple episodes per update, giving GAE more
+    # samples per advantage estimate — valuable when per-step reward is noisy.
+    rollout_steps: Optional[int] = None
+
+    # Target gradient updates per policy. When set, overrides `episodes`:
+    # the trainer back-computes how many episodes are needed so each policy
+    # network sees this many PPO mini-batch gradient steps, regardless of
+    # policy_mode. Independent mode needs N× more episodes than shared to
+    # reach parity, which this knob handles automatically.
+    gradient_updates: Optional[int] = None
 
 
 # ---------------------------------------------------------------------------
@@ -174,6 +199,8 @@ def configs_from_dict(config: dict) -> tuple[SimulationConfig, TrainingConfig]:
         episodes=config.get("control_episodes", 500),
         learning_rate=config.get("control_lr", 3e-4),
         batch_size=config.get("control_batch_size", 64),
+        rollout_steps=config.get("rollout_steps"),
+        gradient_updates=config.get("gradient_updates"),
     )
 
     return sim_config, train_config

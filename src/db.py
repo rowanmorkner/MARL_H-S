@@ -19,7 +19,7 @@ import duckdb
 from .config import SimulationConfig
 
 _PROJECT_ROOT = Path(__file__).parent.parent
-_DEFAULT_DB_PATH = _PROJECT_ROOT / "results" / "all_experiments.duckdb"
+_DEFAULT_DB_PATH = _PROJECT_ROOT / "results" / "experiments.duckdb"
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -54,14 +54,14 @@ CREATE TABLE IF NOT EXISTS runs (
     UNIQUE(run_name, run_number)
 );
 
--- Experiment panel: landlord-month granularity data from paired Control vs Treatment runs.
--- Used by run_experiment.py (write) and diagnostic_report.py (read).
+-- Experiment panel: landlord-month granularity data from evaluation episodes.
+-- policy_mode is one of: "shared", "independent", "rule_based".
 CREATE TABLE IF NOT EXISTS experiment_panel (
     experiment_id            TEXT,
     episode_id               INTEGER,
     timestep                 INTEGER,
     landlord_id              INTEGER,
-    condition                TEXT,
+    policy_mode              TEXT,
     price                    DOUBLE,
     occupancy                DOUBLE,
     revenue                  DOUBLE,
@@ -106,11 +106,11 @@ CREATE TABLE IF NOT EXISTS tenant_history (
 );
 
 -- Experiment tenant snapshots: full tenant state at every timestep during eval.
--- Joins to experiment_panel on (experiment_id, episode_id, condition, timestep).
+-- Joins to experiment_panel on (experiment_id, episode_id, policy_mode, timestep).
 CREATE TABLE IF NOT EXISTS experiment_tenant_snapshot (
     experiment_id TEXT,
     episode_id    INTEGER,
-    condition     TEXT,
+    policy_mode   TEXT,
     timestep      INTEGER,
     tenant_id     INTEGER,
     income        REAL,
@@ -126,6 +126,7 @@ CREATE TABLE IF NOT EXISTS experiment_tenant_snapshot (
 -- One row per experiment. Joined with experiment_panel in R for regressions.
 CREATE TABLE IF NOT EXISTS run_configs (
     experiment_id            TEXT PRIMARY KEY,
+    policy_mode              TEXT,
     num_landlords            INTEGER,
     num_tenants              INTEGER,
     num_steps                INTEGER,
@@ -180,6 +181,24 @@ def init_schema(conn: duckdb.DuckDBPyConnection) -> None:
     # Migrations for existing databases
     conn.execute("ALTER TABLE runs ADD COLUMN IF NOT EXISTS brand_pref_income_corr REAL")
     conn.execute("ALTER TABLE runs ADD COLUMN IF NOT EXISTS brand_pref_noise REAL")
+
+    # Rename `condition` → `policy_mode` on panel tables if an older DB is
+    # opened. Harmless no-op on fresh schemas. CREATE TABLE IF NOT EXISTS
+    # above would have skipped an existing table with the old column.
+    for table in ("experiment_panel", "experiment_tenant_snapshot"):
+        cols = {
+            r[0] for r in conn.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = ?", [table],
+            ).fetchall()
+        }
+        if "condition" in cols and "policy_mode" not in cols:
+            conn.execute(
+                f"ALTER TABLE {table} RENAME COLUMN condition TO policy_mode"
+            )
+
+    # run_configs may predate the policy_mode column.
+    conn.execute("ALTER TABLE run_configs ADD COLUMN IF NOT EXISTS policy_mode TEXT")
 
     # Sequence for atomic run_id generation (avoids TOCTOU race).
     conn.execute("CREATE SEQUENCE IF NOT EXISTS seq_run_id START 1")
@@ -326,17 +345,19 @@ def insert_panel_rows(
     """Batch insert experiment panel rows.
 
     Each row tuple must match the experiment_panel column order:
-      (experiment_id, episode_id, timestep, landlord_id, condition,
+      (experiment_id, episode_id, timestep, landlord_id, policy_mode,
        price, occupancy, revenue, profit, vacancy_rate, market_mean_price,
        moves, expiry_risk, hub_recommendation_action, hub_recommended_price,
        landlord_action, complied, hub_reward, num_landlords, seed)
+
+    policy_mode ∈ {"shared", "independent", "rule_based"}.
     """
     if not rows:
         return
     import pandas as pd
 
     columns = [
-        "experiment_id", "episode_id", "timestep", "landlord_id", "condition",
+        "experiment_id", "episode_id", "timestep", "landlord_id", "policy_mode",
         "price", "occupancy", "revenue", "profit", "vacancy_rate",
         "market_mean_price", "moves", "expiry_risk",
         "hub_recommendation_action", "hub_recommended_price",
@@ -353,7 +374,7 @@ def insert_tenant_snapshot_rows(
 ) -> None:
     """Batch insert experiment tenant snapshot rows.
 
-    Each row: (experiment_id, episode_id, condition, timestep, tenant_id,
+    Each row: (experiment_id, episode_id, policy_mode, timestep, tenant_id,
                income, current_rent, landlord_id, lease_timer, brand_pref,
                commute_cost, elasticity)
     """
@@ -362,7 +383,7 @@ def insert_tenant_snapshot_rows(
     import pandas as pd
 
     columns = [
-        "experiment_id", "episode_id", "condition", "timestep", "tenant_id",
+        "experiment_id", "episode_id", "policy_mode", "timestep", "tenant_id",
         "income", "current_rent", "landlord_id", "lease_timer",
         "brand_pref", "commute_cost", "elasticity",
     ]
@@ -379,16 +400,17 @@ def insert_run_config(
     conn.execute(
         """
         INSERT OR REPLACE INTO run_configs (
-            experiment_id, num_landlords, num_tenants, num_steps,
+            experiment_id, policy_mode, num_landlords, num_tenants, num_steps,
             initial_rent, marginal_cost, moving_cost, lease_term_months,
             excess_supply_ratio, price_sensitivity, incumbency_bonus,
             outside_option_quality, outside_option_cost,
             soft_affordability_threshold, burden_steepness,
             brand_pref_weight, quality_baseline, city, seed
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             experiment_id,
+            getattr(config, "policy_mode", "shared"),
             config.num_landlords, config.num_tenants, config.num_steps,
             config.initial_rent, config.marginal_cost, config.moving_cost,
             config.lease_term_months, config.excess_supply_ratio,

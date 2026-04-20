@@ -11,7 +11,7 @@ library(ggplot2)
 library(tidyr)
 library(scales)
 
-DB_PATH <- "/home/rowan/githuball/MARL_H-S/results/sweep_20260327_233247/sweep.duckdb"
+DB_PATH <- "/home/rowan/githuball/MARL_H-S/results/sweep_20260401_191522/sweep.duckdb"
 FIG_DIR <- "/home/rowan/githuball/MARL_H-S/reports/figures"
 dir.create(FIG_DIR, showWarnings = FALSE, recursive = TRUE)
 
@@ -56,9 +56,7 @@ fig01_data <- dbGetQuery(con, "
   SELECT
     num_landlords,
     condition,
-    AVG(price) AS mean_price,
-    STDDEV(price) AS sd_price,
-    COUNT(*) AS n
+    AVG(price) AS mean_price
   FROM experiment_panel
   WHERE timestep >= 120
   GROUP BY num_landlords, condition
@@ -66,9 +64,6 @@ fig01_data <- dbGetQuery(con, "
 ") |>
   as_tibble() |>
   mutate(
-    se = sd_price / sqrt(n),
-    ci_lo = mean_price - 1.96 * se,
-    ci_hi = mean_price + 1.96 * se,
     condition_label = condition_labels[condition],
     N = factor(num_landlords)
   )
@@ -78,10 +73,9 @@ dbDisconnect(con)
 p1 <- ggplot(fig01_data, aes(x = N, y = mean_price,
                              color = condition_label,
                              shape = condition_label)) +
-  geom_pointrange(
-    aes(ymin = ci_lo, ymax = ci_hi),
+  geom_point(
     position = position_dodge(width = 0.4),
-    size = 0.8, linewidth = 0.9
+    size = 3
   ) +
   scale_color_manual(values = c("PPO Agents" = "#D55E00",
                                 "Competitive Baseline" = "#0072B2")) +
@@ -89,7 +83,6 @@ p1 <- ggplot(fig01_data, aes(x = N, y = mean_price,
                                 "Competitive Baseline" = 17)) +
   labs(
     title = "Steady-State Prices by Market Concentration",
-    subtitle = "Mean price with 95% CI, averaged over all parameter configurations (t >= 120)",
     x = "Number of Landlords (N)",
     y = "Mean Price (USD/month)",
     color = "Condition",
@@ -153,8 +146,6 @@ p2
 
 # Figure 3: Price Convergence Over Time (IPPO Only)
 
-Time series of mean market price across the 240-month evaluation period,
-showing convergence dynamics. Faceted by N.
 
 ```{r fig03, fig.width=10, fig.height=6}
 con <- dbConnect(duckdb(), dbdir = DB_PATH, read_only = TRUE)
@@ -213,9 +204,7 @@ fig04_data <- dbGetQuery(con, "
   SELECT
     p.num_landlords,
     p.condition,
-    AVG((p.price - c.marginal_cost) / p.price) AS mean_lerner,
-    STDDEV((p.price - c.marginal_cost) / p.price) AS sd_lerner,
-    COUNT(*) AS n
+    AVG((p.price - c.marginal_cost) / p.price) AS mean_lerner
   FROM experiment_panel p
   LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
   WHERE p.timestep >= 120
@@ -225,9 +214,6 @@ fig04_data <- dbGetQuery(con, "
 ") |>
   as_tibble() |>
   mutate(
-    se = sd_lerner / sqrt(n),
-    ci_lo = mean_lerner - 1.96 * se,
-    ci_hi = mean_lerner + 1.96 * se,
     condition_label = condition_labels[condition],
     N = factor(num_landlords)
   )
@@ -237,10 +223,9 @@ dbDisconnect(con)
 p4 <- ggplot(fig04_data, aes(x = N, y = mean_lerner,
                              color = condition_label,
                              shape = condition_label)) +
-  geom_pointrange(
-    aes(ymin = ci_lo, ymax = ci_hi),
+  geom_point(
     position = position_dodge(width = 0.4),
-    size = 0.8, linewidth = 0.9
+    size = 3
   ) +
   scale_color_manual(values = c("PPO Agents" = "#D55E00",
                                 "Competitive Baseline" = "#0072B2")) +
@@ -249,7 +234,6 @@ p4 <- ggplot(fig04_data, aes(x = N, y = mean_lerner,
   scale_y_continuous(labels = percent_format()) +
   labs(
     title = "Market Power: Lerner Index by Concentration",
-    subtitle = "Mean (P - MC) / P with 95% CI (t >= 120)",
     x = "Number of Landlords (N)",
     y = "Lerner Index",
     color = "Condition",
@@ -261,109 +245,114 @@ save_fig(p4, "fig04_markup_by_n.png")
 p4
 ```
 
-# Figure 5: Friction Interactions (2x2 Panel)
+# Figure 5: Friction Interactions (1x3 Panel)
 
 How the N-price relationship varies with each friction parameter.
 Each panel shows mean IPPO price by N, with separate lines per friction level.
 
-```{r fig05, fig.width=10, fig.height=8}
+```{r fig05, fig.width=12, fig.height=5}
 con <- dbConnect(duckdb(), dbdir = DB_PATH, read_only = TRUE)
 
 # Moving cost interaction
 fig05a <- dbGetQuery(con, "
-  SELECT
-    p.num_landlords,
-    c.moving_cost,
-    AVG(p.price) AS mean_price
-  FROM experiment_panel p
-  LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
-  WHERE p.condition = 'control'
-    AND p.timestep >= 120
-  GROUP BY p.num_landlords, c.moving_cost
+  WITH exp_means AS (
+    SELECT p.experiment_id, p.num_landlords, c.moving_cost,
+           AVG(p.price) AS exp_mean_price
+    FROM experiment_panel p
+    LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
+    WHERE p.condition = 'control' AND p.timestep >= 120
+    GROUP BY p.experiment_id, p.num_landlords, c.moving_cost
+  )
+  SELECT num_landlords, moving_cost,
+         AVG(exp_mean_price) AS mean_price,
+         STDDEV(exp_mean_price) / SQRT(COUNT(*)) AS se
+  FROM exp_means
+  GROUP BY num_landlords, moving_cost
 ") |> as_tibble() |>
   mutate(param_value = factor(moving_cost),
          param_label = "Moving Cost (USD)",
-         N = num_landlords)
-
-# Lease term interaction
-fig05b <- dbGetQuery(con, "
-  SELECT
-    p.num_landlords,
-    c.lease_term_months,
-    AVG(p.price) AS mean_price
-  FROM experiment_panel p
-  LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
-  WHERE p.condition = 'control'
-    AND p.timestep >= 120
-  GROUP BY p.num_landlords, c.lease_term_months
-") |> as_tibble() |>
-  mutate(param_value = factor(lease_term_months),
-         param_label = "Lease Term (months)",
-         N = num_landlords)
+         N = num_landlords,
+         ci_lo = mean_price - 1.96 * se,
+         ci_hi = mean_price + 1.96 * se)
 
 # Excess supply ratio interaction
 fig05c <- dbGetQuery(con, "
-  SELECT
-    p.num_landlords,
-    c.excess_supply_ratio,
-    AVG(p.price) AS mean_price
-  FROM experiment_panel p
-  LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
-  WHERE p.condition = 'control'
-    AND p.timestep >= 120
-  GROUP BY p.num_landlords, c.excess_supply_ratio
+  WITH exp_means AS (
+    SELECT p.experiment_id, p.num_landlords, c.excess_supply_ratio,
+           AVG(p.price) AS exp_mean_price
+    FROM experiment_panel p
+    LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
+    WHERE p.condition = 'control' AND p.timestep >= 120
+    GROUP BY p.experiment_id, p.num_landlords, c.excess_supply_ratio
+  )
+  SELECT num_landlords, excess_supply_ratio,
+         AVG(exp_mean_price) AS mean_price,
+         STDDEV(exp_mean_price) / SQRT(COUNT(*)) AS se
+  FROM exp_means
+  GROUP BY num_landlords, excess_supply_ratio
 ") |> as_tibble() |>
   mutate(param_value = factor(excess_supply_ratio),
          param_label = "Excess Supply Ratio",
-         N = num_landlords)
+         N = num_landlords,
+         ci_lo = mean_price - 1.96 * se,
+         ci_hi = mean_price + 1.96 * se)
 
 # Price sensitivity interaction
 fig05d <- dbGetQuery(con, "
-  SELECT
-    p.num_landlords,
-    c.price_sensitivity,
-    AVG(p.price) AS mean_price
-  FROM experiment_panel p
-  LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
-  WHERE p.condition = 'control'
-    AND p.timestep >= 120
-  GROUP BY p.num_landlords, c.price_sensitivity
+  WITH exp_means AS (
+    SELECT p.experiment_id, p.num_landlords, c.price_sensitivity,
+           AVG(p.price) AS exp_mean_price
+    FROM experiment_panel p
+    LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
+    WHERE p.condition = 'control' AND p.timestep >= 120
+    GROUP BY p.experiment_id, p.num_landlords, c.price_sensitivity
+  )
+  SELECT num_landlords, price_sensitivity,
+         AVG(exp_mean_price) AS mean_price,
+         STDDEV(exp_mean_price) / SQRT(COUNT(*)) AS se
+  FROM exp_means
+  GROUP BY num_landlords, price_sensitivity
 ") |> as_tibble() |>
   mutate(param_value = factor(price_sensitivity),
          param_label = "Price Sensitivity (beta)",
-         N = num_landlords)
+         N = num_landlords,
+         ci_lo = mean_price - 1.96 * se,
+         ci_hi = mean_price + 1.96 * se)
 
 dbDisconnect(con)
 
-fig05_combined <- bind_rows(fig05a, fig05b, fig05c, fig05d)
+fig05_combined <- bind_rows(fig05a, fig05c, fig05d)
 
 # Order facets logically
 fig05_combined$param_label <- factor(
   fig05_combined$param_label,
-  levels = c("Moving Cost (USD)", "Lease Term (months)",
+  levels = c("Moving Cost (USD)",
              "Excess Supply Ratio", "Price Sensitivity (beta)")
 )
 
 p5 <- ggplot(fig05_combined, aes(x = N, y = mean_price,
                                   color = param_value,
+                                  fill = param_value,
                                   group = param_value)) +
+  geom_ribbon(aes(ymin = ci_lo, ymax = ci_hi), alpha = 0.15, color = NA) +
   geom_line(linewidth = 0.8) +
   geom_point(size = 2.5) +
-  facet_wrap(~ param_label, scales = "free_y", ncol = 2) +
+  facet_wrap(~ param_label, scales = "free_y", ncol = 3) +
   scale_x_continuous(breaks = c(2, 5, 10, 20)) +
   scale_y_continuous(labels = dollar_format()) +
   scale_color_viridis_d(option = "D", end = 0.85) +
+  scale_fill_viridis_d(option = "D", end = 0.85) +
   labs(
     title = "How Frictions Mediate the Concentration-Price Relationship",
-    subtitle = "PPO agents: mean steady-state price by N, across friction levels (t >= 120)",
     x = "Number of Landlords (N)",
     y = "Mean Price (USD/month)",
-    color = "Parameter\nLevel"
+    color = "Parameter\nLevel",
+    fill = "Parameter\nLevel"
   ) +
   theme_paper +
   theme(legend.position = "right")
 
-save_fig(p5, "fig05_friction_interactions.png", width = 10, height = 8)
+save_fig(p5, "fig05_friction_interactions.png", width = 12, height = 5)
 p5
 ```
 
@@ -378,9 +367,7 @@ fig06_data <- dbGetQuery(con, "
   SELECT
     num_landlords,
     condition,
-    AVG(occupancy) AS mean_occ,
-    STDDEV(occupancy) AS sd_occ,
-    COUNT(*) AS n
+    AVG(occupancy) AS mean_occ
   FROM experiment_panel
   WHERE timestep >= 120
   GROUP BY num_landlords, condition
@@ -388,9 +375,6 @@ fig06_data <- dbGetQuery(con, "
 ") |>
   as_tibble() |>
   mutate(
-    se = sd_occ / sqrt(n),
-    ci_lo = mean_occ - 1.96 * se,
-    ci_hi = mean_occ + 1.96 * se,
     condition_label = condition_labels[condition],
     N = factor(num_landlords)
   )
@@ -400,10 +384,9 @@ dbDisconnect(con)
 p6 <- ggplot(fig06_data, aes(x = N, y = mean_occ,
                              color = condition_label,
                              shape = condition_label)) +
-  geom_pointrange(
-    aes(ymin = ci_lo, ymax = ci_hi),
+  geom_point(
     position = position_dodge(width = 0.4),
-    size = 0.8, linewidth = 0.9
+    size = 3
   ) +
   scale_color_manual(values = c("PPO Agents" = "#D55E00",
                                 "Competitive Baseline" = "#0072B2")) +
@@ -412,7 +395,6 @@ p6 <- ggplot(fig06_data, aes(x = N, y = mean_occ,
   scale_y_continuous(labels = percent_format()) +
   labs(
     title = "Occupancy Rate by Market Concentration",
-    subtitle = "Mean occupancy with 95% CI (t >= 120)",
     x = "Number of Landlords (N)",
     y = "Mean Occupancy Rate",
     color = "Condition",
@@ -433,9 +415,7 @@ fig07_data <- dbGetQuery(con, "
   SELECT
     num_landlords,
     condition,
-    AVG(profit) AS mean_profit,
-    STDDEV(profit) AS sd_profit,
-    COUNT(*) AS n
+    AVG(profit) AS mean_profit
   FROM experiment_panel
   WHERE timestep >= 120
   GROUP BY num_landlords, condition
@@ -443,9 +423,6 @@ fig07_data <- dbGetQuery(con, "
 ") |>
   as_tibble() |>
   mutate(
-    se = sd_profit / sqrt(n),
-    ci_lo = mean_profit - 1.96 * se,
-    ci_hi = mean_profit + 1.96 * se,
     condition_label = condition_labels[condition],
     N = factor(num_landlords)
   )
@@ -455,10 +432,9 @@ dbDisconnect(con)
 p7 <- ggplot(fig07_data, aes(x = N, y = mean_profit,
                              color = condition_label,
                              shape = condition_label)) +
-  geom_pointrange(
-    aes(ymin = ci_lo, ymax = ci_hi),
+  geom_point(
     position = position_dodge(width = 0.4),
-    size = 0.8, linewidth = 0.9
+    size = 3
   ) +
   scale_color_manual(values = c("PPO Agents" = "#D55E00",
                                 "Competitive Baseline" = "#0072B2")) +
@@ -467,7 +443,6 @@ p7 <- ggplot(fig07_data, aes(x = N, y = mean_profit,
   scale_y_continuous(labels = dollar_format(scale = 1)) +
   labs(
     title = "Landlord Profit by Market Concentration",
-    subtitle = "Mean per-landlord monthly profit with 95% CI (t >= 120)",
     x = "Number of Landlords (N)",
     y = "Mean Profit (USD/month)",
     color = "Condition",
@@ -479,49 +454,3 @@ save_fig(p7, "fig07_profit_by_n.png")
 p7
 ```
 
-# Figure 8: Training Seed Variance
-
-Box plot of market-level mean prices across training seeds, by N.
-Shows how much PPO outcomes vary with random initialization.
-
-```{r fig08, fig.width=8, fig.height=5}
-con <- dbConnect(duckdb(), dbdir = DB_PATH, read_only = TRUE)
-
-# Compute market-level mean price per experiment x eval seed in SQL,
-# then bring into R for the box plot.
-fig08_data <- dbGetQuery(con, "
-  SELECT
-    p.experiment_id,
-    p.num_landlords,
-    p.seed AS eval_seed,
-    c.seed AS train_seed,
-    AVG(p.market_mean_price) AS mean_mkt_price
-  FROM experiment_panel p
-  LEFT JOIN run_configs c ON p.experiment_id = c.experiment_id
-  WHERE p.condition = 'control'
-    AND p.timestep >= 120
-  GROUP BY p.experiment_id, p.num_landlords, p.seed, c.seed
-") |>
-  as_tibble() |>
-  mutate(N = factor(num_landlords))
-
-dbDisconnect(con)
-
-p8 <- ggplot(fig08_data, aes(x = N, y = mean_mkt_price)) +
-  geom_boxplot(
-    fill = "#D55E00", alpha = 0.3,
-    color = "#D55E00",
-    outlier.size = 0.8, outlier.alpha = 0.4
-  ) +
-  scale_y_continuous(labels = dollar_format()) +
-  labs(
-    title = "Training Seed Variation in PPO Prices",
-    subtitle = "Distribution of market mean prices across experiments and seeds (t >= 120)",
-    x = "Number of Landlords (N)",
-    y = "Market Mean Price (USD/month)"
-  ) +
-  theme_paper
-
-save_fig(p8, "fig08_seed_variance.png")
-p8
-```

@@ -1,0 +1,243 @@
+---
+title: "main_regressions.Rmd: Main Regression Analysis"
+---
+
+
+
+```{r setup, message=FALSE, warning=FALSE}
+library(dplyr)
+library(tidyr)
+library(fixest)
+library(knitr)
+
+
+
+setFixest_dict(c(
+  log_price   = "log(Price)",
+  log_N       = "log(N Landlords)",
+  log_mc      = "log(Marginal Cost)",
+  log_movcost = "log(Moving Cost)",
+  log_esr     = "log(ESR)",
+  log_ps      = "log(Price Sensitivity)",
+  is_ippo     = "IPPO (=1)",
+  lerner      = "Lerner Index",
+  condition   = "Condition"
+))
+```
+
+
+# 1. Construct Regression Variables
+
+```{r construct-vars}
+# Add log transforms and indicators to both panels
+panel <- both_panel %>%
+  mutate(
+    lerner    = (price - marginal_cost) / price,
+    log_price = log(price),
+    log_N     = log(num_landlords),
+    log_mc    = log(marginal_cost),
+    log_movcost = log(moving_cost),
+    log_esr   = log(excess_supply_ratio),
+    log_ps    = log(price_sensitivity),
+    is_ippo   = as.integer(condition == "control")
+  )
+
+# Landlord-level steady-state means (collapse over timesteps)
+landlord_means <- panel %>%
+  group_by(experiment_id, landlord_id, condition, num_landlords,
+           marginal_cost, moving_cost,
+           excess_supply_ratio, price_sensitivity) %>%
+  summarise(
+    price        = mean(price),
+    occupancy    = mean(occupancy),
+    profit       = mean(profit),
+    vacancy_rate = mean(vacancy_rate),
+    lerner       = mean((price - first(marginal_cost)) / price),
+    n_obs        = n(),
+    .groups      = "drop"
+  ) %>%
+  mutate(
+    log_price   = log(price),
+    log_N       = log(num_landlords),
+    log_mc      = log(marginal_cost),
+    log_movcost = log(moving_cost),
+    log_esr     = log(excess_supply_ratio),
+    log_ps      = log(price_sensitivity),
+    is_ippo     = as.integer(condition == "control")
+  )
+
+cat(sprintf("Landlord-level means: %s rows\n", format(nrow(landlord_means), big.mark = ",")))
+```
+
+
+# 2. Summary Statistics
+
+## 2.1 Overall by Condition
+
+```{r summary-by-condition}
+summary_condition <- panel %>%
+  group_by(condition) %>%
+  summarise(
+    mean_price     = mean(price),
+    sd_price       = sd(price),
+    mean_occupancy = mean(occupancy),
+    mean_profit    = mean(profit),
+    mean_vacancy   = mean(vacancy_rate),
+    mean_lerner    = mean(lerner),
+    sd_lerner      = sd(lerner),
+    n              = n(),
+    .groups        = "drop"
+  )
+
+kable(summary_condition, digits = 3,
+      caption = "Summary statistics by condition (steady state, t >= 120)")
+```
+
+## 2.2 By Condition x Number of Landlords
+
+```{r summary-by-condition-N}
+summary_cond_N <- panel %>%
+  group_by(condition, num_landlords) %>%
+  summarise(
+    mean_price     = mean(price),
+    sd_price       = sd(price),
+    mean_occupancy = mean(occupancy),
+    mean_profit    = mean(profit),
+    mean_vacancy   = mean(vacancy_rate),
+    mean_lerner    = mean(lerner),
+    n              = n(),
+    .groups        = "drop"
+  )
+
+kable(summary_cond_N, digits = 3,
+      caption = "Summary statistics by condition x number of landlords")
+```
+
+## 2.3 Lerner Index by Key Parameters
+
+```{r summary-lerner}
+lerner_by_N <- panel %>%
+  filter(condition == "control") %>%
+  group_by(num_landlords) %>%
+  summarise(
+    mean_lerner   = mean(lerner),
+    sd_lerner     = sd(lerner),
+    median_lerner = median(lerner),
+    .groups = "drop"
+  )
+
+kable(lerner_by_N, digits = 4, caption = "IPPO Lerner Index by number of landlords")
+
+lerner_by_mc <- panel %>%
+  filter(condition == "control") %>%
+  group_by(marginal_cost) %>%
+  summarise(
+    mean_lerner = mean(lerner),
+    sd_lerner   = sd(lerner),
+    .groups = "drop"
+  )
+
+kable(lerner_by_mc, digits = 4, caption = "IPPO Lerner Index by marginal cost")
+```
+
+
+# 3. Main Regressions
+
+## 3a. Pooled OLS: IPPO vs Baseline
+
+```{r reg-pooled}
+reg_pooled <- feols(
+  log_price ~ is_ippo * log_N + log_mc + log_movcost + log_esr + log_ps,
+  data = landlord_means,
+  cluster = ~experiment_id
+)
+summary(reg_pooled)
+```
+
+## 3b. Within-IPPO Analysis
+
+```{r reg-ippo}
+ippo_means <- landlord_means %>% filter(condition == "control")
+
+reg_ippo <- feols(
+  log_price ~ log_N + log_mc + log_movcost + log_esr + log_ps | landlord_id,
+  data = ippo_means,
+  cluster = ~experiment_id
+)
+summary(reg_ippo)
+```
+
+## 3c. Friction Interactions
+
+```{r reg-frictions}
+reg_frictions <- feols(
+  log_price ~ log_N * (log_movcost + log_esr) + log_mc + log_ps | landlord_id,
+  data = ippo_means,
+  cluster = ~experiment_id
+)
+summary(reg_frictions)
+```
+
+## 3d. Robustness: Excluding MC=500
+
+```{r reg-robust}
+ippo_robust <- ippo_means %>% filter(marginal_cost != 500)
+
+reg_ippo_robust <- feols(
+  log_price ~ log_N + log_mc + log_movcost + log_esr + log_ps | landlord_id,
+  data = ippo_robust,
+  cluster = ~experiment_id
+)
+summary(reg_ippo_robust)
+```
+
+
+# 4. Regression Tables
+
+## 4.1 Main Table
+
+```{r table-main, results='asis'}
+etable(
+  reg_pooled, reg_ippo, reg_ippo_robust,
+  headers = c("Pooled OLS", "IPPO (FE)", "IPPO (FE, robust)"),
+  title = "Table 1: Determinants of Equilibrium Rental Prices",
+  notes = c(
+    "Dependent variable: log(price). Steady-state observations (t >= 120).",
+    "Landlord-level means across timesteps.",
+    "Standard errors clustered at experiment level."
+  ),
+  tex = FALSE
+)
+```
+
+## 4.2 Friction Interactions Table
+
+```{r table-frictions, results='asis'}
+etable(
+  reg_ippo, reg_frictions,
+  headers = c("Base IPPO (FE)", "Friction Interactions (FE)"),
+  title = "Table 2: Friction Interactions with Market Concentration",
+  notes = c(
+    "Dependent variable: log(price). IPPO condition only.",
+    "Steady-state landlord-level means. Landlord FE included.",
+    "Standard errors clustered at experiment level."
+  ),
+  tex = FALSE
+)
+```
+
+
+# 5. Save Outputs
+
+```{r save-outputs}
+reg_list <- list(
+  pooled      = reg_pooled,
+  ippo_fe     = reg_ippo,
+  ippo_robust = reg_ippo_robust,
+  frictions   = reg_frictions
+)
+saveRDS(reg_list, file = "main_regressions.rds")
+saveRDS(summary_condition, file = "summary_by_condition.rds")
+saveRDS(summary_cond_N, file = "summary_by_condition_N.rds")
+saveRDS(lerner_by_N, file = "lerner_by_N.rds")
+```

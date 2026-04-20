@@ -44,7 +44,7 @@ uv run tensorboard --logdir tb_logs
 ### Supporting Modules
 
 - `src/dashboard.py` — Rich-based live terminal dashboard. `DashboardCallback` integrates with SB3 to show training progress and live metrics.
-- `src/evaluation.py` — Evaluation pipeline. Runs IPPO control and rule-based baseline episodes with matched seeds and writes per-landlord-month panel data to DuckDB via `run_experiment()`.
+- `src/evaluation.py` — Evaluation pipeline. Runs IPPO (policy_mode "shared" or "independent") and optionally an OccupancyRuleAgent ("rule_based") baseline with matched seeds. Writes per-landlord-month panel data to DuckDB via `run_experiment()`. Panel rows are tagged with `policy_mode ∈ {"shared","independent","rule_based"}`.
 - `src/analysis/` — Post-experiment analysis: `report.py` (summary generation), `metrics.py` (metric computation), `plots.py` (visualization).
 
 ### Config System
@@ -53,7 +53,7 @@ uv run tensorboard --logdir tb_logs
 
 ### Data Layer
 
-`src/db.py` — DuckDB storage at `results/all_experiments.duckdb`. Tables: `runs`, `market_history`, `tenant_history`, `summary_stats`, `experiment_panel`. All simulation data flows: simulation → DuckDB → analysis/plots.
+`src/db.py` — DuckDB storage at `results/experiments.duckdb` (new schema, post-pivot). Tables: `runs`, `market_history`, `tenant_history`, `summary_stats`, `experiment_panel`, `experiment_tenant_snapshot`, `run_configs`. `experiment_panel` and `experiment_tenant_snapshot` have a `policy_mode` column ("shared" | "independent" | "rule_based"); `run_configs` records the `policy_mode` of each experiment for analysis joins. Legacy DB at `results/all_experiments.duckdb` with the old `condition` column is untouched.
 
 ### Model Zoo
 
@@ -61,7 +61,7 @@ uv run tensorboard --logdir tb_logs
 
 ### Agents
 
-- `src/agents/base.py` — Rule-based baselines: `OccupancyRuleAgent` (targets vacancy rate), `RandomAgent`. Defines `ACTION_PRICE_MULTIPLIERS` (5 discrete: -5%, -1%, 0%, +1%, +5%).
+- `src/agents/base.py` — Rule-based baseline: `OccupancyRuleAgent` (targets vacancy rate). Defines `ACTION_PRICE_MULTIPLIERS` (5 discrete: -5%, -1%, 0%, +1%, +5%).
 - `src/agents/rl_agent.py` — SB3 PPO wrapper for trained landlord policies.
 
 ### Key Economic Parameters

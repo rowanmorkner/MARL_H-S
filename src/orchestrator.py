@@ -41,22 +41,25 @@ def run_single(config: dict, results_dir: Path, timestamp: str,
     from src.evaluation import run_experiment
 
     summary = {
-        "control_eval_reward": None,
-        "control_training_time_s": None,
+        "eval_reward": None,
+        "training_time_s": None,
         "total_time_s": None,
+        "policy_mode": None,
         "error": None,
     }
     run_t0 = time.perf_counter()
 
     N = config["num_landlords"]
+    policy_mode = config.get("policy_mode", "shared")
+    summary["policy_mode"] = policy_mode
 
-    control_dir = results_dir / "control"
+    model_dir = results_dir / f"ippo_{policy_mode}"
     plots_dir = results_dir / "plots"
 
-    for d in [control_dir, plots_dir]:
+    for d in [model_dir, plots_dir]:
         d.mkdir(parents=True, exist_ok=True)
 
-    sim_config, control_train_config = configs_from_dict(config)
+    sim_config, train_config = configs_from_dict(config)
 
     # Save config snapshot
     with open(results_dir / "config.json", "w") as f:
@@ -77,14 +80,14 @@ def run_single(config: dict, results_dir: Path, timestamp: str,
 
     with dash:
         # ==============================================================
-        # PHASE 1 — Train Control (IPPO)
+        # PHASE 1 — Train IPPO (shared or independent)
         # ==============================================================
         t0 = time.perf_counter()
 
-        control_results = train_ippo(
+        train_results = train_ippo(
             sim_config=sim_config,
-            train_config=control_train_config,
-            save_dir=control_dir,
+            train_config=train_config,
+            save_dir=model_dir,
             verbose=0,
             tensorboard_dir=tb_dir,
             num_vec_envs=config["num_envs"],
@@ -94,12 +97,10 @@ def run_single(config: dict, results_dir: Path, timestamp: str,
         )
 
         t1 = time.perf_counter()
-        control_time = t1 - t0
-        summary["control_training_time_s"] = round(control_time, 1)
-        summary["control_eval_reward"] = control_results["total_eval_reward"]
-        dash.set_timing(control_time=control_time)
-
-        control_model_path = control_dir / "ippo_model.zip"
+        train_time = t1 - t0
+        summary["training_time_s"] = round(train_time, 1)
+        summary["eval_reward"] = train_results["total_eval_reward"]
+        dash.set_timing(control_time=train_time)
 
         # ==============================================================
         # PHASE 2 — Evaluate
@@ -108,11 +109,13 @@ def run_single(config: dict, results_dir: Path, timestamp: str,
         dash.set_status("evaluating")
 
         eval_sim_config, _ = configs_from_dict(config)
-        eval_sim_config.num_steps = config.get("eval_steps", 120)
+        # eval_steps is a legacy override; when absent, eval uses num_steps.
+        if "eval_steps" in config:
+            eval_sim_config.num_steps = config["eval_steps"]
 
         if db_path is None:
-            db_path = _PROJECT_ROOT / "results" / "all_experiments.duckdb"
-        experiment_id = f"sim_{N}ll_{timestamp}"
+            db_path = _PROJECT_ROOT / "results" / "experiments.duckdb"
+        experiment_id = f"sim_{N}ll_{policy_mode}_{timestamp}"
 
         # Write run config to DB for R analysis joins
         config_conn = get_db(db_path)
@@ -120,13 +123,15 @@ def run_single(config: dict, results_dir: Path, timestamp: str,
         insert_run_config(config_conn, experiment_id, eval_sim_config)
         config_conn.close()
 
+        # eval loads whichever save format model_dir contains
         total_rows = run_experiment(
-            control_model_path=str(control_model_path),
+            model_path=str(model_dir),
             config=eval_sim_config,
+            policy_mode=policy_mode,
             episodes=config["eval_episodes"],
             experiment_id=experiment_id,
             db_path=db_path,
-            run_baseline=True,
+            run_rule_baseline=True,
         )
 
         # ==============================================================

@@ -253,38 +253,20 @@ def compute_lerner_index(price: pd.Series, marginal_cost: float) -> pd.Series:
     return (safe_price - marginal_cost) / safe_price
 
 
-def compute_compliance_rate(panel_df: pd.DataFrame) -> float:
+def compute_markup_vs_rule_based(panel_df: pd.DataFrame, ippo_mode: str) -> float:
     """
-    Overall compliance rate from treatment-condition panel data.
-
-    Filters to treatment rows where 'complied' is not null, then
-    computes the mean.
+    Markup of an IPPO policy mode over the rule_based baseline:
+        (mean_ippo - mean_rule_based) / mean_rule_based
 
     Args:
-        panel_df: DataFrame with 'condition' and 'complied' columns.
+        panel_df: DataFrame with 'policy_mode' and 'price' columns.
+        ippo_mode: Either "shared" or "independent".
 
     Returns:
-        Compliance rate as a float in [0, 1], or NaN if no treatment rows.
+        Fractional markup, or NaN if rule_based mean is zero / missing.
     """
-    treatment = panel_df[panel_df["condition"] == "treatment"]
-    complied = treatment["complied"].dropna()
-    if complied.empty:
+    rule_mean = panel_df.loc[panel_df["policy_mode"] == "rule_based", "price"].mean()
+    ippo_mean = panel_df.loc[panel_df["policy_mode"] == ippo_mode, "price"].mean()
+    if pd.isna(rule_mean) or rule_mean == 0:
         return float("nan")
-    return float(complied.mean())
-
-
-def compute_price_premium(panel_df: pd.DataFrame) -> float:
-    """
-    Price premium of treatment over control: (mean_treatment - mean_control) / mean_control.
-
-    Args:
-        panel_df: DataFrame with 'condition' and 'price' columns.
-
-    Returns:
-        Fractional price premium, or NaN if control mean is zero / missing.
-    """
-    control_mean = panel_df.loc[panel_df["condition"] == "control", "price"].mean()
-    treatment_mean = panel_df.loc[panel_df["condition"] == "treatment", "price"].mean()
-    if pd.isna(control_mean) or control_mean == 0:
-        return float("nan")
-    return float((treatment_mean - control_mean) / control_mean)
+    return float((ippo_mean - rule_mean) / rule_mean)

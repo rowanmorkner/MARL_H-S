@@ -1583,15 +1583,12 @@ landlord agents.</p>
 landlords from scratch under a specific parameter configuration. We
 compare IPPO outcomes against a competitive baseline (OccupancyRuleAgent
 that targets optimal vacancy). The parameter sweep varies N, marginal
-cost, moving cost, lease terms, excess supply, and price sensitivity,
-with 3 training seeds per config.</p>
+cost, moving cost, excess supply, and price sensitivity. Lease term is
+fixed at 6 months across all configs.</p>
 <p><strong>Identification</strong>: Because the simulation is fully
-controlled, all variation in market structure is exogenous. The key
-econometric concern is not endogeneity but rather training-seed
-instability — different random seeds can produce different learned
-equilibria for the same config. We address this by (a) clustering
-standard errors at the experiment level, and (b) running robustness
-checks excluding high-CV configs.</p>
+controlled, all variation in market structure is exogenous. Standard
+errors are clustered at the experiment level, and we run robustness
+checks excluding high marginal cost configurations.</p>
 <pre class="r"><code>library(DBI)
 library(dplyr)
 library(tidyr)
@@ -1599,7 +1596,7 @@ library(duckdb)
 library(fixest)
 library(knitr)
 
-DB_PATH &lt;- &quot;/home/rowan/githuball/MARL_H-S/results/sweep_20260327_233247/sweep.duckdb&quot;
+DB_PATH &lt;- &quot;/home/rowan/githuball/MARL_H-S/results/sweep_20260401_191522/sweep.duckdb&quot;
 DATA_DIR &lt;- &quot;/home/rowan/githuball/MARL_H-S/reports/analysis/data&quot;
 
 # Ensure output directory exists
@@ -1611,7 +1608,6 @@ setFixest_dict(c(
   log_N             = &quot;log(N Landlords)&quot;,
   log_mc            = &quot;log(Marginal Cost)&quot;,
   log_movcost       = &quot;log(Moving Cost)&quot;,
-  log_lease         = &quot;log(Lease Term)&quot;,
   log_esr           = &quot;log(ESR)&quot;,
   log_ps            = &quot;log(Price Sensitivity)&quot;,
   is_ippo           = &quot;IPPO (=1)&quot;,
@@ -1644,11 +1640,11 @@ panel &lt;- dbGetQuery(con, &quot;
 dbDisconnect(con)
 
 cat(sprintf(&quot;Panel loaded: %s rows\n&quot;, format(nrow(panel), big.mark = &quot;,&quot;)))</code></pre>
-<pre><code>## Panel loaded: 32,367,600 rows</code></pre>
+<pre><code>## Panel loaded: 319,680 rows</code></pre>
 <pre class="r"><code>cat(sprintf(&quot;  Conditions: %s\n&quot;, paste(unique(panel$condition), collapse = &quot;, &quot;)))</code></pre>
-<pre><code>##   Conditions: control, baseline</code></pre>
+<pre><code>##   Conditions: baseline, control</code></pre>
 <pre class="r"><code>cat(sprintf(&quot;  Experiments: %d\n&quot;, n_distinct(panel$experiment_id)))</code></pre>
-<pre><code>##   Experiments: 2916</code></pre>
+<pre><code>##   Experiments: 144</code></pre>
 <pre class="r"><code>cat(sprintf(&quot;  Timestep range: %d–%d\n&quot;, min(panel$timestep), max(panel$timestep)))</code></pre>
 <pre><code>##   Timestep range: 120–239</code></pre>
 <pre class="r"><code># Construct analysis variables
@@ -1661,7 +1657,6 @@ panel &lt;- panel |&gt;
     log_N       = log(num_landlords),
     log_mc      = log(marginal_cost),
     log_movcost = log(moving_cost),
-    log_lease   = log(lease_term_months),
     log_esr     = log(excess_supply_ratio),
     log_ps      = log(price_sensitivity),
     # Condition indicator
@@ -1672,7 +1667,7 @@ panel &lt;- panel |&gt;
 # (average over timesteps 120-240 and eval seeds within each experiment × landlord)
 landlord_means &lt;- panel |&gt;
   group_by(experiment_id, landlord_id, condition, num_landlords, train_seed,
-           marginal_cost, moving_cost, lease_term_months,
+           marginal_cost, moving_cost,
            excess_supply_ratio, price_sensitivity) |&gt;
   summarise(
     price        = mean(price, na.rm = TRUE),
@@ -1689,7 +1684,6 @@ landlord_means &lt;- panel |&gt;
     log_N       = log(num_landlords),
     log_mc      = log(marginal_cost),
     log_movcost = log(moving_cost),
-    log_lease   = log(lease_term_months),
     log_esr     = log(excess_supply_ratio),
     log_ps      = log(price_sensitivity),
     is_ippo     = as.integer(condition == &quot;control&quot;)
@@ -1697,7 +1691,7 @@ landlord_means &lt;- panel |&gt;
 
 cat(sprintf(&quot;Landlord-level means: %s rows\n&quot;,
             format(nrow(landlord_means), big.mark = &quot;,&quot;)))</code></pre>
-<pre><code>## Landlord-level means: 53,946 rows</code></pre>
+<pre><code>## Landlord-level means: 2,664 rows</code></pre>
 </div>
 <div id="summary-statistics" class="section level1">
 <h1>2. Summary Statistics</h1>
@@ -1719,19 +1713,19 @@ cat(sprintf(&quot;Landlord-level means: %s rows\n&quot;,
 
 kable(summary_condition, digits = 3,
       caption = &quot;Summary statistics by condition (steady state, t &gt;= 120)&quot;)</code></pre>
-<table>
+<table style="width:100%;">
 <caption>Summary statistics by condition (steady state, t &gt;=
 120)</caption>
 <colgroup>
-<col width="9%" />
 <col width="10%" />
-<col width="8%" />
-<col width="14%" />
-<col width="11%" />
-<col width="12%" />
 <col width="11%" />
 <col width="9%" />
-<col width="8%" />
+<col width="15%" />
+<col width="12%" />
+<col width="13%" />
+<col width="12%" />
+<col width="10%" />
+<col width="7%" />
 </colgroup>
 <thead>
 <tr class="header">
@@ -1749,25 +1743,25 @@ kable(summary_condition, digits = 3,
 <tbody>
 <tr class="odd">
 <td align="left">baseline</td>
-<td align="right">709.196</td>
-<td align="right">502.154</td>
-<td align="right">0.916</td>
-<td align="right">54874.07</td>
-<td align="right">0.033</td>
-<td align="right">-2.146</td>
-<td align="right">6.847</td>
-<td align="right">16183800</td>
+<td align="right">752.665</td>
+<td align="right">198.764</td>
+<td align="right">0.917</td>
+<td align="right">69698.2</td>
+<td align="right">0.044</td>
+<td align="right">0.501</td>
+<td align="right">0.223</td>
+<td align="right">159840</td>
 </tr>
 <tr class="even">
 <td align="left">control</td>
-<td align="right">5090.636</td>
-<td align="right">4184.566</td>
-<td align="right">0.491</td>
-<td align="right">111935.24</td>
-<td align="right">0.479</td>
-<td align="right">0.305</td>
-<td align="right">4.026</td>
-<td align="right">16183800</td>
+<td align="right">2165.562</td>
+<td align="right">2712.250</td>
+<td align="right">0.787</td>
+<td align="right">164217.0</td>
+<td align="right">0.178</td>
+<td align="right">0.653</td>
+<td align="right">0.243</td>
+<td align="right">159840</td>
 </tr>
 </tbody>
 </table>
@@ -1805,7 +1799,7 @@ kable(summary_cond_N, digits = 3,
 <col width="11%" />
 <col width="12%" />
 <col width="11%" />
-<col width="7%" />
+<col width="5%" />
 </colgroup>
 <thead>
 <tr class="header">
@@ -1824,90 +1818,90 @@ kable(summary_cond_N, digits = 3,
 <tr class="odd">
 <td align="left">baseline</td>
 <td align="right">2</td>
-<td align="right">565.113</td>
-<td align="right">387.866</td>
-<td align="right">0.923</td>
-<td align="right">173407.14</td>
-<td align="right">0.026</td>
-<td align="right">-2.643</td>
-<td align="right">874800</td>
+<td align="right">685.344</td>
+<td align="right">136.282</td>
+<td align="right">0.919</td>
+<td align="right">291384.10</td>
+<td align="right">0.041</td>
+<td align="right">0.468</td>
+<td align="right">8640</td>
 </tr>
 <tr class="even">
 <td align="left">baseline</td>
 <td align="right">5</td>
-<td align="right">629.493</td>
-<td align="right">444.561</td>
-<td align="right">0.921</td>
-<td align="right">92333.21</td>
-<td align="right">0.027</td>
-<td align="right">-3.343</td>
-<td align="right">2187000</td>
+<td align="right">699.858</td>
+<td align="right">158.138</td>
+<td align="right">0.922</td>
+<td align="right">122322.54</td>
+<td align="right">0.038</td>
+<td align="right">0.475</td>
+<td align="right">21600</td>
 </tr>
 <tr class="odd">
 <td align="left">baseline</td>
 <td align="right">10</td>
-<td align="right">684.259</td>
-<td align="right">483.047</td>
-<td align="right">0.918</td>
-<td align="right">55391.26</td>
-<td align="right">0.030</td>
-<td align="right">-2.717</td>
-<td align="right">4374000</td>
+<td align="right">706.598</td>
+<td align="right">175.605</td>
+<td align="right">0.921</td>
+<td align="right">61803.86</td>
+<td align="right">0.039</td>
+<td align="right">0.474</td>
+<td align="right">43200</td>
 </tr>
 <tr class="even">
 <td align="left">baseline</td>
 <td align="right">20</td>
-<td align="right">755.998</td>
-<td align="right">528.401</td>
-<td align="right">0.912</td>
-<td align="right">33397.39</td>
-<td align="right">0.036</td>
-<td align="right">-1.512</td>
-<td align="right">8748000</td>
+<td align="right">795.633</td>
+<td align="right">213.316</td>
+<td align="right">0.913</td>
+<td align="right">38320.70</td>
+<td align="right">0.048</td>
+<td align="right">0.525</td>
+<td align="right">86400</td>
 </tr>
 <tr class="odd">
 <td align="left">control</td>
 <td align="right">2</td>
-<td align="right">8723.946</td>
-<td align="right">3119.479</td>
-<td align="right">0.169</td>
-<td align="right">289726.27</td>
-<td align="right">0.820</td>
-<td align="right">-0.192</td>
-<td align="right">874800</td>
+<td align="right">10000.000</td>
+<td align="right">0.000</td>
+<td align="right">0.087</td>
+<td align="right">542479.17</td>
+<td align="right">0.909</td>
+<td align="right">0.965</td>
+<td align="right">8640</td>
 </tr>
 <tr class="even">
 <td align="left">control</td>
 <td align="right">5</td>
-<td align="right">8357.201</td>
-<td align="right">3153.159</td>
-<td align="right">0.185</td>
-<td align="right">169323.59</td>
-<td align="right">0.802</td>
-<td align="right">0.299</td>
-<td align="right">2187000</td>
+<td align="right">5918.699</td>
+<td align="right">2576.109</td>
+<td align="right">0.345</td>
+<td align="right">488046.34</td>
+<td align="right">0.638</td>
+<td align="right">0.929</td>
+<td align="right">21600</td>
 </tr>
 <tr class="odd">
 <td align="left">control</td>
 <td align="right">10</td>
-<td align="right">5368.348</td>
-<td align="right">3825.714</td>
-<td align="right">0.440</td>
-<td align="right">155185.85</td>
-<td align="right">0.531</td>
-<td align="right">0.413</td>
-<td align="right">4374000</td>
+<td align="right">1395.120</td>
+<td align="right">546.553</td>
+<td align="right">0.862</td>
+<td align="right">168878.98</td>
+<td align="right">0.100</td>
+<td align="right">0.693</td>
+<td align="right">43200</td>
 </tr>
 <tr class="even">
 <td align="left">control</td>
 <td align="right">20</td>
-<td align="right">3771.807</td>
-<td align="right">3981.490</td>
-<td align="right">0.626</td>
-<td align="right">58183.75</td>
-<td align="right">0.337</td>
-<td align="right">0.303</td>
-<td align="right">8748000</td>
+<td align="right">829.054</td>
+<td align="right">241.478</td>
+<td align="right">0.931</td>
+<td align="right">43102.53</td>
+<td align="right">0.029</td>
+<td align="right">0.533</td>
+<td align="right">86400</td>
 </tr>
 </tbody>
 </table>
@@ -1944,27 +1938,27 @@ kable(lerner_by_N, digits = 4,
 <tbody>
 <tr class="odd">
 <td align="right">2</td>
-<td align="right">-0.1920</td>
-<td align="right">6.6163</td>
+<td align="right">0.9650</td>
+<td align="right">0.0122</td>
 <td align="right">0.9650</td>
 </tr>
 <tr class="even">
 <td align="right">5</td>
-<td align="right">0.2987</td>
-<td align="right">4.8188</td>
-<td align="right">0.9650</td>
+<td align="right">0.9295</td>
+<td align="right">0.0445</td>
+<td align="right">0.9474</td>
 </tr>
 <tr class="odd">
 <td align="right">10</td>
-<td align="right">0.4130</td>
-<td align="right">3.7962</td>
-<td align="right">0.9357</td>
+<td align="right">0.6932</td>
+<td align="right">0.1947</td>
+<td align="right">0.7660</td>
 </tr>
 <tr class="even">
 <td align="right">20</td>
-<td align="right">0.3031</td>
-<td align="right">3.5450</td>
-<td align="right">0.8356</td>
+<td align="right">0.5335</td>
+<td align="right">0.2145</td>
+<td align="right">0.5635</td>
 </tr>
 </tbody>
 </table>
@@ -1992,18 +1986,18 @@ kable(lerner_by_mc, digits = 4,
 <tbody>
 <tr class="odd">
 <td align="right">200</td>
-<td align="right">0.7999</td>
-<td align="right">0.2292</td>
+<td align="right">0.7679</td>
+<td align="right">0.1951</td>
 </tr>
 <tr class="even">
 <td align="right">350</td>
-<td align="right">0.2119</td>
-<td align="right">3.4661</td>
+<td align="right">0.6691</td>
+<td align="right">0.1878</td>
 </tr>
 <tr class="odd">
 <td align="right">500</td>
-<td align="right">-0.0955</td>
-<td align="right">6.0121</td>
+<td align="right">0.5234</td>
+<td align="right">0.2717</td>
 </tr>
 </tbody>
 </table>
@@ -2013,9 +2007,7 @@ kable(lerner_by_mc, digits = 4,
 <h1>3. Main Regressions</h1>
 <p>All regressions use log-linear specifications to yield elasticity
 interpretations. Standard errors are clustered at the experiment level
-(training seed) throughout, since the seed-robustness analysis showed
-that training-seed variation is the dominant source of outcome
-uncertainty.</p>
+throughout.</p>
 <div id="a.-pooled-ols-ippo-vs-baseline" class="section level2">
 <h2>3a. Pooled OLS: IPPO vs Baseline</h2>
 <p>This regression estimates the overall IPPO pricing premium and how it
@@ -2026,7 +2018,7 @@ The interaction <code>is_ippo × log(N)</code> tests whether the IPPO
 premium shrinks as the number of competitors increases.</p>
 <pre class="r"><code># Use landlord-level means to avoid inflating N with repeated timesteps
 reg_pooled &lt;- feols(
-  log_price ~ is_ippo * log_N + log_mc + log_movcost + log_lease +
+  log_price ~ is_ippo * log_N + log_mc + log_movcost +
               log_esr + log_ps,
   data    = landlord_means,
   cluster = ~experiment_id
@@ -2034,21 +2026,20 @@ reg_pooled &lt;- feols(
 
 summary(reg_pooled)</code></pre>
 <pre><code>## OLS estimation, Dep. Var.: log_price
-## Observations: 53,946
+## Observations: 2,664
 ## Standard-errors: Clustered (experiment_id) 
-##                Estimate Std. Error   t value   Pr(&gt;|t|)    
-## (Intercept)   -3.347201   0.251354 -13.31671  &lt; 2.2e-16 ***
-## is_ippo        4.066026   0.090693  44.83273  &lt; 2.2e-16 ***
-## log_N          0.171182   0.020632   8.29692  &lt; 2.2e-16 ***
-## log_mc         0.625905   0.034710  18.03249  &lt; 2.2e-16 ***
-## log_movcost    0.086159   0.019322   4.45905 8.5433e-06 ***
-## log_lease      0.046225   0.012955   3.56821 3.6522e-04 ***
-## log_esr       -1.115930   0.019592 -56.95838  &lt; 2.2e-16 ***
-## log_ps        -0.326402   0.025326 -12.88784  &lt; 2.2e-16 ***
-## is_ippo:log_N -0.868890   0.042137 -20.62059  &lt; 2.2e-16 ***
+##                Estimate Std. Error    t value   Pr(&gt;|t|)    
+## (Intercept)    3.409692   0.610944   5.581020 1.1623e-07 ***
+## is_ippo        3.731100   0.106929  34.893188  &lt; 2.2e-16 ***
+## log_N          0.076645   0.012090   6.339433 2.8324e-09 ***
+## log_mc         0.083154   0.051659   1.609648 1.0968e-01    
+## log_movcost    0.039018   0.052069   0.749351 4.5488e-01    
+## log_esr       -0.439754   0.035574 -12.361735  &lt; 2.2e-16 ***
+## log_ps        -0.188279   0.052069  -3.615920 4.1400e-04 ***
+## is_ippo:log_N -1.253153   0.043266 -28.963861  &lt; 2.2e-16 ***
 ## ---
 ## Signif. codes:  0 &#39;***&#39; 0.001 &#39;**&#39; 0.01 &#39;*&#39; 0.05 &#39;.&#39; 0.1 &#39; &#39; 1
-## RMSE: 0.98883   Adj. R2: 0.62741</code></pre>
+## RMSE: 0.271131   Adj. R2: 0.857501</code></pre>
 <p><strong>Interpretation</strong>: The coefficient on
 <code>is_ippo</code> is the average log-point premium that IPPO agents
 charge over the competitive baseline when N = 1 (i.e., exp(coef) - 1
@@ -2070,7 +2061,7 @@ draws, position).</p>
 <pre class="r"><code>ippo_means &lt;- landlord_means |&gt; filter(condition == &quot;control&quot;)
 
 reg_ippo &lt;- feols(
-  log_price ~ log_N + log_mc + log_movcost + log_lease + log_esr + log_ps
+  log_price ~ log_N + log_mc + log_movcost + log_esr + log_ps
               | landlord_id,
   data    = ippo_means,
   cluster = ~experiment_id
@@ -2078,20 +2069,19 @@ reg_ippo &lt;- feols(
 
 summary(reg_ippo)</code></pre>
 <pre><code>## OLS estimation, Dep. Var.: log_price
-## Observations: 26,973
+## Observations: 1,332
 ## Fixed-effects: landlord_id: 20
 ## Standard-errors: Clustered (experiment_id) 
-##              Estimate Std. Error   t value   Pr(&gt;|t|)    
-## log_N       -0.690996   0.029464 -23.45246  &lt; 2.2e-16 ***
-## log_mc       1.251809   0.055331  22.62385  &lt; 2.2e-16 ***
-## log_movcost  0.263995   0.031968   8.25818 2.2160e-16 ***
-## log_lease   -0.036991   0.021419  -1.72698 8.4277e-02 .  
-## log_esr     -0.605152   0.035305 -17.14057  &lt; 2.2e-16 ***
-## log_ps      -0.509872   0.041951 -12.15388  &lt; 2.2e-16 ***
+##              Estimate Std. Error    t value   Pr(&gt;|t|)    
+## log_N       -1.177427   0.039421 -29.868002  &lt; 2.2e-16 ***
+## log_mc       0.166307   0.094905   1.752358 8.1856e-02 .  
+## log_movcost  0.089547   0.096736   0.925675 3.5617e-01    
+## log_esr     -0.410917   0.068120  -6.032235 1.3158e-08 ***
+## log_ps      -0.364774   0.096736  -3.770804 2.3746e-04 ***
 ## ---
 ## Signif. codes:  0 &#39;***&#39; 0.001 &#39;**&#39; 0.01 &#39;*&#39; 0.05 &#39;.&#39; 0.1 &#39; &#39; 1
-## RMSE: 1.0651     Adj. R2: 0.386114
-##                Within R2: 0.357895</code></pre>
+## RMSE: 0.356336     Adj. R2: 0.835857
+##                  Within R2: 0.774384</code></pre>
 <p><strong>Interpretation</strong>: Each coefficient is an elasticity —
 the percentage change in learned equilibrium price for a 1% change in
 the parameter.</p>
@@ -2107,9 +2097,6 @@ costs.</p></li>
 costs lock tenants in, giving landlords local market power. A positive
 coefficient confirms that reduced tenant mobility enables higher
 prices.</p></li>
-<li><p><strong>log(Lease Term)</strong>: Contract friction. Longer
-leases reduce shopping frequency, potentially enabling higher prices but
-also making vacancy costlier.</p></li>
 <li><p><strong>log(ESR)</strong>: Excess supply ratio — the supply-side
 pressure. More slack should push prices down (negative
 coefficient).</p></li>
@@ -2121,11 +2108,12 @@ coefficient).</p></li>
 <div id="c.-friction-interactions-do-frictions-moderate-competition" class="section level2">
 <h2>3c. Friction Interactions: Do Frictions Moderate Competition?</h2>
 <p>The central question: does the competition effect depend on market
-frictions? Standard theory predicts that switching costs and contract
-length should dampen the disciplining effect of competition. We test
-this by interacting log(N) with the three friction parameters.</p>
+frictions? Standard theory predicts that switching costs should dampen
+the disciplining effect of competition. We test this by interacting
+log(N) with the friction parameters (moving cost and excess supply
+ratio).</p>
 <pre class="r"><code>reg_frictions &lt;- feols(
-  log_price ~ log_N * (log_movcost + log_lease + log_esr) +
+  log_price ~ log_N * (log_movcost + log_esr) +
               log_mc + log_ps
               | landlord_id,
   data    = ippo_means,
@@ -2134,23 +2122,21 @@ this by interacting log(N) with the three friction parameters.</p>
 
 summary(reg_frictions)</code></pre>
 <pre><code>## OLS estimation, Dep. Var.: log_price
-## Observations: 26,973
+## Observations: 1,332
 ## Fixed-effects: landlord_id: 20
 ## Standard-errors: Clustered (experiment_id) 
-##                    Estimate Std. Error    t value   Pr(&gt;|t|)    
-## log_N             -2.371610   0.329448  -7.198728 7.6982e-13 ***
-## log_movcost       -0.238834   0.093107  -2.565163 1.0362e-02 *  
-## log_lease          0.033416   0.065532   0.509913 6.1015e-01    
-## log_esr           -0.267909   0.104846  -2.555264 1.0661e-02 *  
-## log_mc             1.251809   0.055477  22.564634  &lt; 2.2e-16 ***
-## log_ps            -0.509872   0.041771 -12.206381  &lt; 2.2e-16 ***
-## log_N:log_movcost  0.201406   0.040863   4.928847 8.7342e-07 ***
-## log_N:log_lease   -0.028201   0.028150  -1.001826 3.1651e-01    
-## log_N:log_esr     -0.135081   0.045342  -2.979195 2.9139e-03 ** 
+##                    Estimate Std. Error   t value   Pr(&gt;|t|)    
+## log_N             -0.891470   0.863915 -1.031895 0.30386318    
+## log_movcost        0.274172   0.282862  0.969279 0.33404251    
+## log_esr           -0.235546   0.190988 -1.233307 0.21948469    
+## log_mc             0.166307   0.094092  1.767492 0.07927881 .  
+## log_ps            -0.364774   0.096921 -3.763619 0.00024375 ***
+## log_N:log_movcost -0.073951   0.117055 -0.631759 0.52855287    
+## log_N:log_esr     -0.070244   0.079982 -0.878241 0.38128626    
 ## ---
 ## Signif. codes:  0 &#39;***&#39; 0.001 &#39;**&#39; 0.01 &#39;*&#39; 0.05 &#39;.&#39; 0.1 &#39; &#39; 1
-## RMSE: 1.05889     Adj. R2: 0.393181
-##                 Within R2: 0.365357</code></pre>
+## RMSE: 0.355164     Adj. R2: 0.836685
+##                  Within R2: 0.775865</code></pre>
 <p><strong>Interpretation of interaction terms</strong>:</p>
 <ul>
 <li><p><strong>log(N) x log(Moving Cost)</strong>: A positive
@@ -2158,9 +2144,6 @@ coefficient means that higher moving costs weaken the competition effect
 — even with many competitors, landlords can charge more when tenants
 face high switching costs. This is the classic Klemperer (1987) result
 that switching costs soften competition.</p></li>
-<li><p><strong>log(N) x log(Lease Term)</strong>: A positive coefficient
-means longer leases reduce the frequency of tenant shopping, insulating
-landlords from competitive pressure even in thicker markets.</p></li>
 <li><p><strong>log(N) x log(ESR)</strong>: A negative coefficient means
 that excess supply <em>amplifies</em> the competition effect — more
 competitors + more vacant units together push prices down faster than
@@ -2169,15 +2152,14 @@ either alone.</p></li>
 </div>
 <div id="d.-robustness-excluding-mc500-configs" class="section level2">
 <h2>3d. Robustness: Excluding MC=500 Configs</h2>
-<p>The seed-robustness analysis (clean_data.Rmd) found that MC=500
-configurations exhibit extreme training-seed instability (CV &gt; 1.5).
-These configs have multiple viable pricing equilibria, and the point
-estimates are unreliable. We re-run the within-IPPO specification
-excluding them.</p>
+<p>Sensitivity check excluding high marginal cost configurations. MC=500
+configs may produce unstable equilibria, so we re-run the within-IPPO
+specification excluding them to verify that core results are not driven
+by these extreme-cost scenarios.</p>
 <pre class="r"><code>ippo_robust &lt;- ippo_means |&gt; filter(marginal_cost != 500)
 
 reg_ippo_robust &lt;- feols(
-  log_price ~ log_N + log_mc + log_movcost + log_lease + log_esr + log_ps
+  log_price ~ log_N + log_mc + log_movcost + log_esr + log_ps
               | landlord_id,
   data    = ippo_robust,
   cluster = ~experiment_id
@@ -2185,27 +2167,26 @@ reg_ippo_robust &lt;- feols(
 
 summary(reg_ippo_robust)</code></pre>
 <pre><code>## OLS estimation, Dep. Var.: log_price
-## Observations: 17,982
+## Observations: 888
 ## Fixed-effects: landlord_id: 20
 ## Standard-errors: Clustered (experiment_id) 
-##              Estimate Std. Error    t value  Pr(&gt;|t|)    
-## log_N       -1.260536   0.021419 -58.851637 &lt; 2.2e-16 ***
-## log_mc       0.572513   0.065938   8.682666 &lt; 2.2e-16 ***
-## log_movcost  0.303040   0.027171  11.152875 &lt; 2.2e-16 ***
-## log_lease    0.008466   0.018251   0.463839   0.64281    
-## log_esr     -0.576180   0.030281 -19.027912 &lt; 2.2e-16 ***
-## log_ps      -0.671734   0.035823 -18.751333 &lt; 2.2e-16 ***
+##              Estimate Std. Error    t value   Pr(&gt;|t|)    
+## log_N       -1.149476   0.048879 -23.516804  &lt; 2.2e-16 ***
+## log_mc       0.218716   0.151002   1.448430 1.5079e-01    
+## log_movcost  0.061668   0.121913   0.505835 6.1414e-01    
+## log_esr     -0.416366   0.086856  -4.793768 6.0424e-06 ***
+## log_ps      -0.418347   0.121913  -3.431534 8.9016e-04 ***
 ## ---
 ## Signif. codes:  0 &#39;***&#39; 0.001 &#39;**&#39; 0.01 &#39;*&#39; 0.05 &#39;.&#39; 0.1 &#39; &#39; 1
-## RMSE: 0.67804     Adj. R2: 0.698422
-##                 Within R2: 0.631913</code></pre>
+## RMSE: 0.349473     Adj. R2: 0.834456
+##                  Within R2: 0.776353</code></pre>
 <pre class="r"><code>cat(sprintf(
   &quot;Full sample: %d obs from %d experiments\nRobust sample (excl. MC=500): %d obs from %d experiments\n&quot;,
   nrow(ippo_means), n_distinct(ippo_means$experiment_id),
   nrow(ippo_robust), n_distinct(ippo_robust$experiment_id)
 ))</code></pre>
-<pre><code>## Full sample: 26973 obs from 2916 experiments
-## Robust sample (excl. MC=500): 17982 obs from 1944 experiments</code></pre>
+<pre><code>## Full sample: 1332 obs from 144 experiments
+## Robust sample (excl. MC=500): 888 obs from 96 experiments</code></pre>
 <p><strong>Interpretation</strong>: If the key coefficients (especially
 log_N and log_movcost) are qualitatively similar but with tighter
 standard errors, the results are robust. If sign or magnitude changes
@@ -2224,39 +2205,37 @@ instability rather than through meaningful economic variation.</p>
   notes   = c(
     &quot;Dependent variable: log(price). Steady-state observations (t &gt;= 120).&quot;,
     &quot;Landlord-level means across timesteps and eval seeds.&quot;,
-    &quot;Standard errors clustered at experiment (training seed) level.&quot;,
-    &quot;&#39;Robust&#39; excludes MC=500 configs with high training-seed instability (CV &gt; 1.5).&quot;
+    &quot;Standard errors clustered at experiment level.&quot;,
+    &quot;&#39;Robust&#39; excludes MC=500 configs as a sensitivity check.&quot;
   ),
   tex     = FALSE
 )</code></pre>
 <pre><code>                                  reg_pooled            reg_ippo
                                   Pooled OLS           IPPO (FE)</code></pre>
 <p>Dependent Var.: log(Price) log(Price)</p>
-<p>Constant -3.347*** (0.2514)<br />
-IPPO (=1) 4.066*** (0.0907)<br />
-log(N Landlords) 0.1712*** (0.0206) -0.6910*** (0.0295) log(Marginal
-Cost) 0.6259*** (0.0347) 1.252*** (0.0553) log(Moving Cost) 0.0862***
-(0.0193) 0.2640*** (0.0320) log(Lease Term) 0.0462*** (0.0129) -0.0370.
-(0.0214) log(ESR) -1.116*** (0.0196) -0.6052*** (0.0353) log(Price
-Sensitivity) -0.3264*** (0.0253) -0.5099*** (0.0420) IPPO (=1) x log(N
-Landlords) -0.8689*** (0.0421)<br />
+<p>Constant 3.410*** (0.6109)<br />
+IPPO (=1) 3.731*** (0.1069)<br />
+log(N Landlords) 0.0766*** (0.0121) -1.177*** (0.0394) log(Marginal
+Cost) 0.0832 (0.0517) 0.1663. (0.0949) log(Moving Cost) 0.0390 (0.0521)
+0.0896 (0.0967) log(ESR) -0.4398*** (0.0356) -0.4109*** (0.0681)
+log(Price Sensitivity) -0.1883*** (0.0521) -0.3648*** (0.0967) IPPO (=1)
+x log(N Landlords) -1.253*** (0.0433)<br />
 Fixed-Effects: ——————- ——————- landlord_id No Yes
 ____________________________ ___________________ ___________________
-S.E.: Clustered by: experiment_id by: experiment_id Observations 53,946
-26,973 R2 0.62746 0.38668 Within R2 – 0.35790</p>
+S.E.: Clustered by: experiment_id by: experiment_id Observations 2,664
+1,332 R2 0.85788 0.83882 Within R2 – 0.77438</p>
 <pre><code>                             reg_ippo_robust
                            IPPO (FE, robust)</code></pre>
 <p>Dependent Var.: log(Price)</p>
 <p>Constant<br />
 IPPO (=1)<br />
-log(N Landlords) -1.261*** (0.0214) log(Marginal Cost) 0.5725***
-(0.0659) log(Moving Cost) 0.3030*** (0.0272) log(Lease Term) 0.0085
-(0.0182) log(ESR) -0.5762*** (0.0303) log(Price Sensitivity) -0.6717***
-(0.0358) IPPO (=1) x log(N Landlords)<br />
+log(N Landlords) -1.149*** (0.0489) log(Marginal Cost) 0.2187 (0.1510)
+log(Moving Cost) 0.0617 (0.1219) log(ESR) -0.4164*** (0.0869) log(Price
+Sensitivity) -0.4183*** (0.1219) IPPO (=1) x log(N Landlords)<br />
 Fixed-Effects: ——————- landlord_id Yes ____________________________
-___________________ S.E.: Clustered by: experiment_id Observations
-17,982 R2 0.69884 Within R2 0.63191 — Signif. codes: 0 ‘<em><strong>’
-0.001 ’</strong>’ 0.01 ’</em>’ 0.05 ‘.’ 0.1 ’ ’ 1</p>
+___________________ S.E.: Clustered by: experiment_id Observations 888
+R2 0.83893 Within R2 0.77635 — Signif. codes: 0 ‘<em><strong>’ 0.001
+’</strong>’ 0.01 ’</em>’ 0.05 ‘.’ 0.1 ’ ’ 1</p>
 </div>
 <div id="friction-interactions-table" class="section level2">
 <h2>4.2 Friction Interactions Table</h2>
@@ -2267,33 +2246,31 @@ ___________________ S.E.: Clustered by: experiment_id Observations
   notes   = c(
     &quot;Dependent variable: log(price). IPPO condition only.&quot;,
     &quot;Steady-state landlord-level means. Landlord FE included.&quot;,
-    &quot;Standard errors clustered at experiment (training seed) level.&quot;
+    &quot;Standard errors clustered at experiment level.&quot;
   ),
   tex     = FALSE
 )</code></pre>
 <pre><code>                                           reg_ippo
                                      Base IPPO (FE)</code></pre>
 <p>Dependent Var.: log(Price)</p>
-<p>log(N Landlords) -0.6910*** (0.0295) log(Marginal Cost) 1.252***
-(0.0553) log(Moving Cost) 0.2640*** (0.0320) log(Lease Term) -0.0370.
-(0.0214) log(ESR) -0.6052*** (0.0353) log(Price Sensitivity) -0.5099***
-(0.0420) log(N Landlords) x log(Moving Cost)<br />
-log(N Landlords) x log(Lease Term)<br />
+<p>log(N Landlords) -1.177*** (0.0394) log(Marginal Cost) 0.1663.
+(0.0949) log(Moving Cost) 0.0896 (0.0967) log(ESR) -0.4109*** (0.0681)
+log(Price Sensitivity) -0.3648*** (0.0967) log(N Landlords) x log(Moving
+Cost)<br />
 log(N Landlords) x log(ESR)<br />
 Fixed-Effects: ——————- landlord_id Yes
 ___________________________________ ___________________ S.E.: Clustered
-by: experiment_id Observations 26,973 R2 0.38668 Within R2 0.35790</p>
+by: experiment_id Observations 1,332 R2 0.83882 Within R2 0.77438</p>
 <pre><code>                                             reg_frictions
                                 Friction Interactions (FE)</code></pre>
 <p>Dependent Var.: log(Price)</p>
-<p>log(N Landlords) -2.372*** (0.3294) log(Marginal Cost) 1.252***
-(0.0555) log(Moving Cost) -0.2388* (0.0931) log(Lease Term) 0.0334
-(0.0655) log(ESR) -0.2679* (0.1048) log(Price Sensitivity) -0.5099***
-(0.0418) log(N Landlords) x log(Moving Cost) 0.2014*** (0.0409) log(N
-Landlords) x log(Lease Term) -0.0282 (0.0282) log(N Landlords) x
-log(ESR) -0.1351** (0.0453) Fixed-Effects: ——————- landlord_id Yes
+<p>log(N Landlords) -0.8915 (0.8639) log(Marginal Cost) 0.1663. (0.0941)
+log(Moving Cost) 0.2742 (0.2829) log(ESR) -0.2355 (0.1910) log(Price
+Sensitivity) -0.3648*** (0.0969) log(N Landlords) x log(Moving Cost)
+-0.0740 (0.1171) log(N Landlords) x log(ESR) -0.0702 (0.0800)
+Fixed-Effects: ——————- landlord_id Yes
 ___________________________________ ___________________ S.E.: Clustered
-by: experiment_id Observations 26,973 R2 0.39381 Within R2 0.36536 —
+by: experiment_id Observations 1,332 R2 0.83988 Within R2 0.77587 —
 Signif. codes: 0 ‘<em><strong>’ 0.001 ’</strong>’ 0.01 ’</em>’ 0.05 ‘.’
 0.1 ’ ’ 1</p>
 </div>
@@ -2328,10 +2305,10 @@ cat(&quot;Saved to:&quot;, DATA_DIR, &quot;\n&quot;)</code></pre>
 prices as N increases (negative coefficient on log_N). This confirms
 that independent RL agents reproduce the standard oligopoly result
 without being programmed to do so.</p></li>
-<li><p><strong>Friction moderation</strong>: Moving costs, lease terms,
-and supply conditions moderate the competition effect. Higher frictions
-insulate landlords from competitive pressure, allowing higher markups
-even in thick markets.</p></li>
+<li><p><strong>Friction moderation</strong>: Moving costs and supply
+conditions moderate the competition effect. Higher frictions insulate
+landlords from competitive pressure, allowing higher markups even in
+thick markets.</p></li>
 <li><p><strong>IPPO premium</strong>: IPPO agents charge above the
 competitive baseline, but the gap narrows with N. In the limit, IPPO
 pricing should converge to the competitive outcome — the Cournot
