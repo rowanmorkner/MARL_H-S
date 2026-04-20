@@ -8,19 +8,16 @@ concrete agents: RandomAgent (baseline) and OccupancyRuleAgent (heuristic).
 from abc import ABC, abstractmethod
 from typing import Optional
 
-import numpy as np
-from numpy.random import Generator
 
-
-# Action space: 5 discrete price adjustments
-# REVIEW(zen): dict[int, float] with sequential 0-4 keys — use a tuple for O(1) indexing
-# and immutability: ACTION_PRICE_MULTIPLIERS = (0.95, 0.99, 1.00, 1.01, 1.05)
+# Action space: 5 discrete price adjustments.
+# Spreads are tuned so every non-HOLD action produces a reward delta above the
+# stochastic noise floor of ~0.12σ; the previous ±1% bucket was noise-limited.
 ACTION_PRICE_MULTIPLIERS: dict[int, float] = {
-    0: 0.95,   # Panic Cut: -5%
-    1: 0.99,   # Small Cut: -1%
-    2: 1.00,   # Hold: 0%
-    3: 1.01,   # Small Hike: +1%
-    4: 1.05,   # Aggressive Hike: +5%
+    0: 0.90,   # Panic Cut:       -10%
+    1: 0.97,   # Small Cut:        -3%
+    2: 1.00,   # Hold:              0%
+    3: 1.03,   # Small Hike:       +3%
+    4: 1.10,   # Aggressive Hike: +10%
 }
 
 NUM_ACTIONS: int = 5
@@ -73,8 +70,7 @@ class BaseAgent(ABC):
             raise ValueError(f"Invalid action: {action}. Must be 0-4.")
 
         multiplier = ACTION_PRICE_MULTIPLIERS[action]
-        new_price = self._price * multiplier
-        self._price = float(np.clip(new_price, self._price_floor, self._price_ceiling))  # REVIEW(perf): np.clip on a scalar — use max(min(...)) for ~10x faster.
+        self._price = float(self._price * multiplier)
         return self._price
 
     # REVIEW(zen): "Errors should never pass silently." reset() with no args is a silent no-op.
@@ -91,25 +87,6 @@ class BaseAgent(ABC):
 # ---------------------------------------------------------------------------
 # Concrete agents
 # ---------------------------------------------------------------------------
-
-
-class RandomAgent(BaseAgent):
-    """Uniformly samples from the 5 discrete actions each step (baseline)."""
-
-    __slots__ = ("_rng",)
-
-    def __init__(
-        self,
-        landlord_id: int,
-        initial_price: float,
-        seed: Optional[int] = None,
-        **kwargs: float,
-    ):
-        super().__init__(landlord_id, initial_price, **kwargs)
-        self._rng: Generator = np.random.default_rng(seed)
-
-    def act(self, occupancy: float, revenue: float, market_vacancy: float) -> int:
-        return int(self._rng.integers(0, NUM_ACTIONS))
 
 
 class OccupancyRuleAgent(BaseAgent):

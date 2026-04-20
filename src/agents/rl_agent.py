@@ -33,6 +33,7 @@ class RLAgent(BaseAgent):
   __slots__ = (
     "_model", "_num_tenants", "_num_landlords",
     "_last_expiry_risk", "_last_market_mean_price", "_deterministic",
+    "_price_norm_log",
   )
 
   def __init__(
@@ -42,7 +43,7 @@ class RLAgent(BaseAgent):
     model_path: str,
     num_tenants: int,
     num_landlords: int,
-    price_ceiling: float = 5000.0,
+    price_norm: float = 1000.0,
     deterministic: bool = True,
   ):
     """
@@ -54,11 +55,13 @@ class RLAgent(BaseAgent):
       model_path: Path to saved SB3 model (.zip file).
       num_tenants: Total tenants in the market (for normalization).
       num_landlords: Total landlords (for fair-share computation).
-      price_ceiling: Max price bound (must match training env).
+      price_norm: Reference price for log-price obs normalization
+                  (must match training env's config.price_norm).
       deterministic: If True, pick argmax action; if False, sample
                      from the policy distribution (keeps exploration).
     """
-    super().__init__(landlord_id, initial_price, price_ceiling=price_ceiling)
+    super().__init__(landlord_id, initial_price)
+    self._price_norm_log: float = float(np.log(max(price_norm, 2.0)))
     self._model = PPO.load(model_path, device="cpu")
     self._num_tenants = num_tenants
     self._num_landlords = num_landlords
@@ -110,15 +113,16 @@ class RLAgent(BaseAgent):
     """
     fair_share = 1.0 / self._num_landlords  # REVIEW(perf): Constant — cache in __init__. Also no guard for num_landlords=0.
 
-    log_ceil = np.log(self._price_ceiling)
+    log_norm = self._price_norm_log
     obs = np.array([
-      occupancy / fair_share,                                          # my_occupancy relative to fair share
-      np.log(max(self._price, 1.0)) / log_ceil,                       # my_avg_rent_norm (log-price)
-      self._last_expiry_risk,                                          # my_expiry_risk
-      np.log(max(self._last_market_mean_price, 1.0)) / log_ceil,      # market_mean_price_norm (log-price)
-      market_vacancy,                                                  # market_vacancy
+      occupancy / fair_share,
+      np.log(max(self._price, 1.0)) / log_norm,
+      self._last_expiry_risk,
+      np.log(max(self._last_market_mean_price, 1.0)) / log_norm,
+      market_vacancy,
     ], dtype=np.float32)
-    obs = np.clip(obs, 0.0, 1.0)
+    # Mirror the training env's per-dim clip bounds (see HousingEnvCore._OBS_HIGH).
+    obs = np.clip(obs, [0, 0, 0, 0, 0], [1, 5, 1, 5, 1]).astype(np.float32)
 
     action, _ = self._model.predict(obs, deterministic=self._deterministic)
     return int(action)

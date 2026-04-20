@@ -406,22 +406,22 @@ def plot_experiment_price_trajectories(plots_dir, db_path,
 
     fig, ax = plt.subplots(figsize=(12, 6))
 
-    for cond, cmap_name, label_prefix in [
-        ("control", "Blues", "Control"),
-        ("treatment", "YlOrRd", "Treatment"),
+    for mode, cmap_name, label_prefix in [
+        ("shared", "Blues", "Shared IPPO"),
+        ("independent", "Greens", "Independent IPPO"),
+        ("rule_based", "Greys", "Rule-Based"),
     ]:
         rows = conn.execute(
             "SELECT timestep, landlord_id, AVG(price) AS mean_price "
             "FROM experiment_panel "
-            "WHERE experiment_id = ? AND condition = ? "
+            "WHERE experiment_id = ? AND policy_mode = ? "
             "GROUP BY timestep, landlord_id "
             "ORDER BY landlord_id, timestep",
-            [experiment_id, cond],
+            [experiment_id, mode],
         ).fetchall()
         if not rows:
             continue
 
-        # Group by landlord_id
         landlords: dict[int, tuple[list, list]] = {}
         for t, ll_id, price in rows:
             if ll_id not in landlords:
@@ -440,7 +440,7 @@ def plot_experiment_price_trajectories(plots_dir, db_path,
                label=f"Marginal cost (${marginal_cost:.0f})")
     ax.set_xlabel("Timestep")
     ax.set_ylabel("Price ($)")
-    ax.set_title(f"Price Trajectories: Control vs Treatment (N={N})")
+    ax.set_title(f"Price Trajectories by Policy Mode (N={N})")
     ax.legend(fontsize=6, ncol=4, loc="upper right")
     ax.grid(True, alpha=0.3)
     fig.tight_layout()
@@ -459,7 +459,21 @@ _SWEEP_LINE_COLORS = [
     "#E69F00", "#56B4E9", "#009E73", "#CC79A7",
     "#D55E00", "#0072B2", "#F0E442", "#999999",
 ]
-_COND_COLORS = {"control": "#56B4E9", "treatment": "#E69F00"}
+_POLICY_COLORS = {
+    "shared": "#56B4E9",       # blue
+    "independent": "#009E73",  # green
+    "rule_based": "#999999",   # grey
+}
+_POLICY_LABELS = {
+    "shared": "Shared IPPO",
+    "independent": "Independent IPPO",
+    "rule_based": "Rule-Based",
+}
+_POLICY_LINESTYLES = {
+    "shared": "-",
+    "independent": "-",
+    "rule_based": "--",
+}
 
 
 def plot_sweep_results(
@@ -470,20 +484,9 @@ def plot_sweep_results(
 ) -> list:
     """Generate faceted plots from sweep evaluation data.
 
-    Automatically creates faceted price-trajectory and summary plots based
-    on the swept parameter dimensions. Faceting strategy adapts to how many
-    keys were swept:
-
-    For control-only runs (single condition):
-      - 1 key  → single panel, colored lines per value
-      - 2 keys → facet rows (key1) + colored lines (key2)
-      - 3 keys → facet rows (key1) × cols (key2) + colored lines (key3)
-      - 4+ keys → same as 3, separate figures for key4+
-
-    For paired runs (control + treatment conditions):
-      - 1 key  → facet cols (key1), control/treatment overlay
-      - 2 keys → facet rows (key1) × cols (key2), control/treatment overlay
-      - 3+ keys → facet grid + separate figures for key3+
+    policy_mode (shared/independent/rule_based) is always the overlay
+    dimension when multiple modes are present. Swept parameters go to
+    row/column facets and color.
 
     Args:
         db_path: Path to the sweep's DuckDB file.
@@ -517,7 +520,7 @@ def plot_sweep_results(
     placeholders = ", ".join(["?"] * len(experiment_ids))
     ts_df = conn.execute(
         f"""
-        SELECT experiment_id, condition, timestep,
+        SELECT experiment_id, policy_mode, timestep,
                AVG(price) as mean_price,
                STDDEV(price) as std_price,
                AVG(vacancy_rate) as mean_vacancy,
@@ -525,8 +528,8 @@ def plot_sweep_results(
                AVG(occupancy) as mean_occ
         FROM experiment_panel
         WHERE experiment_id IN ({placeholders})
-        GROUP BY experiment_id, condition, timestep
-        ORDER BY experiment_id, condition, timestep
+        GROUP BY experiment_id, policy_mode, timestep
+        ORDER BY experiment_id, policy_mode, timestep
         """,
         experiment_ids,
     ).fetchdf()
@@ -535,22 +538,25 @@ def plot_sweep_results(
     if ts_df.empty:
         return []
 
-    # Join swept parameter values from run_configs
+    # Join swept parameter values from run_configs. Skip keys already present
+    # in ts_df (e.g. policy_mode is both a swept key and a SQL-result column),
+    # otherwise pandas renames them to *_x / *_y and the column lookup breaks.
     available_keys = [k for k in swept_keys if k in valid_configs[0]]
-    config_df = pd.DataFrame(valid_configs)[["experiment_id"] + available_keys]
+    merge_keys = [k for k in available_keys if k not in ts_df.columns]
+    config_df = pd.DataFrame(valid_configs)[["experiment_id"] + merge_keys]
     config_df = config_df.drop_duplicates()
     ts_df = ts_df.merge(config_df, on="experiment_id", how="left")
 
-    conditions = sorted(ts_df["condition"].unique())
-    has_treatment = "treatment" in conditions
+    policy_modes = sorted(ts_df["policy_mode"].unique())
+    has_multiple_modes = len(policy_modes) > 1
 
     # --- Assign swept keys to faceting roles ---
-    # Control-only: use one key as colored lines (more informative per panel)
-    # Treatment: condition overlay takes the color role; all keys go to facets/figures
-    if has_treatment:
+    # Multiple modes: policy_mode takes the overlay role; keys go to facets/figures
+    # Single mode: use one swept key as colored lines (more informative per panel)
+    if has_multiple_modes:
         row_key = available_keys[0] if len(available_keys) >= 1 else None
         col_key = available_keys[1] if len(available_keys) >= 2 else None
-        color_key = None  # condition overlay handles this
+        color_key = None
         figure_keys = available_keys[2:]
     else:
         if len(available_keys) == 1:
@@ -617,59 +623,60 @@ def plot_sweep_results(
                     panel = panel[panel[col_key] == cv]
 
                 if color_key and len(color_vals) > 1:
-                    # Lines colored by the color dimension
+                    # Lines colored by the swept key; linestyle by policy_mode.
                     for cidx, cval in enumerate(color_vals):
                         color = _SWEEP_LINE_COLORS[cidx % len(_SWEEP_LINE_COLORS)]
                         sub = panel[panel[color_key] == cval]
 
-                        for cond in conditions:
-                            cond_sub = sub[sub["condition"] == cond].sort_values(
+                        for mode in policy_modes:
+                            mode_sub = sub[sub["policy_mode"] == mode].sort_values(
                                 "timestep"
                             )
-                            if cond_sub.empty:
+                            if mode_sub.empty:
                                 continue
-                            ls = "-" if cond == "control" else "--"
-                            lw = 1.8 if cond == "control" else 1.4
+                            ls = _POLICY_LINESTYLES.get(mode, "-")
+                            lw = 1.4 if mode == "rule_based" else 1.8
                             label = (
                                 f"{color_key}={cval}"
-                                if cond == conditions[0]
+                                if mode == policy_modes[0]
                                 else None
                             )
                             ax.plot(
-                                cond_sub["timestep"],
-                                cond_sub["mean_price"],
+                                mode_sub["timestep"],
+                                mode_sub["mean_price"],
                                 color=color, linestyle=ls, linewidth=lw,
                                 label=label, alpha=0.9,
                             )
-                            # Std band for control-only (too busy otherwise)
-                            if not has_treatment:
-                                std = cond_sub["std_price"].fillna(0)
+                            # Std band only when a single mode is plotted (else too busy)
+                            if not has_multiple_modes:
+                                std = mode_sub["std_price"].fillna(0)
                                 ax.fill_between(
-                                    cond_sub["timestep"],
-                                    cond_sub["mean_price"] - std,
-                                    cond_sub["mean_price"] + std,
+                                    mode_sub["timestep"],
+                                    mode_sub["mean_price"] - std,
+                                    mode_sub["mean_price"] + std,
                                     alpha=0.08, color=color,
                                 )
                 else:
-                    # No color dimension — one line per condition
-                    for cond in conditions:
-                        cond_sub = panel[panel["condition"] == cond].sort_values(
+                    # No color dimension — one line per policy_mode.
+                    for mode in policy_modes:
+                        mode_sub = panel[panel["policy_mode"] == mode].sort_values(
                             "timestep"
                         )
-                        if cond_sub.empty:
+                        if mode_sub.empty:
                             continue
-                        color = _COND_COLORS.get(cond, "#333333")
+                        color = _POLICY_COLORS.get(mode, "#333333")
                         ax.plot(
-                            cond_sub["timestep"],
-                            cond_sub["mean_price"],
+                            mode_sub["timestep"],
+                            mode_sub["mean_price"],
                             color=color, linewidth=2,
-                            label=cond.capitalize(),
+                            linestyle=_POLICY_LINESTYLES.get(mode, "-"),
+                            label=_POLICY_LABELS.get(mode, mode),
                         )
-                        std = cond_sub["std_price"].fillna(0)
+                        std = mode_sub["std_price"].fillna(0)
                         ax.fill_between(
-                            cond_sub["timestep"],
-                            cond_sub["mean_price"] - std,
-                            cond_sub["mean_price"] + std,
+                            mode_sub["timestep"],
+                            mode_sub["mean_price"] - std,
+                            mode_sub["mean_price"] + std,
                             alpha=0.1, color=color,
                         )
 
@@ -690,8 +697,8 @@ def plot_sweep_results(
 
         # Figure title
         title = "Sweep: Price Trajectories"
-        if has_treatment and color_key:
-            title += "\n(solid=control, dashed=treatment)"
+        if has_multiple_modes and color_key:
+            title += "\n(solid=IPPO, dashed=rule_based)"
         if fig_title_parts:
             title += f"\n{', '.join(fig_title_parts)}"
         fig.suptitle(title, fontsize=13, y=1.02)
@@ -738,37 +745,38 @@ def plot_sweep_results(
                     for cidx, cval in enumerate(color_vals):
                         color = _SWEEP_LINE_COLORS[cidx % len(_SWEEP_LINE_COLORS)]
                         sub = panel[panel[color_key] == cval]
-                        for cond in conditions:
-                            cond_sub = sub[sub["condition"] == cond].sort_values(
+                        for mode in policy_modes:
+                            mode_sub = sub[sub["policy_mode"] == mode].sort_values(
                                 "timestep"
                             )
-                            if cond_sub.empty:
+                            if mode_sub.empty:
                                 continue
-                            ls = "-" if cond == "control" else "--"
+                            ls = _POLICY_LINESTYLES.get(mode, "-")
                             label = (
                                 f"{color_key}={cval}"
-                                if cond == conditions[0]
+                                if mode == policy_modes[0]
                                 else None
                             )
                             ax.plot(
-                                cond_sub["timestep"],
-                                cond_sub["mean_vacancy"],
+                                mode_sub["timestep"],
+                                mode_sub["mean_vacancy"],
                                 color=color, linestyle=ls, linewidth=1.5,
                                 label=label, alpha=0.9,
                             )
                 else:
-                    for cond in conditions:
-                        cond_sub = panel[panel["condition"] == cond].sort_values(
+                    for mode in policy_modes:
+                        mode_sub = panel[panel["policy_mode"] == mode].sort_values(
                             "timestep"
                         )
-                        if cond_sub.empty:
+                        if mode_sub.empty:
                             continue
-                        color = _COND_COLORS.get(cond, "#333333")
+                        color = _POLICY_COLORS.get(mode, "#333333")
                         ax.plot(
-                            cond_sub["timestep"],
-                            cond_sub["mean_vacancy"],
+                            mode_sub["timestep"],
+                            mode_sub["mean_vacancy"],
                             color=color, linewidth=2,
-                            label=cond.capitalize(),
+                            linestyle=_POLICY_LINESTYLES.get(mode, "-"),
+                            label=_POLICY_LABELS.get(mode, mode),
                         )
 
                 ax.grid(True, alpha=0.2)
@@ -785,8 +793,8 @@ def plot_sweep_results(
                         ax.legend(fontsize=7, loc="best")
 
         title = "Sweep: Vacancy Rate"
-        if has_treatment and color_key:
-            title += "\n(solid=control, dashed=treatment)"
+        if has_multiple_modes and color_key:
+            title += "\n(solid=IPPO, dashed=rule_based)"
         if fig_title_parts:
             title += f"\n{', '.join(fig_title_parts)}"
         fig.suptitle(title, fontsize=13, y=1.02)
@@ -809,23 +817,25 @@ def plot_sweep_results(
         converged = ts_df[ts_df["timestep"] >= converge_t]
         k1, k2 = available_keys[0], available_keys[1]
 
-        if has_treatment:
-            # Treatment premium heatmap
-            ctrl = converged[converged["condition"] == "control"]
-            treat = converged[converged["condition"] == "treatment"]
-            ctrl_agg = ctrl.groupby([k1, k2])["mean_price"].mean().reset_index()
-            treat_agg = treat.groupby([k1, k2])["mean_price"].mean().reset_index()
-            merged = ctrl_agg.merge(
-                treat_agg, on=[k1, k2], suffixes=("_ctrl", "_treat")
-            )
-            merged["premium"] = (
-                (merged["mean_price_treat"] - merged["mean_price_ctrl"])
-                / merged["mean_price_ctrl"]
-                * 100
-            )
-            pivot = merged.pivot_table(index=k1, columns=k2, values="premium")
+        if has_multiple_modes and "rule_based" in policy_modes:
+            # Markup heatmap: (IPPO - rule_based) / rule_based, one per IPPO mode.
+            rule_df = converged[converged["policy_mode"] == "rule_based"]
+            rule_agg = rule_df.groupby([k1, k2])["mean_price"].mean().reset_index()
+            rule_agg = rule_agg.rename(columns={"mean_price": "rule_price"})
 
-            if not pivot.empty:
+            ippo_modes_present = [m for m in policy_modes if m != "rule_based"]
+            for ippo_mode in ippo_modes_present:
+                ippo_df = converged[converged["policy_mode"] == ippo_mode]
+                ippo_agg = ippo_df.groupby([k1, k2])["mean_price"].mean().reset_index()
+                merged = ippo_agg.merge(rule_agg, on=[k1, k2])
+                merged["markup"] = (
+                    (merged["mean_price"] - merged["rule_price"])
+                    / merged["rule_price"] * 100
+                )
+                pivot = merged.pivot_table(index=k1, columns=k2, values="markup")
+                if pivot.empty:
+                    continue
+
                 vals = pivot.values[~np.isnan(pivot.values)]
                 vmax = float(max(abs(vals.min()), abs(vals.max()))) if len(vals) else 10
 
@@ -856,13 +866,14 @@ def plot_sweep_results(
                                 fontsize=10, fontweight="bold", color=clr,
                             )
 
-                fig.colorbar(im, ax=ax, label="Treatment Premium (%)")
+                fig.colorbar(im, ax=ax, label="Markup over rule_based (%)")
                 ax.set_title(
-                    "Treatment Price Premium (converged)\n"
+                    f"{_POLICY_LABELS.get(ippo_mode, ippo_mode)} markup "
+                    f"over rule_based (converged)\n"
                     "Blue = lower, Red = higher"
                 )
                 plt.tight_layout()
-                path = plots_dir / "sweep_premium.png"
+                path = plots_dir / f"sweep_markup_{ippo_mode}.png"
                 fig.savefig(str(path), dpi=150, bbox_inches="tight")
                 plt.close(fig)
                 saved.append(path)

@@ -1,0 +1,145 @@
+---
+title: "figures"
+output: html_document
+---
+
+```{r setup, message=FALSE, warning=FALSE}
+library(dplyr)
+library(ggplot2)
+library(scales)
+
+
+theme_set(theme_minimal(base_size = 13) +
+  theme(legend.position = "bottom", panel.grid.minor = element_blank()))
+
+cond_labels <- c("control" = "PPO Agents", "baseline" = "Competitive Baseline")
+cond_colors <- c("PPO Agents" = "#D55E00", "Competitive Baseline" = "#0072B2")
+
+both_panel$Condition <- cond_labels[both_panel$condition]
+both_panel$N <- factor(both_panel$num_landlords)
+ippo_panel$N <- factor(ippo_panel$num_landlords)
+```
+
+# Figure 1: Mean Price by N and Condition
+
+```{r fig01, fig.width=8, fig.height=5}
+d <- both_panel %>% group_by(N, Condition) %>% summarise(y = mean(price))
+
+ggplot(d, aes(N, y, color = Condition, shape = Condition)) +
+  geom_point(position = position_dodge(0.4), size = 3) +
+  scale_color_manual(values = cond_colors) +
+  labs(title = "Steady-State Prices by Market Concentration",
+       x = "Number of Landlords (N)", y = "Mean Price (USD/month)")
+```
+
+# Figure 2: Price Density by N and Condition
+
+```{r fig02, fig.width=10, fig.height=6}
+price_sample$Condition <- cond_labels[price_sample$condition]
+price_sample$N <- factor(paste0("N = ", price_sample$num_landlords),
+                         levels = paste0("N = ", c(2, 5, 10, 20)))
+
+ggplot(price_sample, aes(price, fill = Condition, color = Condition)) +
+  geom_density(alpha = 0.35) +
+  facet_wrap(~ N, scales = "free_y", ncol = 2) +
+  scale_fill_manual(values = cond_colors) +
+  scale_color_manual(values = cond_colors) +
+  scale_x_continuous(labels = dollar_format()) +
+  labs(title = "Distribution of Steady-State Prices", x = "Price (USD/month)", y = "Density")
+```
+
+# Figure 3: Price Convergence Over Time (IPPO Only)
+
+```{r fig03, fig.width=10, fig.height=6}
+convergence$N <- factor(paste0("N = ", convergence$num_landlords),
+                        levels = paste0("N = ", c(2, 5, 10, 20)))
+
+ggplot(convergence, aes(timestep, mean_mkt_price)) +
+  geom_ribbon(aes(ymin = mean_mkt_price - 1.96 * se,
+                  ymax = mean_mkt_price + 1.96 * se), alpha = 0.2, fill = "#D55E00") +
+  geom_line(color = "#D55E00") +
+  geom_vline(xintercept = 120, linetype = "dashed", color = "grey50") +
+  facet_wrap(~ N, scales = "free_y", ncol = 2) +
+  scale_y_continuous(labels = dollar_format()) +
+  labs(title = "Price Convergence During Evaluation",
+       x = "Month", y = "Mean Market Price (USD/month)")
+```
+
+# Figure 4: Lerner Index by N and Condition
+
+```{r fig04, fig.width=8, fig.height=5}
+bp <- both_panel[both_panel$price > 0, ]
+bp$lerner <- (bp$price - bp$marginal_cost) / bp$price
+
+d <- bp %>% group_by(N, Condition) %>% summarise(y = mean(lerner))
+
+ggplot(d, aes(N, y, color = Condition, shape = Condition)) +
+  geom_point(position = position_dodge(0.4), size = 3) +
+  scale_color_manual(values = cond_colors) +
+  scale_y_continuous(labels = percent_format()) +
+  labs(title = "Market Power: Lerner Index by Concentration",
+       x = "Number of Landlords (N)", y = "Lerner Index")
+```
+
+# Figure 5: Friction Interactions (1x3 Panel)
+
+```{r fig05, fig.width=12, fig.height=5}
+
+friction_agg <- function(col, label) {
+  exp_means <- ippo_panel %>%
+    group_by(experiment_id, num_landlords, param = factor(.data[[col]])) %>%
+    summarise(p = mean(price))
+  out <- exp_means %>%
+    group_by(num_landlords, param) %>%
+    summarise(mean_price = mean(p), se = sd(p) / sqrt(n()))
+  out$panel <- label
+  out
+}
+
+d <- rbind(
+  friction_agg("moving_cost", "Moving Cost (USD)"),
+  friction_agg("excess_supply_ratio", "Excess Supply Ratio"),
+  friction_agg("price_sensitivity", "Price Sensitivity")
+)
+d$panel <- factor(d$panel, levels = c("Moving Cost (USD)",
+                                       "Excess Supply Ratio",
+                                       "Price Sensitivity"))
+
+ggplot(d, aes(num_landlords, mean_price, color = param, group = param)) +
+  geom_ribbon(aes(ymin = mean_price - 1.96 * se,
+                  ymax = mean_price + 1.96 * se, fill = param),
+              alpha = 0.15, color = NA) +
+  geom_line() + geom_point(size = 2) +
+  facet_wrap(~ panel, scales = "free_y", ncol = 3) +
+  scale_x_continuous(breaks = c(2, 5, 10, 20)) +
+  scale_y_continuous(labels = dollar_format()) +
+  labs(title = "Friction Interactions with Market Concentration",
+       x = "Number of Landlords (N)", y = "Mean Price (USD/month)",
+       color = "Level", fill = "Level") +
+  theme(legend.position = "right")
+```
+
+# Figure 6: Occupancy by N and Condition
+
+```{r fig06, fig.width=8, fig.height=5}
+d <- both_panel %>% group_by(N, Condition) %>% summarise(y = mean(occupancy))
+
+ggplot(d, aes(N, y, color = Condition, shape = Condition)) +
+  geom_point(position = position_dodge(0.4), size = 3) +
+  scale_color_manual(values = cond_colors) +
+  scale_y_continuous(labels = percent_format()) +
+  labs(title = "Occupancy Rate by Market Concentration",
+       x = "Number of Landlords (N)", y = "Mean Occupancy Rate")
+```
+
+# Figure 7: Profit by N and Condition
+
+```{r fig07, fig.width=8, fig.height=5}
+d <- both_panel %>% group_by(N, Condition) %>% summarise(y = mean(profit))
+
+ggplot(d, aes(N, y, color = Condition, shape = Condition)) +
+  geom_point(position = position_dodge(0.4), size = 3) +
+  scale_color_manual(values = cond_colors) +
+  labs(title = "Landlord Profit by Market Concentration",
+       x = "Number of Landlords (N)", y = "Mean Profit (USD/month)")
+```

@@ -1,0 +1,142 @@
+---
+title: "Load Analysis Data"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+# Data Loading
+
+This notebook loads the pre-extracted parquet files and builds all dataframes
+used by `figures.Rmd`, `main_regressions.Rmd`, and the paper's results section.
+
+The parquet files were exported from the sweep DuckDB using `scripts/export_parquet.py`.
+
+```{r load-packages}
+library(arrow)
+library(dplyr)
+```
+
+```{r paths}
+DATA_DIR <- file.path(dirname(getwd()), "analysis", "data")
+# If running from the analysis directory itself:
+if (!dir.exists(DATA_DIR)) {
+  DATA_DIR <- "data"
+}
+```
+
+## Base Panels
+
+These are the two main dataframes used by regressions and most figures.
+
+```{r load-panels}
+# Steady-state IPPO panel (control condition, t >= 120, price > 0)
+# Joined with run_configs for marginal_cost, moving_cost, etc.
+ippo_panel <- read_parquet(file.path(DATA_DIR, "ippo_panel.parquet")) |>
+  as_tibble()
+
+# Steady-state panel for both conditions (control + baseline)
+both_panel <- read_parquet(file.path(DATA_DIR, "both_panel.parquet")) |>
+  as_tibble() |>
+  mutate(is_ppo = as.integer(condition == "control"))
+
+cat("ippo_panel:", nrow(ippo_panel), "rows\n")
+cat("both_panel:", nrow(both_panel), "rows\n")
+```
+
+## Figure Dataframes
+
+Pre-aggregated data for figures that don't need the full panel.
+
+```{r figure-data}
+# Fig 1: Mean price by N and condition
+fig01_data <- both_panel |>
+  group_by(num_landlords, condition) |>
+  summarise(
+    mean_price = mean(price),
+    se = sd(price) / sqrt(n()),
+    .groups = "drop"
+  )
+
+# Fig 2: Price density sample (2% for tractability)
+price_sample <- read_parquet(file.path(DATA_DIR, "price_sample.parquet")) |>
+  as_tibble()
+
+# Fig 3: Convergence time series (all timesteps, control only)
+convergence <- read_parquet(file.path(DATA_DIR, "convergence.parquet")) |>
+  as_tibble()
+
+# Fig 4: Lerner index by N and condition
+fig04_data <- both_panel |>
+  filter(price > 0) |>
+  group_by(num_landlords, condition) |>
+  summarise(
+    mean_lerner = mean((price - marginal_cost) / price),
+    .groups = "drop"
+  )
+
+# Fig 5: Friction interactions (IPPO only, by N × friction)
+fig05a <- ippo_panel |>
+  group_by(experiment_id, num_landlords, moving_cost) |>
+  summarise(exp_mean_price = mean(price), .groups = "drop") |>
+  group_by(num_landlords, moving_cost) |>
+  summarise(
+    mean_price = mean(exp_mean_price),
+    se = sd(exp_mean_price) / sqrt(n()),
+    .groups = "drop"
+  )
+
+fig05c <- ippo_panel |>
+  group_by(experiment_id, num_landlords, excess_supply_ratio) |>
+  summarise(exp_mean_price = mean(price), .groups = "drop") |>
+  group_by(num_landlords, excess_supply_ratio) |>
+  summarise(
+    mean_price = mean(exp_mean_price),
+    se = sd(exp_mean_price) / sqrt(n()),
+    .groups = "drop"
+  )
+
+fig05d <- ippo_panel |>
+  group_by(experiment_id, num_landlords, price_sensitivity) |>
+  summarise(exp_mean_price = mean(price), .groups = "drop") |>
+  group_by(num_landlords, price_sensitivity) |>
+  summarise(
+    mean_price = mean(exp_mean_price),
+    se = sd(exp_mean_price) / sqrt(n()),
+    .groups = "drop"
+  )
+
+# Fig 6: Occupancy by N and condition
+fig06_data <- both_panel |>
+  group_by(num_landlords, condition) |>
+  summarise(mean_occ = mean(occupancy), .groups = "drop")
+
+# Fig 7: Profit by N and condition
+fig07_data <- both_panel |>
+  group_by(num_landlords, condition) |>
+  summarise(mean_profit = mean(profit), .groups = "drop")
+
+# Summary table for paper
+panel_summary <- both_panel |>
+  group_by(condition, num_landlords) |>
+  summarise(
+    mean_price = mean(price),
+    sd_price = sd(price),
+    mean_occupancy = mean(occupancy),
+    mean_profit = mean(profit),
+    mean_vacancy = mean(vacancy_rate),
+    mean_lerner = mean((price - marginal_cost) / ifelse(price == 0, 1, price)),
+    n_obs = n(),
+    .groups = "drop"
+  )
+```
+
+```{r summary}
+cat("\nAll dataframes loaded successfully.\n")
+cat("Figures: fig01_data, price_sample, convergence, fig04_data,\n")
+cat("         fig05a, fig05c, fig05d, fig06_data, fig07_data\n")
+cat("Panels:  ippo_panel, both_panel\n")
+cat("Summary: panel_summary\n")
+```

@@ -43,9 +43,10 @@ class HousingMarketEnv(HousingEnvCore, ParallelEnv):
       f"landlord_{i}" for i in range(self._config.num_landlords)
     ]
 
-    # Pre-build spaces (one per agent, but all identical).
+    # Pre-build spaces (one per agent, but all identical). Price-log dims
+    # (rent_norm, market_mean_norm) get headroom up to 5.0 — see _OBS_HIGH.
     self._obs_space = gymnasium.spaces.Box(
-      low=0.0, high=1.0, shape=(5,), dtype=np.float32,
+      low=self._OBS_LOW, high=self._OBS_HIGH, dtype=np.float32,
     )
     self._act_space = gymnasium.spaces.Discrete(5)
 
@@ -78,8 +79,7 @@ class HousingMarketEnv(HousingEnvCore, ParallelEnv):
     # 1. Apply price multipliers (vectorizable but kept as loop for clarity)
     for i, agent in enumerate(self.agents):
       action = actions[agent]
-      new_price = self._prices[i] * self._MULTS[action]
-      self._prices[i] = np.clip(new_price, self._price_floor, self._price_ceiling)
+      self._prices[i] = self._prices[i] * self._MULTS[action]
 
     # 2. Run physics engine step
     self._step_physics()
@@ -96,7 +96,8 @@ class HousingMarketEnv(HousingEnvCore, ParallelEnv):
       observations[agent] = self._build_landlord_obs(i)
 
       profit = self._compute_revenue(i) - costs
-      rewards[agent] = float(profit / self._reward_norm)
+      shaping = self._occupancy_shaping(i)
+      rewards[agent] = float(profit / self._reward_norm + shaping)
 
       terminated[agent] = False
       truncated[agent] = self._is_truncated
@@ -105,6 +106,19 @@ class HousingMarketEnv(HousingEnvCore, ParallelEnv):
           "mean_price": float(np.mean(self._prices)),
           "vacancy_rate": float(self._last_result.vacancies / self._config.num_tenants),
       }
+
+    # Pack full market state into landlord_0's info so the telemetry callback
+    # can read it across subprocess boundaries. Other infos stay small.
+    if self.agents:
+      infos[self.agents[0]]["econ"] = {
+          "prices": self._prices.copy(),
+          "occupancy": np.asarray(self._last_result.occupancy, dtype=np.float32),
+          "revenue": np.asarray(self._last_result.revenue, dtype=np.float32),
+          "vacancies": int(self._last_result.vacancies),
+      }
+
+    # Roll the shaping baseline forward for next step's Δoccupancy.
+    self._update_shaping_baseline()
 
     if self._is_truncated:
       self.agents = []

@@ -134,7 +134,7 @@ def _migrate_manifest_keys(manifest: dict) -> None:
 
 
 _DEFAULT_METRIC_COLS = [
-    "control_eval_reward", "control_training_time_s",
+    "policy_mode", "eval_reward", "training_time_s",
     "total_time_s", "error",
 ]
 
@@ -174,7 +174,7 @@ def print_sweep_table(
     if not results:
         return
 
-    metric_cols = ["control_eval_reward", "total_time_s", "error"]
+    metric_cols = ["policy_mode", "eval_reward", "total_time_s", "error"]
     headers = ["#"] + swept_keys + metric_cols
     rows = []
     for i, r in enumerate(results):
@@ -310,8 +310,9 @@ def run_sweep(config: dict) -> list[dict]:
                 tb = traceback.format_exc()
                 print(f"\n  ERROR in {label}:\n{tb}")
                 summary = {
-                    "control_eval_reward": None,
-                    "control_training_time_s": None,
+                    "policy_mode": cfg.get("policy_mode"),
+                    "eval_reward": None,
+                    "training_time_s": None,
                     "total_time_s": round(time.perf_counter() - sweep_t0, 1),
                     "error": tb.splitlines()[-1],
                 }
