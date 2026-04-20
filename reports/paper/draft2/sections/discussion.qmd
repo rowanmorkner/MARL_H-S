@@ -1,0 +1,45 @@
+<!-- Discussion section -->
+
+The results show that a shared PPO pricing policy consistently learns inflated pricing when deployed across competing landlords in a structurally rich housing market simulation. This section discusses the implications, connects the findings to existing literature, and acknowledges limitations.
+
+## Implications for Algorithmic Pricing in Housing
+
+The finding that a shared pricing algorithm learns rents well above competitive levels is directly relevant to ongoing policy debates about algorithmic pricing in rental markets. The shared-parameter IPPO architecture models the hub-and-spoke structure at the center of the DOJ's case against RealPage: a single algorithm, trained on pooled market experience, issues pricing recommendations to each competing landlord based on local conditions. The key result is that this pricing power is driven almost entirely by market concentration. The number of competing landlords is the dominant predictor of the price premium, and housing market frictions do not meaningfully moderate that relationship.
+
+This null result on friction interactions is itself informative. The regression analysis tests whether moving costs, supply ratios, or price sensitivity alter the slope of the competition-price relationship, and in each case the interaction coefficients are small and mostly statistically insignificant. These findings deviate from empiracle evidece however, due to the limitations of the simplified model deployed in this simulation. Empiracle evidence suggests that pricing premiums can be mantained for markets with far more competitors. 
+
+## Relationship to Existing Literature
+
+The central contribution of these results is a robustness check on existing findings. @calvano2020artificial show that independent Q-learning agents converge to supra-competitive prices in a simple Bertrand duopoly. The present paper asks whether that result survives in a much richer environment: lease contracts that lock tenants in for multiple periods, capacity constraints that bind when demand is high, heterogeneous tenants with different incomes and location preferences, a soft affordability ceiling with quadratic penalties, and an explicit outside option. The answer is that the basic oligopoly dynamic generalizes intact. A shared PPO policy learns inflated prices that decline with competition, just as in the frictionless setting.
+
+This is an external validity contribution. The housing market frictions tested here represent the kinds of institutional features that might plausibly disrupt algorithmic coordination. Moving costs could segment the market and reduce the returns to price-cutting. Lease contracts could slow the competitive response. Capacity constraints could create bottlenecks that distort pricing incentives. But none of these frictions meaningfully change the competition-price relationship that the algorithm learns. The results from simpler models carry over.
+
+The present paper also extends the algorithmic collusion literature along two methodological dimensions. Using PPO rather than Q-learning shows that above-competitive outcomes are not an artifact of tabular methods but persist with modern deep RL architectures. And the shared-parameter architecture corresponds to @ezrachi2016virtual's Hub-and-Spoke framework, modeling the more realistic scenario of a common pricing algorithm deployed across competitors rather than fully independent learners.
+
+The declining price premium with $N$ is consistent with @klein2021autonomous's finding that collusion becomes harder to sustain with more competitors. Even at $N = 20$, algorithmic prices remain marginally above competitive levels, though the premium is substantially smaller relative to the duopoly case.
+
+## Limitations
+
+This study has several important limitations:
+
+**Simulation vs. reality.** The simulation, while structurally rich, is still a dramatic simplification. Real housing markets feature heterogeneous housing units, dynamic supply through construction, regulatory constraints (rent control, zoning), information asymmetries, macroeconomic shocks, and dynamic demand via moving in/ out of cities. How well these simulation findings transfer to real market dynamics almost certainly limited.
+
+**Shared PPO as a pricing service model.** The shared-parameter IPPO architecture captures the hub-and-spoke structure of platforms like RealPage (one algorithm, many subscribers, local recommendations), but important differences remain. PPO learns pricing from scratch through trial-and-error interaction with a simulated market, whereas RealPage incorporates proprietary transaction data and human-designed heuristics. The simulation results show that the shared-algorithm structure *can* produce inflated pricing, but they should not be read as direct evidence of the magnitude of any specific platform's price effects.
+
+**Competitive baseline choice.** The OccupancyRuleAgent is a heuristic, not an analytical Nash equilibrium. While it represents a plausible competitive strategy, the true competitive benchmark for this market is unknown. The price premium should be interpreted relative to this specific baseline, not as an absolute measure of market distortion.
+
+**Single training seed.** Each configuration is trained with a single random seed, so the results do not capture variance from weight initialization or early learning trajectory. Multi-agent reinforcement learning is inherently non-stationary: each landlord agent faces a learning problem whose dynamics change as the other agents update their policies at the same time. Different weight initializations can lead to very different equilibria. This is a form of path dependence that is a structural feature of MARL, not a bug. Future work with multiple training seeds per configuration would quantify this sensitivity and strengthen the robustness of the findings.
+
+**Full adoption.** All landlords in the simulation subscribe to the same pricing service. Real markets feature partial adoption, with some landlords using competing algorithms, hand-tuned strategies, or human decision-making. The full-adoption scenario represents the upper bound on the pricing effects of a common algorithm. Partial adoption would likely produce smaller premiums.
+
+## Future Directions
+
+Several extensions would strengthen these findings:
+
+1. **Deviation experiments** (Calvano-style): Forcing one agent to temporarily undercut and measuring whether others punish the deviation would help distinguish tacit collusion from independently high pricing.
+
+2. **Partial adoption**: Mixing PPO-subscribing landlords with rule-based or independently trained agents would test how the pricing premium varies with the market share of the common algorithm.
+
+3. **Cross-training**: Training agents in different market environments and then competing them against each other would test whether learned strategies are robust to opponent novelty.
+
+4. **Dynamic supply**: Introducing endogenous construction decisions would test whether the high PPO prices attract entry that erodes the premium over time.
