@@ -1,0 +1,31 @@
+<!-- Glossary of non-standard economic and technical terms (Appendix A). -->
+
+This appendix defines technical terms and a few words I use in a specific way in this paper. It is meant for readers who are coming in from one side (economics or ML) and don't have context on the other.
+
+**Administrative price cap / price floor.** A numerical bound on the action space that prevents the simulator from evaluating degenerate prices (\$0 or infinity). In this paper the cap is \$10,000/month and the floor is \$10/month. This is a *simulator-level* constraint, not the economic concept of a price ceiling (a binding regulatory cap below the market-clearing price). When the paper reports that duopoly prices "hit the ceiling," it refers to this administrative cap.
+
+**Excess supply ratio (ESR).** The fraction by which the number of housing units exceeds the number of tenants in the simulation. $U_{\text{total}} = T \cdot (1 + \mathrm{ESR})$. $\mathrm{ESR} = 0.07$ therefore means that the housing stock is 7\% larger than the tenant population, producing a 7\% vacancy rate when every tenant is housed.
+
+**External validity.** How much a result from a specific study setting carries over to the real world. Here, the question is whether findings from my 2,000-tenant simulation say anything useful about real rental markets like Sacramento.
+
+**Friction (housing-market).** An institutional or structural feature that prevents instantaneous, costless reallocation of tenants across landlords. The frictions studied here are moving costs, lease terms, capacity constraints, and demand elasticity.
+
+**Hub-and-spoke (in algorithmic pricing).** An industry structure in which a single vendor (the hub) trains a pricing algorithm and deploys it to multiple competing firms (the spokes), each of which submits local data and receives tailored recommendations. The central allegation in @DOJ2024realpage is that this structure enables coordination without direct communication between firms.
+
+**IPPO (Independent PPO).** A multi-agent reinforcement learning paradigm in which each agent is treated as its own learner with its own policy updates. In the shared-parameter variant used here, all agents share a single neural-network policy trained on pooled experience. Each agent's actions still depend only on its local observations. The naming convention follows @yu2022surprising.
+
+**Lerner index.** $L = (p - c)/p$: the share of price that sits above marginal cost. Zero under perfect competition, positive whenever a firm has some market power. I use it as a simple way to compare markups across PPO and the baseline.
+
+**MARL (Multi-Agent Reinforcement Learning).** The machine-learning subfield concerned with training multiple learning agents in a shared environment.
+
+**McFadden conditional logit.** A discrete-choice model in which a decision-maker chooses among alternatives with probabilities proportional to $\exp(U_j)$, where $U_j$ is the deterministic utility of alternative $j$. Standard workhorse model in empirical demand estimation [@mcfadden1978residential].
+
+**Parameter sweep.** A procedure in which the simulation is run once per combination of values drawn from a grid of parameters. In this paper the grid has $4 \times 3 \times 2 \times 3 \times 2 = 144$ combinations.
+
+**PPO (Proximal Policy Optimization).** A policy-gradient reinforcement-learning algorithm that improves the agent's policy while keeping each update close to the previous one (the "proximal" constraint) for training stability [@schulman2017proximal].
+
+**Shared-parameter PPO.** The specific variant of IPPO used here: a single neural-network policy shared across all landlord agents, updated on experience pooled from all of them. At deployment each agent queries the shared policy with its own local observation and receives its own action. This models an algorithmic pricing service that deploys the same underlying model to many competing subscribers.
+
+**Supra-competitive pricing.** A price above the Nash-equilibrium competitive benchmark. The algorithmic-collusion literature uses this term to describe cases where learning agents end up holding prices above competitive levels without any explicit agreement between them.
+
+**Tacit vs.\ explicit collusion.** *Tacit* collusion is when firms end up holding prices above competitive levels without ever agreeing to do so (usually through a repeated-game punishment structure). *Explicit* collusion is a direct, provable agreement to fix prices, like a cartel meeting. Algorithmic collusion sits somewhere in between: no humans are talking, but the shared algorithm and pooled data can still act as a coordinating mechanism, which is what raises the antitrust concern in @harrington2018developing and @ezrachi2016virtual.

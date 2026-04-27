@@ -1,0 +1,441 @@
+---
+title: "Digital Cartels?"
+subtitle: "Simulating Hub-and-Spoke Collusion in Rental Markets via Shared-Weight Reinforcement Learning"
+author: "Rowan Morkner"
+date: "2026-04-21"
+format:
+  revealjs:
+    theme: simple
+    slide-number: true
+    transition: fade
+    progress: true
+    controls: true
+    incremental: false
+    width: 1280
+    height: 800
+    fig-cap-location: bottom
+    center-title-slide: true
+---
+
+## The \$3.8 billion question {.smaller}
+
+::: {.columns}
+::: {.column width="55%"}
+In **2024**, the DOJ sued **RealPage**, a company whose software recommends rents to competing landlords using pooled data from all of them.
+
+No landlord ever talked to another. But:
+
+- Calder *et al* 2024 coordinated found buildings using the same algorithm set more coordinated rents — about **\$25 extra per unit per month** across ~4.2 million units.
+- The White House Council of Economic Advisers estimated the total cost to renters at **\$3.8 billion per year**.
+
+**The core question:** can a shared algorithm raise prices *without anyone agreeing to*?
+:::
+::: {.column width="45%"}
+![](../../figures/realpage_headline.png){width="100%"}
+![](../../figures/fig01_price_by_n_condition.png){width="100%"}
+
+*Teaser: this is what my simulation found.*
+:::
+:::
+
+::: notes
+[HOOK — 50 sec]
+
+I want to start with a number: 3.8 billion dollars. That's what the White House Council of Economic Advisers estimates renters are paying *extra* each year because of coordinated algorithmic pricing.
+
+In 2024, the Department of Justice sued a software company called RealPage. RealPage sells a rent-pricing tool to landlords. The system takes in data from every subscribing landlord — competing properties in the same city — and sends each one back a recommended rent. No landlord ever calls another landlord. No landlord ever agrees to raise prices. But Calder-Wang and Kim, in an empirical study of 4.2 million units, found that buildings using the same algorithm charged about 25 dollars more per unit per month than they otherwise would have.
+
+That's the phenomenon I spent this year on. Can a shared pricing algorithm push rents above competitive levels, without any human ever agreeing to do it? The chart on the right is my simulation's answer. Keep it in mind — I'll come back to it.
+:::
+
+---
+
+## The research question {.smaller}
+
+> **When competing landlords all subscribe to the same algorithmic pricing service, does the shared algorithm learn to set rents above competitive levels — and how does this depend on market structure?**
+
+::: {.fragment}
+**Three sub-questions:**
+
+1. Does a *shared* learning algorithm end up pricing above a competitive baseline?
+2. Does the **number of competitors** change the size of that markup?
+3. Do housing-specific **frictions** — moving costs, tight supply, demand elasticity — make the markup bigger or smaller?
+:::
+
+::: notes
+[THE QUESTION — 30 sec]
+
+Here's the question stated carefully. When competing landlords subscribe to the same algorithmic pricing service, does the shared algorithm learn to set rents above competitive levels — and how does that depend on the structure of the market?
+
+Three sub-questions. First: does a shared learning algorithm even end up pricing above a competitive baseline? Second: does it matter how many competitors there are? Third: do the frictions that make rental housing different from a textbook oligopoly — moving costs, tight supply, tenants with very different incomes — make the markup bigger or smaller?
+:::
+
+---
+
+## Hub-and-spoke {.smaller}
+
+::: {.columns}
+::: {.column width="50%"}
+Ezrachi 2016 categorize four ways algorithms can coordinate pricing. **Hub-and-spoke** is the one RealPage is accused of:
+
+- A single vendor (the **hub**) trains one pricing algorithm.
+- Competing firms (the **spokes**) all subscribe to it.
+- Each spoke sends in local data and gets back a tailored recommendation.
+- No spoke talks to another spoke.
+
+**But the hub is reading all their data at once.** That's the channel regulators are worried about.
+:::
+::: {.column width="50%"}
+
+![](../../figures/HS_diagram.png){width="90%"}
+
+*One algorithm, many subscribers, pooled data, local recommendations.*
+:::
+:::
+
+::: notes
+[HUB-AND-SPOKE — 50 sec]
+
+Before I describe the simulation, I need to tell you what structure it's modeling. Economists Ezrachi and Stucke call it "hub-and-spoke." Here's the picture.
+
+A single vendor — the hub — trains one pricing algorithm. Competing firms — the spokes — all subscribe to it. Each spoke sends in local data: how many of its units are occupied, what it's currently charging, how the market looks. And each spoke gets back a recommended rent, tailored to its own situation.
+
+Crucial point: no spoke talks to another spoke. Every landlord is just talking to the hub. But the hub is reading everyone's data at once, and using all of it to decide what each landlord should charge. That's the coordination channel antitrust regulators are worried about.
+
+In my simulation, the hub is a neural network. Let me explain how those learn.
+:::
+
+---
+
+## Reinforcement learning, in 60 seconds {.smaller}
+
+::: {.columns}
+::: {.column width="50%"}
+An **RL agent** learns by trial and error:
+
+1. It **observes** the state of the world.
+2. It picks an **action**.
+3. It gets a **reward** (here: profit).
+4. It **updates** its strategy to get more reward next time.
+
+Repeat **360,000 times per configuration**.
+
+It knows *nothing* about housing, economics, or pricing when it starts. All learning comes from the reward signal.
+:::
+::: {.column width="50%"}
+**In my simulation:**
+
+- **Agent:** one shared neural-network policy (the hub).
+- **Observation:** landlord's own occupancy, current rent, vacancy rate, market mean rent, lease expiry risk.
+- **Action:** adjust rent by −5%, −1%, 0, +1%, or +5%.
+- **Reward:** monthly profit = rents collected from current tenants − marginal cost × units.
+
+The algorithm trains by **repeated self-play** — a profit-maximizer pitted against itself, 360,000 times.
+:::
+:::
+
+::: notes
+[RL PRIMER — 60 sec]
+
+Reinforcement learning in 60 seconds, since most of you haven't seen this before. The idea is simple: an agent learns by trial and error. At every step it observes the state, picks an action, gets a reward, and updates its strategy so it gets a bigger reward next time. Repeat millions of times.
+
+The key thing: the agent starts knowing nothing. It doesn't know what rent is, doesn't know what competition is, doesn't know what housing is. It only learns from the reward signal.
+
+In my setup, the agent is the shared neural network — the hub. What it observes each month for each landlord is that landlord's own occupancy, current rent, vacancy rate, market mean rent, and the fraction of tenants whose leases are about to expire. What it can do is adjust rent by minus 5, minus 1, hold, plus 1, or plus 5 percent. And the reward is monthly profit: the rents actually collected from tenants on active leases, minus marginal cost times the number of units.
+
+I run this for 360,000 training steps per configuration — the equivalent of 30,000 simulated years of market experience. At the end the algorithm has clearly learned something. What my paper asks is: what did it learn?
+:::
+
+---
+
+## The simulation at a glance {.smaller}
+
+::: {.columns}
+::: {.column width="40%"}
+**Tenants (2,000)**
+
+- Incomes from **ACS 2022** microdata for Sacramento, CA (labor-force 18–65)
+- Choose housing via **McFadden conditional logit**
+- **30% rent-to-income** is HUD's "cost-burdened" threshold → soft quadratic penalty
+- **50%** = "severely cost-burdened" → hard ceiling
+- Can choose **exit** (the outside option)
+:::
+::: {.column width="30%"}
+**Landlords (2 to 20)**
+
+- Own a fixed stock of units
+- Post one rent per month
+- Trained by a **shared PPO policy** — one net, all landlords
+- Objective: discounted profit
+:::
+::: {.column width="30%"}
+**Market physics**
+
+- **6-month leases** — rent locked at signing
+- Moving cost + excess-supply sweeps
+- Shopper = tenant whose lease just ended, or any homeless tenant
+- Capacity is binding
+:::
+:::
+
+::: notes
+[SIMULATION OVERVIEW — 60 sec]
+
+Here's what's inside the simulation. Three layers.
+
+Layer one: 2,000 tenants. Their incomes come from ACS 2022 microdata for Sacramento, California — real household earnings from civilian labor-force participants aged 18 to 65, so dependents and retirees aren't skewing the distribution. Each tenant has preferences, a moving cost, and affordability thresholds that come straight from HUD: 30 percent of income is the "cost-burdened" threshold, which in my model triggers a soft quadratic penalty; 50 percent is "severely cost-burdened" and that's a hard ceiling — the unit is infeasible at that price. Tenants can also pick the outside option: exiting the market.
+
+Layer two: between 2 and 20 landlords. Each owns a fixed stock of units. Every month they post one rent. Every landlord shares a single pricing network — that's the hub. Their objective is discounted cumulative profit.
+
+Layer three: the market physics. Leases are six months long, and rents are locked at signing. Tenants shop when their lease ends or any time they're homeless. Capacity is binding — a landlord can't take more tenants than they have units.
+
+That's the world the algorithm is learning inside of.
+:::
+
+---
+
+## What's new here {.smaller}
+
+The algorithmic-collusion literature shows RL agents sustain supra-competitive prices **in stylized Bertrand duopolies**.
+
+**Real rental markets are not Bertrand duopolies.** They have:
+
+- **Long-term leases** that lock rents in for 6–12 months
+- **Moving costs** that trap tenants with incumbent landlords
+- **Capacity constraints** — a landlord can only house so many people
+- **Heterogeneous tenants** with very different incomes and preferences
+
+. . .
+
+**Any of these could disrupt the coordination the algorithm learns.**
+
+My contribution: test whether the concentration-price finding **survives** in a housing-specific environment.
+
+::: notes
+[WHAT'S NEW — 40 sec]
+
+So what's new here? The algorithmic-collusion literature — Calvano and coauthors, Klein, Hettich, and others — has already shown that RL agents can sustain prices above competitive levels. But that work uses stylized Bertrand duopolies: symmetric firms, identical products, zero switching costs, frictionless demand.
+
+Real rental markets aren't Bertrand duopolies. They have long-term leases that lock rents in, moving costs that trap tenants, capacity constraints, and tenants with wildly different incomes. Any of these could plausibly break the coordination the algorithm learns.
+
+My contribution is to test whether the concentration-price finding survives when you add those features in. Do housing frictions disrupt the algorithmic markup, or not?
+:::
+
+---
+
+## Experimental design {.smaller}
+
+**Full-factorial sweep: 144 configurations**
+
+| Parameter | Values | What it represents |
+|---|---|---|
+| Number of landlords $N$ | 2, 5, 10, 20 | Market concentration |
+| Marginal cost $c$ | \$200, \$350, \$500 | Landlord operating costs |
+| Moving cost $m$ | \$750, \$1,500 | Tenant switching friction |
+| Excess supply ratio (ESR) | 0.02, 0.04, 0.07 | Market tightness (tight → loose) |
+| Price sensitivity $\beta$ | 0.01, 0.02 | Demand elasticity |
+
+**Two pricing conditions per config:**
+
+- **PPO (treatment):** shared neural network trained to maximize profit
+- **Occupancy-rule (baseline):** heuristic targeting a 7% vacancy rate (≈ U.S. national rental vacancy)
+
+**288 total runs. Compared on landlord-level steady-state means (months 121–240).**
+
+::: notes
+[DESIGN — 40 sec]
+
+Quick design overview. I run a full-factorial parameter sweep — 144 configurations. I vary the number of landlords from 2 to 20, which is the concentration dimension. And I vary four housing-specific parameters: marginal cost, moving cost, excess supply, and price sensitivity.
+
+For every configuration I run two conditions with a matched random seed. The treatment is the shared PPO algorithm trained to maximize profit. The baseline is a heuristic that adjusts price based on whether occupancy is above or below a 7 percent vacancy target — a plausible competitive strategy. That 7 percent is roughly the U.S. national rental vacancy rate from the Census Housing Vacancy Survey.
+
+288 runs total. I compare them on landlord-level steady-state means — the last 120 simulated months, after prices have converged.
+:::
+
+---
+
+## Result 1: prices fall sharply with competition {.smaller}
+
+![](../../figures/fig01_price_by_n_condition.png){.absolute top=100 left=0 width="50%"}
+![](../../figures/fig03_price_convergence.png){.absolute top=400 left=0 width="50%"}
+
+::: {.absolute top=150 left=720 width="50%"}
+**At N = 2 (duopoly):** PPO prices are ~**14× higher** than the baseline (and hitting the simulator's \$10,000 cap — so this is a *lower bound* on what the algorithm would do unconstrained).
+
+At $N = 2$ occupancy **collapses to ~9%**. The algorithm learns to serve a tiny high-income slice of the tenant pool at very high rents, rather than fill the units.
+
+**At N = 20:** gap nearly disappears. Occupancy converges to **~93%**.
+
+The algorithm has learned that **concentration is power**.
+:::
+
+::: notes
+[MAIN RESULT — 95 sec]
+
+This is the headline finding. X-axis: number of landlords. Y-axis: mean steady-state rent. Red is the shared PPO algorithm. Blue is the competitive baseline.
+
+Look at the left side — the duopoly case, N equals 2. The shared algorithm charges about 14 times more than the competitive rule. That's a massive markup. And here's an important caveat: those prices are hitting the simulator's administrative price cap of ten thousand dollars. So the reported duopoly markup is a lower bound — the algorithm would charge more if the action space let it. The cap is a modeling choice, not an economic equilibrium.
+
+And there's a striking welfare story in the duopoly case. At N equals 2, mean occupancy collapses to about 9 percent. The algorithm has effectively learned to serve a tiny high-income slice of the tenant distribution at very high rents, rather than fill the available units. It's maximizing profit by abandoning the lower part of the market.
+
+Now slide your eyes right. As you add competitors, the algorithmic markup collapses. By 20 landlords the PPO line is basically on top of the competitive line, and occupancy rebounds to about 93 percent.
+
+The algorithm has learned that market concentration is the source of its pricing power. In a duopoly it can extract enormous rents. In a fragmented market, competitive pressure kills the markup. That's consistent with basic oligopoly theory going back to Tirole — but here it's emerging from a neural network that started out knowing nothing.
+:::
+
+---
+
+## Result 2: the regression {.smaller}
+
+Landlord fixed-effects panel regression on steady-state log prices:
+
+$$\log(p_{ij}) = \beta_N \log(N_j) + \beta_c \log(c_j) + \beta_m \log(m_j) + \beta_E \log(\text{ESR}_j) + \alpha_i + \varepsilon_{ij}$$
+
+| Coefficient | Estimate | Interpretation |
+|---|---:|---|
+| $\log(N)$ | **≈ −1.18** | Doubling competitors cuts price by **~55%** |
+| $\log(c)$ | **0.08 – 0.22** | Modest, mostly *insignificant* cost pass-through |
+| PPO × $\log(N)$ | Large, negative (**−1.25**) | Concentration effect operates **through** the algorithm |
+
+**$\log(N)$ and the PPO interaction are significant at the 1% level. Standard errors clustered at the experiment level.**
+
+::: notes
+[REGRESSION — 65 sec]
+
+The formal regression. Landlord fixed-effects panel on log steady-state prices, with log of the number of landlords, log marginal cost, log moving cost, and log excess supply as regressors.
+
+Two coefficients to focus on. First, the log-N coefficient is about minus 1.18, tight across specifications. That means doubling the number of competitors cuts the PPO price by roughly 55 percent. That's a huge concentration effect.
+
+Second, the marginal cost pass-through is actually modest — between 0.08 and 0.22 depending on specification, and mostly statistically insignificant. So the PPO agents aren't really pricing off their costs; they're pricing off market structure. That's a different picture from a textbook profit-maximizer that carefully tracks marginal cost. One caveat: at N = 2, prices pin to the action-space cap regardless of cost, so part of that low pass-through is mechanical. The estimate is suggestive, not a clean point estimate.
+
+And the interaction of PPO with log-N is large and negative (about minus 1.25), which confirms that the concentration effect runs through the algorithmic pricing condition rather than through the competitive baseline. Both log-N and the PPO interaction are significant at the 1 percent level, with standard errors clustered at the experiment level.
+:::
+
+---
+
+## Result 3: frictions don't change the story {.smaller}
+
+::: {.columns}
+::: {.column width="55%"}
+![](../../figures/fig05_friction_interactions.png){width="100%"}
+:::
+::: {.column width="45%"}
+I interact $\log(N)$ with each friction:
+
+- Moving cost
+- Excess supply
+- Price sensitivity
+
+**Every interaction is small and statistically indistinguishable from zero.** Wald $F$-statistics between 0.22 and 0.77.
+
+**Why?** Some frictions *help* collusion (high moving costs trap tenants with incumbents), others *hurt* it (tight supply caps how far prices can rise before tenants exit). It looks like those two effects **roughly cancel**.
+
+The concentration-price slope is basically **identical** across friction levels.
+:::
+:::
+
+::: notes
+[FRICTION NULL — 70 sec]
+
+Third result. The "null result that matters."
+
+I thought, and oligopoly theory would suggest, that these frictions should matter. But when I interact log-N with each friction, every interaction coefficient is small and indistinguishable from zero. Wald F-statistics between 0.22 and 0.77 — nowhere near significance.
+
+Here's the economic intuition for why. Frictions can actually cut both ways. High moving costs should *help* collusion, because they trap tenants with incumbent landlords — the incumbent can raise rent without losing everyone. But tight supply should *hurt* collusion, because it caps how far prices can rise before tenants exit to the outside option. What my results suggest is that in this setup, those two forces roughly cancel out. The net effect on the concentration-price slope is zero.
+
+In the plot, each colored line is a different friction level. They're on top of each other. The slope of price versus competition is basically identical whether moving costs are high or low, whether supply is tight or loose.
+
+That's what I mean when I say the core oligopoly intuition survives.
+:::
+
+---
+
+## Implications {.smaller}
+
+::: {.columns}
+::: {.column width="60%"}
+**Economic:** the dominant lever for algorithmic pricing power in rental housing is **market concentration**, not housing-specific frictions.
+
+**Policy:** merger scrutiny and entry promotion matter more than friction-specific interventions. The RealPage case itself is consistent with this — but the *underlying risk factor* is the same structural thing antitrust has always worried about.
+
+**Methods contribution:** the Calvano *et al.* result is **robust** to a richer, housing-specific environment (leases, capacity, heterogeneous tenants). It's not an artifact of Bertrand simplifications.
+
+**Empirical echo:** Assad 2024 found duopoly margins rose **28%** in German gas-station markets after algorithmic pricing adoption — and *no* effect in local monopolies. Same pattern, real market.
+:::
+::: {.column width="40%"}
+**Key numbers:**
+
+- PPO markup at $N=2$: **≥ 14× baseline** (capped)
+- PPO markup at $N=20$: **~ 1× baseline**
+- $\log(N)$ elasticity: **≈ −1.18** (doubling $N$ → −55%)
+- Cost pass-through: **0.08 – 0.22** (mostly insignificant)
+- Friction interactions: **all ≈ 0**
+:::
+:::
+
+::: notes
+[TAKEAWAYS — 65 sec]
+
+So what do I take away from this.
+
+Economically: the dominant lever for algorithmic pricing power is concentration. Not moving costs, not supply tightness, not demand elasticity. The number of competing landlords is what determines whether a shared algorithm can extract rents.
+
+For policy: that points toward merger scrutiny and entry promotion as the main tools — the classic antitrust toolkit — rather than friction-specific interventions. The DOJ case is consistent with this, but my results say the underlying risk factor is the same structural thing antitrust has always worried about in any oligopoly.
+
+Methodologically: I add to the existing literature by showing Calvano and friends' result holds up in a much richer environment — leases, capacity, real income distributions, moving costs. The basic finding isn't a quirk of stylized Bertrand setups.
+
+And worth noting: Assad and coauthors found the same pattern in real markets. In the German retail gasoline market, duopoly margins rose 28 percent after algorithmic pricing was adopted — and there was no effect in local monopolies. Same concentration-dependence, in real data.
+:::
+
+---
+
+## Limitations & what's next {.smaller}
+
+**Limitations:**
+
+- **Single training seed per configuration** (multi-seed replication coming in final version).
+- **Full adoption.** Every landlord in the sim uses the shared algorithm. Real markets have partial adoption — so my results are an *upper bound* on what one algorithm can do.
+- **Competitive baseline is a heuristic**, not an analytical Nash equilibrium.
+- **The simulation is a simulation.** I'm not claiming to describe Sacramento directly — the contribution is a robustness check on the mechanism, not an external-validity claim.
+
+**Extensions in progress:**
+
+1. **Shared vs. independent** weight comparison (long-running sweep, nearly done)
+2. **Deviation experiments** — force one agent to undercut, watch retaliation (Calvano-style)
+3. **Partial adoption** — mix PPO and rule-based landlords
+
+::: notes
+[LIMITATIONS — 40 sec]
+
+Quickly, the things to push back on. Single training seed per config — multi-seed replication is coming. Full adoption — every landlord in the sim uses the shared algorithm, which is an upper bound on what one platform can do. The competitive baseline is a plausible heuristic, not an analytical Nash. And the whole thing is a simulation; I'm not claiming it describes Sacramento directly. The contribution is a robustness check on the mechanism.
+
+Three extensions in progress. One, a shared-versus-independent-weight comparison — that sweep's almost done. Two, Calvano-style deviation experiments: force one agent to undercut, see if the others punish. Three, partial adoption, where only some landlords use the shared algorithm.
+:::
+
+---
+
+## Thank you {.smaller}
+
+::: {.columns}
+::: {.column width="60%"}
+**Takeaway in one sentence:**
+
+> A shared pricing algorithm in rental housing behaves like a textbook oligopolist — its market power is determined by how many competitors it faces, not by the housing-specific frictions that make rental markets messy.
+
+**Questions?**
+:::
+::: {.column width="40%"}
+**Code & paper:**
+github.com/rowanmorkner/MARL_H-S
+
+*Rowan Morkner*
+:::
+:::
+
+::: notes
+[CLOSE — 20 sec]
+
+In one sentence: a shared pricing algorithm in rental housing behaves like a textbook oligopolist. Its market power is determined almost entirely by how many competitors it faces, not by the housing-specific stuff that's supposed to make rental markets different.
+
+Thank you — happy to take questions.
+:::
