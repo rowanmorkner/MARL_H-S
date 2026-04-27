@@ -36,10 +36,10 @@ kable(summary_tbl,
 
 ```{r, results='asis'}
 #| label: tbl-main-regression
-#| tbl-cap: "How market structure shapes steady-state PPO prices. Dependent variable is log(price). Column (1) pools PPO and baseline conditions with a PPO-by-log(N) interaction. Column (2) keeps only the PPO sample and adds landlord fixed effects. Column (3) drops the highest marginal-cost level (MC = 500) as a robustness check. Standard errors clustered at the experiment level."
+#| tbl-cap: "How market structure shapes steady-state PPO prices. Dependent variable is log(price). Column (1) pools PPO and baseline conditions with a PPO-by-log(N) interaction. Column (2) keeps only the PPO sample and adds landlord fixed effects. Standard errors clustered at the experiment level."
 
 reg_pooled <- feols(
-  log_price ~ is_ippo * log_N + log_mc + log_movcost + log_esr + log_ps,
+  log_price ~ is_ppo * log_N + log_mc + log_movcost + log_esr + log_ps,
   data = landlord_means,
   cluster = ~experiment_id
 )
@@ -50,15 +50,9 @@ reg_ippo <- feols(
   cluster = ~experiment_id
 )
 
-reg_ippo_robust <- feols(
-  log_price ~ log_N + log_mc + log_movcost + log_esr + log_ps | landlord_id,
-  data = ippo_means |> filter(num_landlords != 2),
-  cluster = ~experiment_id
-)
-
 etable(
-  reg_pooled, reg_ippo, reg_ippo_robust,
-  headers = c("Pooled + Interaction", "IPPO (Landlord FE)", "IPPO (FE, drop N=2)"),
+  reg_pooled, reg_ippo,
+  headers = c("Pooled + Interaction", "IPPO (Landlord FE)"),
   signif.code = c("***"=0.01, "**"=0.05, "*"=0.10),
   fitstat = ~ n + r2 + wr2,
   style.tex = style.tex("aer"),

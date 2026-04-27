@@ -306,7 +306,7 @@ $$
 
 where $p_{ij}$ is the mean steady-state price set by landlord $i$ in configuration $j$, $N_j$ is the number of landlords, and the remaining regressors are the swept market-structure parameters. $\alpha_i$ are landlord fixed effects (included in the within-IPPO specifications), and standard errors are clustered at the experiment level. Unobserved determinants of landlord-specific pricing behavior (for example, weight-initialization noise in the shared policy or draws of the tenant population that make certain landlords more attractive at random) are absorbed by $\alpha_i$ and the residual $\varepsilon_{ij}$.
 
-@tbl-main-regression reports three specifications. Column (1) pools both conditions and identifies the PPO effect via the `PPO Agent` indicator and its interaction with $\log(N)$. Column (2) restricts to the IPPO sample and adds landlord fixed effects, which absorb time-invariant landlord heterogeneity; the `PPO Agent` indicator drops because it is constant within this subsample. Column (3) further drops the highest marginal-cost level ($c = 500$) as a robustness check. The PPO-conditional elasticity of price with respect to $N$ is large and negative in all specifications. In the pooled model (column 1) the baseline $\log(N)$ slope is small and slightly positive ($+0.08$), while the `PPO Agent` $\times \log(N)$ interaction is $-1.25$, so the implied PPO slope is $-1.18$. The within-IPPO specifications give $\hat{\beta}_N = -1.18$ (column 2) and $-1.15$ (column 3), consistent with the pooled implied slope. Taken together, a doubling of $N$ reduces the PPO price by roughly 55\% ($1 - 2^{-1.18} \approx 0.56$). Marginal-cost pass-through into log price is modest: $\hat{\beta}_c$ ranges from $0.08$ (pooled) to $0.17$ (IPPO FE) to $0.22$ (IPPO, dropping $c=500$), and is statistically indistinguishable from zero in the pooled and robustness specifications. Pass-through therefore lies well below unity, consistent with PPO agents pricing largely on market structure rather than on costs. One caveat on the interpretation: at $N = 2$ every PPO price pins to the \$10,000 action-space cap regardless of marginal cost, so roughly a quarter of the sample has zero cost pass-through by construction; this mechanically deflates $\hat{\beta}_c$. The fact that the robustness estimate (dropping the highest $c$ level) rises to $0.22$ is consistent with some of this attenuation unwinding when the most cap-saturated configurations are excluded. Pass-through is therefore unlikely to be literally zero, but the weight of evidence is that it is meaningfully below unity rather than near-complete. The `PPO Agent` $\times \log(N)$ interaction in column (1) is large, negative, and precisely estimated: the concentration effect operates almost entirely through the PPO condition, as expected given the competitive baseline's near-flat relationship with $N$.
+@tbl-main-regression reports two specifications. Column (1) pools both conditions and identifies the PPO effect via the `PPO Agent` indicator and its interaction with $\log(N)$. Column (2) restricts to the IPPO sample and adds landlord fixed effects, which absorb time-invariant landlord heterogeneity; the `PPO Agent` indicator drops because it is constant within this subsample. The PPO-conditional elasticity of price with respect to $N$ is large and negative in both specifications. In the pooled model (column 1) the baseline $\log(N)$ slope is small and slightly positive ($+0.08$), while the `PPO Agent` $\times \log(N)$ interaction is $-1.25$, so the implied PPO slope is $-1.18$. The within-IPPO specification gives $\hat{\beta}_N = -1.18$ (column 2), consistent with the pooled implied slope. Taken together, a doubling of $N$ reduces the PPO price by roughly 55\% ($1 - 2^{-1.18} \approx 0.56$). Marginal-cost pass-through into log price is modest: $\hat{\beta}_c$ is $0.08$ (pooled) and $0.17$ (IPPO FE), statistically indistinguishable from zero in the pooled specification. Pass-through therefore lies well below unity, consistent with PPO agents pricing largely on market structure rather than on costs. One caveat on the interpretation: at $N = 2$ every PPO price pins to the \$10,000 action-space cap regardless of marginal cost, so roughly a quarter of the sample has zero cost pass-through by construction; this mechanically deflates $\hat{\beta}_c$. Pass-through is therefore unlikely to be literally zero, but the weight of evidence is that it is meaningfully below unity rather than near-complete. The `PPO Agent` $\times \log(N)$ interaction in column (1) is large, negative, and precisely estimated: the concentration effect operates almost entirely through the PPO condition, as expected given the competitive baseline's near-flat relationship with $N$.
 
 ### Friction Interactions
 
@@ -424,37 +424,37 @@ All figures and tables referenced in the text are collected in this section in t
 
 ## Main Regression {.unnumbered}
 
-::: {#tbl-main-regression .cell tbl-cap='How market structure shapes steady-state PPO prices. Dependent variable is log(price). Column (1) pools PPO and baseline conditions with a PPO-by-log(N) interaction. Column (2) keeps only the PPO sample and adds landlord fixed effects. Column (3) drops the highest marginal-cost level (MC = 500) as a robustness check. Standard errors clustered at the experiment level.'}
+::: {#tbl-main-regression .cell tbl-cap='How market structure shapes steady-state PPO prices. Dependent variable is log(price). Column (1) pools PPO and baseline conditions with a PPO-by-log(N) interaction. Column (2) keeps only the PPO sample and adds landlord fixed effects. Standard errors clustered at the experiment level.'}
 \begingroup
 \centering
-\begin{tabular}{lccc}
+\begin{tabular}{lcc}
    \toprule
-    & \multicolumn{3}{c}{log\_price}\\
-                              & Pooled + Interaction & IPPO (Landlord FE) & IPPO (FE, drop MC=500) \\   
-                              & (1)                  & (2)                & (3)\\  
+    & \multicolumn{2}{c}{log\_price}\\
+                              & Pooled + Interaction & IPPO (Landlord FE) \\   
+                              & (1)                  & (2)\\  
    \midrule 
-   Constant                   & 3.410$^{***}$        &                    &   \\   
-                              & (0.6109)             &                    &   \\   
-   PPO Agent                  & 3.731$^{***}$        &                    &   \\   
-                              & (0.1069)             &                    &   \\   
-   log(N)                     & 0.0766$^{***}$       & -1.177$^{***}$     & -1.149$^{***}$\\   
-                              & (0.0121)             & (0.0394)           & (0.0489)\\   
-   log(Marginal Cost)         & 0.0832               & 0.1663$^{*}$       & 0.2187\\   
-                              & (0.0517)             & (0.0949)           & (0.1510)\\   
-   log(Moving Cost)           & 0.0390               & 0.0896             & 0.0617\\   
-                              & (0.0521)             & (0.0967)           & (0.1219)\\   
-   log(Excess Supply Ratio)   & -0.4398$^{***}$      & -0.4109$^{***}$    & -0.4164$^{***}$\\   
-                              & (0.0356)             & (0.0681)           & (0.0869)\\   
-   log(Price Sensitivity)     & -0.1883$^{***}$      & -0.3648$^{***}$    & -0.4183$^{***}$\\   
-                              & (0.0521)             & (0.0967)           & (0.1219)\\   
-   PPO Agent $\times$ log(N)  & -1.253$^{***}$       &                    &   \\   
-                              & (0.0433)             &                    &   \\   
+   Constant                   & 3.410$^{***}$        &   \\   
+                              & (0.6109)             &   \\   
+   PPO Agent                  & 3.731$^{***}$        &   \\   
+                              & (0.1069)             &   \\   
+   log(N)                     & 0.0766$^{***}$       & -1.177$^{***}$\\   
+                              & (0.0121)             & (0.0394)\\   
+   log(Marginal Cost)         & 0.0832               & 0.1663$^{*}$\\   
+                              & (0.0517)             & (0.0949)\\   
+   log(Moving Cost)           & 0.0390               & 0.0896\\   
+                              & (0.0521)             & (0.0967)\\   
+   log(Excess Supply Ratio)   & -0.4398$^{***}$      & -0.4109$^{***}$\\   
+                              & (0.0356)             & (0.0681)\\   
+   log(Price Sensitivity)     & -0.1883$^{***}$      & -0.3648$^{***}$\\   
+                              & (0.0521)             & (0.0967)\\   
+   PPO Agent $\times$ log(N)  & -1.253$^{***}$       &   \\   
+                              & (0.0433)             &   \\   
     \\
-   Observations               & 2,664                & 1,332              & 888\\  
-   R$^2$                      & 0.85788              & 0.83882            & 0.83893\\  
-   Within R$^2$               &                      & 0.77438            & 0.77635\\  
+   Observations               & 2,664                & 1,332\\  
+   R$^2$                      & 0.85788              & 0.83882\\  
+   Within R$^2$               &                      & 0.77438\\  
     \\
-   Landlord fixed effects     &                      & $\checkmark$       & $\checkmark$\\   
+   Landlord fixed effects     &                      & $\checkmark$\\   
    \bottomrule
 \end{tabular}
 \par\endgroup

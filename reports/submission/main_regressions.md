@@ -264,12 +264,34 @@ summary(reg_ippo)
 
 
 ``` r
-reg_frictions <- feols(
-  log_price ~ log_N * (log_movcost + log_esr) + log_mc + log_ps | landlord_id,
+# One model per friction, each interacting log(N) with a single friction term.
+reg_moving <- feols(
+  log_price ~ log_N * log_movcost + log_mc + log_esr + log_ps | landlord_id,
   data = ippo_means,
   cluster = ~experiment_id
 )
-summary(reg_frictions)
+reg_esr <- feols(
+  log_price ~ log_N * log_esr + log_mc + log_movcost + log_ps | landlord_id,
+  data = ippo_means,
+  cluster = ~experiment_id
+)
+reg_ps <- feols(
+  log_price ~ log_N * log_ps + log_mc + log_movcost + log_esr | landlord_id,
+  data = ippo_means,
+  cluster = ~experiment_id
+)
+
+# Wald (F) tests on the interaction term in each specification.
+wald_moving <- wald(reg_moving, "log_N:log_movcost", print = FALSE)
+wald_esr    <- wald(reg_esr,    "log_N:log_esr",     print = FALSE)
+wald_ps     <- wald(reg_ps,     "log_N:log_ps",      print = FALSE)
+
+# Combined effect of log(N) at the mean of the interacting friction.
+comb_moving <- coef(reg_moving)["log_N"] + coef(reg_moving)["log_N:log_movcost"] * mean(ippo_means$log_movcost)
+comb_esr    <- coef(reg_esr)["log_N"]    + coef(reg_esr)["log_N:log_esr"]        * mean(ippo_means$log_esr)
+comb_ps     <- coef(reg_ps)["log_N"]     + coef(reg_ps)["log_N:log_ps"]          * mean(ippo_means$log_ps)
+
+summary(reg_moving)
 ```
 
 ```
@@ -278,48 +300,60 @@ summary(reg_frictions)
 ## Fixed-effects: landlord_id: 20
 ## Standard-errors: Clustered (experiment_id) 
 ##                    Estimate Std. Error   t value   Pr(>|t|)    
-## log_N             -0.891470   0.863915 -1.031895 0.30386318    
-## log_movcost        0.274172   0.282862  0.969279 0.33404251    
-## log_esr           -0.235546   0.190988 -1.233307 0.21948469    
-## log_mc             0.166307   0.094092  1.767492 0.07927881 .  
-## log_ps            -0.364774   0.096921 -3.763619 0.00024375 ***
-## log_N:log_movcost -0.073951   0.117055 -0.631759 0.52855287    
-## log_N:log_esr     -0.070244   0.079982 -0.878241 0.38128626    
+## log_N             -0.662238   0.826109 -0.801634 4.2409e-01    
+## log_movcost        0.274172   0.285796  0.959326 3.3901e-01    
+## log_mc             0.166307   0.094751  1.755195 8.1367e-02 .  
+## log_esr           -0.410917   0.068059 -6.037623 1.2813e-08 ***
+## log_ps            -0.364774   0.096657 -3.773908 2.3479e-04 ***
+## log_N:log_movcost -0.073951   0.117887 -0.627303 5.3146e-01    
 ## ---
 ## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
-## RMSE: 0.355164     Adj. R2: 0.836685
-##                  Within R2: 0.775865
+## RMSE: 0.355942     Adj. R2: 0.836094
+##                  Within R2: 0.774882
 ```
 
-## 3d. Robustness: Excluding MC=500
-
-
 ``` r
-ippo_robust <- ippo_means %>% filter(marginal_cost != 500)
-
-reg_ippo_robust <- feols(
-  log_price ~ log_N + log_mc + log_movcost + log_esr + log_ps | landlord_id,
-  data = ippo_robust,
-  cluster = ~experiment_id
-)
-summary(reg_ippo_robust)
+summary(reg_esr)
 ```
 
 ```
 ## OLS estimation, Dep. Var.: log_price
-## Observations: 888
+## Observations: 1,332
 ## Fixed-effects: landlord_id: 20
 ## Standard-errors: Clustered (experiment_id) 
-##              Estimate Std. Error    t value   Pr(>|t|)    
-## log_N       -1.149476   0.048879 -23.516804  < 2.2e-16 ***
-## log_mc       0.218716   0.151002   1.448430 1.5079e-01    
-## log_movcost  0.061668   0.121913   0.505835 6.1414e-01    
-## log_esr     -0.416366   0.086856  -4.793768 6.0424e-06 ***
-## log_ps      -0.418347   0.121913  -3.431534 8.9016e-04 ***
+##                Estimate Std. Error   t value   Pr(>|t|)    
+## log_N         -1.406660   0.274346 -5.127322 9.3848e-07 ***
+## log_esr       -0.235546   0.191518 -1.229894 2.2076e-01    
+## log_mc         0.166307   0.094247  1.764583 7.9769e-02 .  
+## log_movcost    0.089547   0.097000  0.923157 3.5748e-01    
+## log_ps        -0.364774   0.097000 -3.760546 2.4649e-04 ***
+## log_N:log_esr -0.070244   0.080128 -0.876647 3.8215e-01    
 ## ---
 ## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
-## RMSE: 0.349473     Adj. R2: 0.834456
-##                  Within R2: 0.776353
+## RMSE: 0.355558     Adj. R2: 0.836447
+##                  Within R2: 0.775367
+```
+
+``` r
+summary(reg_ps)
+```
+
+```
+## OLS estimation, Dep. Var.: log_price
+## Observations: 1,332
+## Fixed-effects: landlord_id: 20
+## Standard-errors: Clustered (experiment_id) 
+##               Estimate Std. Error   t value   Pr(>|t|)    
+## log_N        -0.942036   0.514150 -1.832219 6.8999e-02 .  
+## log_ps       -0.502772   0.287217 -1.750496 8.2177e-02 .  
+## log_mc        0.166307   0.094621  1.757614 8.0953e-02 .  
+## log_movcost   0.089547   0.096424  0.928672 3.5462e-01    
+## log_esr      -0.410917   0.067912 -6.050717 1.2010e-08 ***
+## log_N:log_ps  0.055274   0.118153  0.467822 6.4062e-01    
+## ---
+## Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
+## RMSE: 0.356116     Adj. R2: 0.835934
+##                  Within R2: 0.774662
 ```
 
 
@@ -330,8 +364,8 @@ summary(reg_ippo_robust)
 
 ``` r
 etable(
-  reg_pooled, reg_ippo, reg_ippo_robust,
-  headers = c("Pooled OLS", "IPPO (FE)", "IPPO (FE, robust)"),
+  reg_pooled, reg_ippo,
+  headers = c("Pooled OLS", "IPPO (FE)"),
   title = "Table 1: Determinants of Equilibrium Rental Prices",
   notes = c(
     "Dependent variable: log(price). Steady-state observations (t >= 120).",
@@ -361,26 +395,6 @@ S.E.: Clustered                by: experiment_id   by: experiment_id
 Observations                               2,664               1,332
 R2                                       0.85788             0.83882
 Within R2                                     --             0.77438
-
-                                 reg_ippo_robust
-                               IPPO (FE, robust)
-Dependent Var.:                       log(Price)
-                                                
-Constant                                        
-IPPO (=1)                                       
-log(N Landlords)              -1.149*** (0.0489)
-log(Marginal Cost)               0.2187 (0.1510)
-log(Moving Cost)                 0.0617 (0.1219)
-log(ESR)                     -0.4164*** (0.0869)
-log(Price Sensitivity)       -0.4183*** (0.1219)
-IPPO (=1) x log(N Landlords)                    
-Fixed-Effects:               -------------------
-landlord_id                                  Yes
-____________________________ ___________________
-S.E.: Clustered                by: experiment_id
-Observations                                 888
-R2                                       0.83893
-Within R2                                0.77635
 ---
 Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 
@@ -389,55 +403,91 @@ Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 
 ``` r
 etable(
-  reg_ippo, reg_frictions,
-  headers = c("Base IPPO (FE)", "Friction Interactions (FE)"),
+  reg_moving, reg_esr, reg_ps,
+  headers = c("Moving Cost", "Supply Ratio", "Price Sens."),
+  extralines = list(
+    "Wald F (interaction)" = sprintf("%.2f", c(wald_moving$stat, wald_esr$stat, wald_ps$stat)),
+    "Wald p-value"         = sprintf("%.3f", c(wald_moving$p,    wald_esr$p,    wald_ps$p)),
+    "Combined log(N) effect at mean" = sprintf("%.3f", c(comb_moving, comb_esr, comb_ps))
+  ),
   title = "Table 2: Friction Interactions with Market Concentration",
   notes = c(
     "Dependent variable: log(price). IPPO condition only.",
-    "Steady-state landlord-level means. Landlord FE included.",
+    "Each column interacts log(N) with a single friction. Landlord FE included.",
     "Standard errors clustered at experiment level."
   ),
   tex = FALSE
 )
 ```
 
-                                               reg_ippo
-                                         Base IPPO (FE)
-Dependent Var.:                              log(Price)
-                                                       
-log(N Landlords)                     -1.177*** (0.0394)
-log(Marginal Cost)                     0.1663. (0.0949)
-log(Moving Cost)                        0.0896 (0.0967)
-log(ESR)                            -0.4109*** (0.0681)
-log(Price Sensitivity)              -0.3648*** (0.0967)
-log(N Landlords) x log(Moving Cost)                    
-log(N Landlords) x log(ESR)                            
-Fixed-Effects:                      -------------------
-landlord_id                                         Yes
-___________________________________ ___________________
-S.E.: Clustered                       by: experiment_id
-Observations                                      1,332
-R2                                              0.83882
-Within R2                                       0.77438
+                                                   reg_moving
+                                                  Moving Cost
+Dependent Var.:                                    log(Price)
+                                                             
+log(N Landlords)                             -0.6622 (0.8261)
+log(Moving Cost)                              0.2742 (0.2858)
+log(Marginal Cost)                           0.1663. (0.0948)
+log(ESR)                                  -0.4109*** (0.0681)
+log(Price Sensitivity)                    -0.3648*** (0.0967)
+log(N Landlords) x log(Moving Cost)          -0.0740 (0.1179)
+log(N Landlords) x log(ESR)                                  
+log(N Landlords) x log(Price Sensitivity)                    
+Wald F (interaction)                                     0.39
+Wald p-value                                            0.531
+Combined log(N) effect at mean                         -1.177
+Fixed-Effects:                            -------------------
+landlord_id                                               Yes
+________________________________________  ___________________
+S.E.: Clustered                             by: experiment_id
+Observations                                            1,332
+R2                                                    0.83917
+Within R2                                             0.77488
 
-                                                 reg_frictions
-                                    Friction Interactions (FE)
-Dependent Var.:                                     log(Price)
-                                                              
-log(N Landlords)                              -0.8915 (0.8639)
-log(Marginal Cost)                            0.1663. (0.0941)
-log(Moving Cost)                               0.2742 (0.2829)
-log(ESR)                                      -0.2355 (0.1910)
-log(Price Sensitivity)                     -0.3648*** (0.0969)
-log(N Landlords) x log(Moving Cost)           -0.0740 (0.1171)
-log(N Landlords) x log(ESR)                   -0.0702 (0.0800)
-Fixed-Effects:                             -------------------
-landlord_id                                                Yes
-___________________________________        ___________________
-S.E.: Clustered                              by: experiment_id
-Observations                                             1,332
-R2                                                     0.83988
-Within R2                                              0.77587
+                                                      reg_esr
+                                                 Supply Ratio
+Dependent Var.:                                    log(Price)
+                                                             
+log(N Landlords)                           -1.407*** (0.2743)
+log(Moving Cost)                              0.0896 (0.0970)
+log(Marginal Cost)                           0.1663. (0.0943)
+log(ESR)                                     -0.2355 (0.1915)
+log(Price Sensitivity)                    -0.3648*** (0.0970)
+log(N Landlords) x log(Moving Cost)                          
+log(N Landlords) x log(ESR)                  -0.0702 (0.0801)
+log(N Landlords) x log(Price Sensitivity)                    
+Wald F (interaction)                                     0.77
+Wald p-value                                            0.381
+Combined log(N) effect at mean                         -1.177
+Fixed-Effects:                            -------------------
+landlord_id                                               Yes
+________________________________________  ___________________
+S.E.: Clustered                             by: experiment_id
+Observations                                            1,332
+R2                                                    0.83952
+Within R2                                             0.77537
+
+                                                       reg_ps
+                                                  Price Sens.
+Dependent Var.:                                    log(Price)
+                                                             
+log(N Landlords)                            -0.9420. (0.5142)
+log(Moving Cost)                              0.0896 (0.0964)
+log(Marginal Cost)                           0.1663. (0.0946)
+log(ESR)                                  -0.4109*** (0.0679)
+log(Price Sensitivity)                      -0.5028. (0.2872)
+log(N Landlords) x log(Moving Cost)                          
+log(N Landlords) x log(ESR)                                  
+log(N Landlords) x log(Price Sensitivity)     0.0553 (0.1182)
+Wald F (interaction)                                     0.22
+Wald p-value                                            0.640
+Combined log(N) effect at mean                         -1.177
+Fixed-Effects:                            -------------------
+landlord_id                                               Yes
+________________________________________  ___________________
+S.E.: Clustered                             by: experiment_id
+Observations                                            1,332
+R2                                                    0.83902
+Within R2                                             0.77466
 ---
 Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 
@@ -447,10 +497,11 @@ Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 
 ``` r
 reg_list <- list(
-  pooled      = reg_pooled,
-  ippo_fe     = reg_ippo,
-  ippo_robust = reg_ippo_robust,
-  frictions   = reg_frictions
+  pooled     = reg_pooled,
+  ippo_fe    = reg_ippo,
+  fric_move  = reg_moving,
+  fric_esr   = reg_esr,
+  fric_ps    = reg_ps
 )
 saveRDS(reg_list, file = "main_regressions.rds")
 saveRDS(summary_condition, file = "summary_by_condition.rds")
