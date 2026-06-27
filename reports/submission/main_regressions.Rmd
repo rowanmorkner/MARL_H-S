@@ -170,25 +170,36 @@ summary(reg_ippo)
 ## 3c. Friction Interactions
 
 ```{r reg-frictions}
-reg_frictions <- feols(
-  log_price ~ log_N * (log_movcost + log_esr) + log_mc + log_ps | landlord_id,
+# One model per friction, each interacting log(N) with a single friction term.
+reg_moving <- feols(
+  log_price ~ log_N * log_movcost + log_mc + log_esr + log_ps | landlord_id,
   data = ippo_means,
   cluster = ~experiment_id
 )
-summary(reg_frictions)
-```
-
-## 3d. Robustness: Excluding MC=500
-
-```{r reg-robust}
-ippo_robust <- ippo_means %>% filter(marginal_cost != 500)
-
-reg_ippo_robust <- feols(
-  log_price ~ log_N + log_mc + log_movcost + log_esr + log_ps | landlord_id,
-  data = ippo_robust,
+reg_esr <- feols(
+  log_price ~ log_N * log_esr + log_mc + log_movcost + log_ps | landlord_id,
+  data = ippo_means,
   cluster = ~experiment_id
 )
-summary(reg_ippo_robust)
+reg_ps <- feols(
+  log_price ~ log_N * log_ps + log_mc + log_movcost + log_esr | landlord_id,
+  data = ippo_means,
+  cluster = ~experiment_id
+)
+
+# Wald (F) tests on the interaction term in each specification.
+wald_moving <- wald(reg_moving, "log_N:log_movcost", print = FALSE)
+wald_esr    <- wald(reg_esr,    "log_N:log_esr",     print = FALSE)
+wald_ps     <- wald(reg_ps,     "log_N:log_ps",      print = FALSE)
+
+# Combined effect of log(N) at the mean of the interacting friction.
+comb_moving <- coef(reg_moving)["log_N"] + coef(reg_moving)["log_N:log_movcost"] * mean(ippo_means$log_movcost)
+comb_esr    <- coef(reg_esr)["log_N"]    + coef(reg_esr)["log_N:log_esr"]        * mean(ippo_means$log_esr)
+comb_ps     <- coef(reg_ps)["log_N"]     + coef(reg_ps)["log_N:log_ps"]          * mean(ippo_means$log_ps)
+
+summary(reg_moving)
+summary(reg_esr)
+summary(reg_ps)
 ```
 
 
@@ -198,8 +209,8 @@ summary(reg_ippo_robust)
 
 ```{r table-main, results='asis'}
 etable(
-  reg_pooled, reg_ippo, reg_ippo_robust,
-  headers = c("Pooled OLS", "IPPO (FE)", "IPPO (FE, robust)"),
+  reg_pooled, reg_ippo,
+  headers = c("Pooled OLS", "IPPO (FE)"),
   title = "Table 1: Determinants of Equilibrium Rental Prices",
   notes = c(
     "Dependent variable: log(price). Steady-state observations (t >= 120).",
@@ -214,12 +225,17 @@ etable(
 
 ```{r table-frictions, results='asis'}
 etable(
-  reg_ippo, reg_frictions,
-  headers = c("Base IPPO (FE)", "Friction Interactions (FE)"),
+  reg_moving, reg_esr, reg_ps,
+  headers = c("Moving Cost", "Supply Ratio", "Price Sens."),
+  extralines = list(
+    "Wald F (interaction)" = sprintf("%.2f", c(wald_moving$stat, wald_esr$stat, wald_ps$stat)),
+    "Wald p-value"         = sprintf("%.3f", c(wald_moving$p,    wald_esr$p,    wald_ps$p)),
+    "Combined log(N) effect at mean" = sprintf("%.3f", c(comb_moving, comb_esr, comb_ps))
+  ),
   title = "Table 2: Friction Interactions with Market Concentration",
   notes = c(
     "Dependent variable: log(price). IPPO condition only.",
-    "Steady-state landlord-level means. Landlord FE included.",
+    "Each column interacts log(N) with a single friction. Landlord FE included.",
     "Standard errors clustered at experiment level."
   ),
   tex = FALSE
@@ -231,13 +247,16 @@ etable(
 
 ```{r save-outputs}
 reg_list <- list(
-  pooled      = reg_pooled,
-  ippo_fe     = reg_ippo,
-  ippo_robust = reg_ippo_robust,
-  frictions   = reg_frictions
+  pooled     = reg_pooled,
+  ippo_fe    = reg_ippo,
+  fric_move  = reg_moving,
+  fric_esr   = reg_esr,
+  fric_ps    = reg_ps
 )
 saveRDS(reg_list, file = "main_regressions.rds")
 saveRDS(summary_condition, file = "summary_by_condition.rds")
 saveRDS(summary_cond_N, file = "summary_by_condition_N.rds")
 saveRDS(lerner_by_N, file = "lerner_by_N.rds")
 ```
+
+

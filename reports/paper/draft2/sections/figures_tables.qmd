@@ -1,0 +1,176 @@
+<!-- Figures and Tables section - consolidated at end of paper per revision request. -->
+
+All figures and tables referenced in the text are collected in this section in the order in which they are cited. Each appears on its own page. Data are drawn from the steady-state window ($t \geq 120$ months, i.e., after the initial ten simulated years of transient dynamics) of the full-factorial 144-configuration sweep described in Section 4.
+
+\clearpage
+
+## Summary Statistics {.unnumbered}
+
+```{r}
+#| label: tbl-summary
+#| tbl-cap: "Steady-state summary statistics by pricing condition and number of landlords ($t \\geq 120$). PPO Agents refers to the trained shared-parameter IPPO policy (`condition = control`); Competitive Baseline refers to the occupancy-rule agent (`condition = baseline`). Observations are landlord-month panel cells."
+
+summary_tbl <- both_panel |>
+  mutate(condition = ifelse(condition == "control", "PPO Agents", "Competitive Baseline")) |>
+  group_by(Condition = condition, N = num_landlords) |>
+  summarise(
+    `Mean Price`   = round(mean(price), 0),
+    `SD Price`     = round(sd(price), 0),
+    `Occupancy`    = round(mean(occupancy), 3),
+    `Vacancy`      = round(mean(vacancy_rate), 3),
+    `Lerner Index` = round(mean((price - marginal_cost) / price), 3),
+    `Profit`       = round(mean(profit), 0),
+    Observations   = format(n(), big.mark = ","),
+    .groups = "drop"
+  ) |>
+  arrange(Condition, N)
+
+kable(summary_tbl,
+      align = c("l", "r", "r", "r", "r", "r", "r", "r", "r"),
+      booktabs = TRUE)
+```
+
+\clearpage
+
+## Main Regression {.unnumbered}
+
+```{r, results='asis'}
+#| label: tbl-main-regression
+#| tbl-cap: "How market structure shapes steady-state PPO prices. Dependent variable is log(price). Column (1) pools PPO and baseline conditions with a PPO-by-log(N) interaction. Column (2) keeps only the PPO sample and adds landlord fixed effects. Standard errors clustered at the experiment level."
+
+reg_pooled <- feols(
+  log_price ~ is_ppo * log_N + log_mc + log_movcost + log_esr + log_ps,
+  data = landlord_means,
+  cluster = ~experiment_id
+)
+
+reg_ippo <- feols(
+  log_price ~ log_N + log_mc + log_movcost + log_esr + log_ps | landlord_id,
+  data = ippo_means,
+  cluster = ~experiment_id
+)
+
+etable(
+  reg_pooled, reg_ippo,
+  headers = c("Pooled + Interaction", "IPPO (Landlord FE)"),
+  signif.code = c("***"=0.01, "**"=0.05, "*"=0.10),
+  fitstat = ~ n + r2 + wr2,
+  style.tex = style.tex("aer"),
+  tex = TRUE
+)
+```
+
+\clearpage
+
+## Friction Interactions {.unnumbered}
+
+```{r, results='asis'}
+#| label: tbl-friction-regression
+#| tbl-cap: "Testing whether housing frictions change how concentration affects PPO prices. Each column interacts log(N) with one friction, on the IPPO sample with landlord fixed effects and experiment-level clustered standard errors. The Wald F-statistic (bottom rows) tests the joint null that the interaction coefficient is zero. Failing to reject means frictions don't meaningfully change the concentration-price slope. The `Combined effect at mean' row gives $\\hat{\\beta}_N + \\hat{\\beta}_{\\text{interaction}} \\cdot \\bar{x}$, i.e. the total log(N) effect evaluated at the sample mean of the interacting friction."
+
+reg_moving <- feols(
+  log_price ~ log_N * log_movcost + log_mc + log_esr + log_ps | landlord_id,
+  data = ippo_means,
+  cluster = ~experiment_id
+)
+reg_esr <- feols(
+  log_price ~ log_N * log_esr + log_mc + log_movcost + log_ps | landlord_id,
+  data = ippo_means,
+  cluster = ~experiment_id
+)
+reg_ps <- feols(
+  log_price ~ log_N * log_ps + log_mc + log_movcost + log_esr | landlord_id,
+  data = ippo_means,
+  cluster = ~experiment_id
+)
+
+# Wald (F) tests on the interaction term in each specification.
+wald_moving <- wald(reg_moving, "log_N:log_movcost", print = FALSE)
+wald_esr    <- wald(reg_esr,    "log_N:log_esr",     print = FALSE)
+wald_ps     <- wald(reg_ps,     "log_N:log_ps",      print = FALSE)
+
+# Combined effect of log(N) at the mean of the interacting friction.
+comb_moving <- coef(reg_moving)["log_N"] + coef(reg_moving)["log_N:log_movcost"] * mean(ippo_means$log_movcost)
+comb_esr    <- coef(reg_esr)["log_N"]    + coef(reg_esr)["log_N:log_esr"]        * mean(ippo_means$log_esr)
+comb_ps     <- coef(reg_ps)["log_N"]     + coef(reg_ps)["log_N:log_ps"]          * mean(ippo_means$log_ps)
+
+etable(
+  reg_moving, reg_esr, reg_ps,
+  headers = c("Moving Cost", "Supply Ratio", "Price Sens."),
+  extralines = list(
+    "Wald F (interaction)" = sprintf("%.2f", c(wald_moving$stat, wald_esr$stat, wald_ps$stat)),
+    "Wald p-value"         = sprintf("%.3f", c(wald_moving$p,    wald_esr$p,    wald_ps$p)),
+    "Combined log(N) effect at mean" = sprintf("%.3f", c(comb_moving, comb_esr, comb_ps))
+  ),
+  signif.code = c("***"=0.01, "**"=0.05, "*"=0.10),
+  fitstat = ~ n + r2 + wr2,
+  style.tex = style.tex("aer"),
+  tex = TRUE
+)
+```
+
+\clearpage
+
+## Price Premium by Market Structure {.unnumbered}
+
+```{r}
+#| label: fig-price-by-n
+#| fig-cap: "Mean steady-state price by number of landlords and pricing condition. PPO agents learn prices above the competitive baseline at most market concentrations, with the premium declining as competition increases."
+#| out-width: 100%
+include_fig("fig01_price_by_n_condition.png")
+```
+
+\clearpage
+
+## Price Distributions {.unnumbered}
+
+```{r}
+#| label: fig-density
+#| fig-cap: "Density of steady-state prices by condition and number of landlords. PPO price distributions are right-skewed and shift leftward as N increases, while baseline prices cluster tightly near competitive levels."
+#| out-width: 100%
+include_fig("fig02_price_density.png")
+```
+
+\clearpage
+
+## Convergence Dynamics {.unnumbered}
+
+```{r}
+#| label: fig-convergence
+#| fig-cap: "Mean market price over time for PPO agents, by number of landlords. Prices converge within approximately 60--80 months, with more concentrated markets converging to higher levels."
+#| out-width: 100%
+include_fig("fig03_price_convergence.png")
+```
+
+\clearpage
+
+## Friction Interaction Effects {.unnumbered}
+
+```{r}
+#| label: fig-friction
+#| fig-cap: "How housing-market frictions moderate the relationship between market concentration and PPO pricing. Each panel shows mean steady-state price by number of landlords, stratified by friction level. The slopes are nearly identical across friction levels within each panel, consistent with the statistically insignificant interaction coefficients in Table 3."
+#| out-width: 100%
+include_fig("fig05_friction_interactions.png")
+```
+
+\clearpage
+
+## Occupancy by Market Structure {.unnumbered}
+
+```{r}
+#| label: fig-occupancy
+#| fig-cap: "Mean occupancy rate by condition and number of landlords. Higher PPO prices are associated with lower occupancy, with the gap narrowing as competition increases."
+#| out-width: 100%
+include_fig("fig06_occupancy_by_n.png")
+```
+
+\clearpage
+
+## Profit by Market Structure {.unnumbered}
+
+```{r}
+#| label: fig-profit
+#| fig-cap: "Mean monthly profit by condition and number of landlords. PPO agents extract substantially higher profits in concentrated markets despite lower occupancy."
+#| out-width: 100%
+include_fig("fig07_profit_by_n.png")
+```

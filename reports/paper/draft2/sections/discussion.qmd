@@ -1,0 +1,53 @@
+<!-- Discussion section -->
+
+The results above show a pretty consistent picture: a shared PPO pricing policy learns inflated prices when deployed across competing landlords in this housing-market simulation, and the size of the premium falls with the number of competitors in a way that barely changes when I vary the housing-specific frictions. This section walks through the economic intuition behind the results, connects them to existing theory and evidence, and lays out the limitations.
+
+## Implications for Algorithmic Pricing in Housing
+
+The finding that a shared pricing algorithm learns rents above competitive levels is directly relevant to the current policy debate around algorithmic pricing in rental markets. The shared-parameter IPPO setup models the hub-and-spoke structure at the center of the DOJ's case against RealPage [@DOJ2024realpage]: a single algorithm trained on pooled market data, issuing pricing recommendations to each competing landlord based on local conditions. In my results, this pricing power is driven almost entirely by how many competing landlords there are. The number of landlords is the dominant predictor of the price premium, and the housing frictions I tested don't meaningfully change that relationship.
+
+The null result on frictions is itself interesting. Some frictions should make collusion easier (high moving costs trap tenants with an incumbent landlord) and others should make it harder (tight supply limits how far prices can rise before running out of renters). It looks like these two effects roughly cancel out in my setup. The interaction coefficients are small compared to the main $\log(N)$ effect and the Wald tests don't reject zero (see @tbl-friction-regression). Moving costs, supply tightness, and demand elasticity shift the level of prices a bit, but they don't change the slope of the concentration-price relationship in any meaningful way.
+
+These results also connect to the tacit-vs.-explicit-collusion distinction (see @sec-glossary). Nothing in the simulation lets landlords send messages, watch each other's policies, or agree to a pricing rule. The algorithm gets to supra-competitive prices purely through the repeated-game dynamics over pooled data and a shared objective. That lines up with the tacit-collusion concern raised by @harrington2018developing and @ezrachi2016virtual: the harm to consumers ends up looking a lot like harm from explicit coordination, even though no provable agreement exists.
+
+The clearest policy implication is that market concentration is the main lever. Friction-specific interventions (rent control that indirectly changes moving costs, or zoning reforms that change supply elasticity) might move the level of prices a bit, but they shouldn't be expected to break the concentration channel that drives algorithmic markups in my results. The tools that do act on that channel are the familiar ones: merger scrutiny, entry promotion, and direct regulation of pricing platforms like what the DOJ is already doing in the RealPage case [@DOJ2024realpage].
+
+## Relationship to Existing Literature
+
+My results mainly work as a robustness check on the existing algorithmic-collusion literature. @calvano2020artificial showed that independent Q-learning agents converge to supra-competitive prices in a simple Bertrand duopoly. This paper asks whether the same thing happens in a much richer environment: lease contracts that lock tenants in for multiple months, capacity constraints that bind when demand is high, tenants with different incomes drawn from ACS microdata, a soft affordability ceiling with quadratic penalties, and an explicit outside option to exit the market. The answer is yes: a shared PPO policy still learns inflated prices that decline with competition, basically the same pattern as in the frictionless setting.
+
+I should be clear about what this paper doesn't do. The finding that algorithms raise prices in concentrated markets isn't new. Calvano *et al.* already showed this with Q-learning, and several other papers have replicated it with different algorithms and demand models [@calvano2020artificial; @klein2021autonomous; @hettich2021algorithmic; @schlechtinger2024fair]. What I add is different. First, the environment: a housing market with leases, moving costs, capacity constraints, and ACS-calibrated tenant incomes, instead of a stylized Bertrand setup. Second, the interaction test: showing that the concentration effect holds basically the same way once you add all these housing-specific frictions.
+
+The housing frictions I tested are the kinds of features that could plausibly have disrupted algorithmic coordination. Moving costs could segment the market and reduce the return to price-cutting. Lease contracts could slow the competitive response. Capacity constraints could create bottlenecks that distort pricing incentives. But none of them meaningfully change the competition-price slope that the algorithm ends up learning.
+
+This paper also extends the algorithmic-collusion literature in two smaller methodological ways. Using PPO instead of Q-learning shows that supra-competitive prices aren't just an artifact of tabular methods — they persist with modern deep RL too. And the shared-parameter setup lines up with @ezrachi2016virtual's Hub-and-Spoke framework, which is a more realistic model of a common pricing algorithm being deployed across competing firms than fully independent learners.
+
+The way the price premium falls as $N$ increases is consistent with @klein2021autonomous's finding that collusion is harder to sustain with more competitors, and with the general oligopoly intuition going back at least to @tirole1988theory. Even at $N = 20$, algorithmic prices are still marginally above competitive levels, but the premium is much smaller than in the duopoly case.
+
+## Limitations
+
+This study has several important limitations.
+
+**Simulation vs. reality.** The simulation is still a big simplification. Real housing markets have variable unit quality, new construction, rent control and zoning, information asymmetries, macroeconomic shocks, and people moving in and out of cities. How well these simulation results transfer to any specific real market is almost certainly limited. I am not claiming the results directly describe Sacramento. The claim is narrower: if the basic concentration-price result from simple oligopoly models holds up when you add realistic housing frictions, that's a robustness check on the existing literature, not an external validity claim about a specific metro.
+
+**Shared PPO as a pricing-service model.** The shared-parameter IPPO setup captures the hub-and-spoke structure of platforms like RealPage (one algorithm, many subscribers, local recommendations), but there are real differences. PPO here learns from scratch by trial-and-error in the simulation, while real platforms like RealPage use their own historical transaction data and hand-built heuristics on top of any ML. The simulation shows that the shared-algorithm structure *can* produce inflated prices, but it is not direct evidence for the size of any specific platform's price effect.
+
+**Competitive baseline choice.** The occupancy-targeting rule is a heuristic, not an analytical Nash equilibrium. It represents a plausible competitive strategy (price down when vacancies are high, up when demand is strong) and its 7\% vacancy target is calibrated to the U.S. national rental vacancy rate, but the true competitive benchmark for this environment is unknown. The price premium should be interpreted relative to this specific baseline.
+
+**Single training seed.** Each configuration is trained with one random seed, so the results don't capture variance from weight initialization or the early learning trajectory. MARL is non-stationary: each landlord is learning against opponents who are also learning, and tiny differences in initialization can push the agents to different equilibria. The clustered standard errors in my regressions soak up some of this noise, but they don't identify it on its own. Multi-seed replication would be cleaner, and I plan to do this for the final version.
+
+**Full adoption.** Every landlord in the simulation subscribes to the same pricing service. Real markets have partial adoption: some landlords use competing algorithms, some use hand-tuned rules, some make pricing decisions by hand. The full-adoption case is an upper bound on what a common algorithm can do to prices. Partial adoption would almost certainly produce smaller premiums.
+
+## Future Directions
+
+A few extensions would make these findings stronger:
+
+1. **Deviation experiments** (Calvano-style). Force one agent to temporarily undercut, then see whether the others retaliate. This would help tell the difference between prices that are actively defended (tacit collusion) and prices that are just locally optimal given what everyone else is doing.
+
+2. **Partial adoption.** Mix PPO-subscribing landlords with rule-based or independently trained landlords. This would show how the pricing premium depends on the market share of the common algorithm, and whether the shared-algorithm markup survives when some of the competitors aren't using the service.
+
+3. **Shared vs. independent comparison.** I'm currently running a comparison between the shared-parameter IPPO setup in this paper and a fully-independent version where each landlord trains its own policy. Preliminary results on a subset of the sweep suggest the shared architecture doesn't actually amplify collusion relative to independent learners, but I'm saving the full comparison for the final version.
+
+4. **Cross-training.** Train agents in one kind of market environment and then compete them in a different one. This tests whether learned strategies are robust to opponents they haven't seen and to shifts in market conditions.
+
+5. **Dynamic supply.** Introduce endogenous construction decisions. This tests whether high PPO prices attract entry that eats away at the premium over time, which is the classic long-run competitive adjustment that my fixed-stock model can't capture.

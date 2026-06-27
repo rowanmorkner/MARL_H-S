@@ -1,0 +1,64 @@
+{
+  "num_landlords": [
+    2,
+    5,
+    10,
+    20
+  ],
+  "num_tenants": 2000,
+  "num_steps": 120,
+  "seed": 42,
+  "city": "Sacramento, CA",
+  "census_filter": "labor_force",
+  "excess_supply_ratio": [
+    0.02,
+    0.04,
+    0.07
+  ],
+  "price_sensitivity": [
+    0.01,
+    0.02
+  ],
+  "outside_option_quality": -6.0,
+  "price_floor": 10.0,
+  "price_ceiling": 10000.0,
+  "initial_rent": 800.0,
+  "initial_rent_spread": 0.2,
+  "initial_price_noise": 0.2,
+  "marginal_cost": [
+    200,
+    350,
+    500
+  ],
+  "moving_cost": [
+    750,
+    1500
+  ],
+  "affordability_ratio": 0.5,
+  "lease_term_months": [
+    6
+  ],
+  "outside_option_cost": 800.0,
+  "incumbency_bonus": 2.5,
+  "soft_affordability_threshold": 0.3,
+  "burden_steepness": 50.0,
+  "brand_pref_weight": 0.0,
+  "brand_pref_income_corr": 0.0,
+  "brand_pref_noise": 0.0,
+  "commute_weight": 0.0,
+  "logit_temperature": 1.0,
+  "quality_baseline": 5.0,
+  "nested_logit": false,
+  "classic_utility": false,
+  "control_episodes": 1500,
+  "control_lr": 0.0003,
+  "control_batch_size": 1920,
+  "num_envs": 16,
+  "zoo_warmstart": false,
+  "zoo_finetune_ratio": 0.5,
+  "eval_episodes": 1,
+  "eval_steps": 240,
+  "tensorboard": false,
+  "sweep": true,
+  "sweep_resume": null
+}

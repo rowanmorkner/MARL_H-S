@@ -1,0 +1,45 @@
+<!-- Results section: narrative only. All tables and figures are collected in the Figures and Tables section at the end of the paper and referenced by number below. -->
+
+I report steady-state outcomes from the 144-configuration sweep. Cross-sectional statistics and regressions use landlord-level means over the final 120 simulated months (the steady-state window, $t \geq 120$). Time-series analysis uses the full evaluation trajectory. All tables and figures referenced below are collected in the Figures and Tables section at the end of the paper.
+
+## Summary Statistics
+
+@tbl-summary reports steady-state summary statistics by pricing condition and number of landlords. Across all market concentrations PPO agents post substantially higher mean rents than the occupancy-rule baseline, and the Lerner index (the share of price above marginal cost) is materially higher under PPO in every row. At $N = 2$, mean PPO prices saturate at the simulator's administrative price cap (\$10,000; see @sec-glossary) in every configuration. This is a boundary outcome imposed by the simulator rather than a market-clearing equilibrium: the duopoly PPO agents have learned that any price below the cap is accepted, and the action space prevents them from going higher. Duopoly results should therefore be read as a lower bound on what the algorithm would do with an unbounded action space, not as a clean equilibrium price. For $N \geq 5$, prices sit below the cap and the regime is no longer boundary-constrained. The premium declines consistently and rapidly with the number of competitors: by $N = 20$, PPO mean prices are within a few percent of the competitive baseline. Occupancy rates fall monotonically with the PPO markup, as expected when prices rise against a demand curve that is downward-sloping over the outside-option margin.
+
+## Price Premium by Market Structure
+
+@fig-price-by-n plots mean steady-state prices by number of landlords for both conditions. The central finding is visible at a glance: PPO prices decrease sharply with $N$, consistent with the standard oligopoly prediction that algorithmic pricing power is greatest in concentrated markets. The competitive baseline shows a much weaker (and slightly opposite-signed) relationship with $N$, as the occupancy-targeting heuristic is insensitive to market structure by construction. The ratio of PPO to baseline mean prices falls from roughly $14\times$ at $N = 2$ to near $1\times$ at $N = 20$, meaning the PPO markup is almost entirely eliminated once the market becomes sufficiently fragmented.
+
+## Price Distributions
+
+@fig-density shows the full kernel density of steady-state prices by condition and $N$. Baseline prices cluster tightly near the competitive equilibrium for every $N$. PPO distributions are right-skewed and shift leftward as $N$ increases, consistent with the mean patterns above but also revealing substantial within-configuration variance: the sustained supra-competitive price level is not a razor-thin attractor but a broad high-price region.
+
+## Convergence Dynamics
+
+@fig-convergence shows mean PPO market price over time during the evaluation period, stratified by $N$. Prices converge within approximately 60--80 months of evaluation in every condition, with more concentrated markets converging to higher steady-state levels. The convergence is monotone from the randomized initial rents upward in the concentrated markets and roughly flat in the competitive ($N = 20$) case. The 120-month steady-state window used for the cross-sectional analysis is well after convergence.
+
+## Regression Analysis
+
+### Main Specification
+
+I estimate the following panel regression on the landlord-level steady-state means:
+
+$$
+\log(p_{ij}) = \beta_N \log(N_j) + \beta_c \log(c_j) + \beta_m \log(m_j) + \beta_E \log(\mathrm{ESR}_j) + \beta_{\text{ps}} \log(\beta_{\text{ps},j}) + \alpha_i + \varepsilon_{ij}
+$$
+
+where $p_{ij}$ is the mean steady-state price set by landlord $i$ in configuration $j$, $N_j$ is the number of landlords, and the remaining regressors are the swept market-structure parameters. $\alpha_i$ are landlord fixed effects (included in the within-IPPO specifications), and standard errors are clustered at the experiment level. Unobserved determinants of landlord-specific pricing behavior (for example, weight-initialization noise in the shared policy or draws of the tenant population that make certain landlords more attractive at random) are absorbed by $\alpha_i$ and the residual $\varepsilon_{ij}$.
+
+@tbl-main-regression reports two specifications. Column (1) pools both conditions and identifies the PPO effect via the `PPO Agent` indicator and its interaction with $\log(N)$. Column (2) restricts to the IPPO sample and adds landlord fixed effects, which absorb time-invariant landlord heterogeneity; the `PPO Agent` indicator drops because it is constant within this subsample. The PPO-conditional elasticity of price with respect to $N$ is large and negative in both specifications. In the pooled model (column 1) the baseline $\log(N)$ slope is small and slightly positive ($+0.08$), while the `PPO Agent` $\times \log(N)$ interaction is $-1.25$, so the implied PPO slope is $-1.18$. The within-IPPO specification gives $\hat{\beta}_N = -1.18$ (column 2), consistent with the pooled implied slope. Taken together, a doubling of $N$ reduces the PPO price by roughly 55\% ($1 - 2^{-1.18} \approx 0.56$). Marginal-cost pass-through into log price is modest: $\hat{\beta}_c$ is $0.08$ (pooled) and $0.17$ (IPPO FE), statistically indistinguishable from zero in the pooled specification. Pass-through therefore lies well below unity, consistent with PPO agents pricing largely on market structure rather than on costs. One caveat on the interpretation: at $N = 2$ every PPO price pins to the \$10,000 action-space cap regardless of marginal cost, so roughly a quarter of the sample has zero cost pass-through by construction; this mechanically deflates $\hat{\beta}_c$. Pass-through is therefore unlikely to be literally zero, but the weight of evidence is that it is meaningfully below unity rather than near-complete. The `PPO Agent` $\times \log(N)$ interaction in column (1) is large, negative, and precisely estimated: the concentration effect operates almost entirely through the PPO condition, as expected given the competitive baseline's near-flat relationship with $N$.
+
+### Friction Interactions
+
+To test whether housing-market frictions moderate the concentration effect, I interact $\log(N)$ with each friction parameter in turn. @tbl-friction-regression reports three IPPO fixed-effects specifications, one for each friction (moving cost, excess-supply ratio, and tenant price sensitivity), with the Wald $F$-statistic for the joint null that the interaction coefficient equals zero. Across all three frictions, the interaction coefficients are small in magnitude and statistically indistinguishable from zero. The Wald $F$-statistics are 0.39 (moving cost), 0.77 (excess-supply ratio), and 0.22 (price sensitivity), none significant at conventional levels, and the combined effect of $\log(N)$ evaluated at the sample mean of each friction is essentially identical to the base IPPO FE estimate ($-1.18$). The housing frictions modeled here do not meaningfully move the concentration-price slope. @fig-friction visualizes this by stratifying the $N$-slope by friction level; the slopes overlap tightly.
+
+The full effect of $\log(N)$ is of course the sum of the main effect and the interaction effect evaluated at a specific friction level, not the interaction in isolation; @tbl-friction-regression reports both. Even at the extremes of the friction grid, the implied concentration elasticity varies by less than 0.1 across friction levels within each specification.
+
+## Occupancy and Welfare Effects
+
+@fig-occupancy shows mean occupancy rates by condition and $N$. Higher PPO prices translate into lower occupancy, with the gap between PPO and baseline occupancy narrowing as $N$ rises and prices converge. The most extreme case is $N = 2$, where PPO agents post prices at the administrative cap and mean occupancy collapses to 9\%. In this regime the algorithm has effectively learned to serve a small, high-income slice of the tenant distribution at very high rents rather than fill the available units. By $N = 20$ occupancy converges to 93\%, essentially matching the baseline. Although the 50\%-of-income hard affordability ceiling shapes the extreme tail of the demand response, in the configurations studied here the soft burden penalty does most of the work: occupancy declines smoothly with price rather than collapsing at a threshold.
+
+@fig-profit shows mean monthly profit. PPO agents extract substantially higher profits than the baseline in concentrated markets despite lower occupancy: the price effect dominates the volume effect. The profit gap also narrows with $N$ and approximately closes at $N = 20$, consistent with the pricing convergence in @fig-price-by-n.
